@@ -119,3 +119,41 @@ def test_lost_sink_counts_as_loss():
     assert st[("system", "", "loss_fraction")].mean == 1
     assert st[("block", "gave_up", "drops")].mean == 4
     assert st[("block", "gave_up", "entries")].mean == 4
+
+
+def test_system_metrics_count_root_entities_only():
+    from vz import Model
+    from vz.blocks import Delay, Sink, Source, Split
+    m = Model()
+    src = m.add(Source("src", 1.0, limit=1))
+    sp = m.add(Split("split", 1))
+    work = m.add(Delay("work", 5.0))
+    m.connect(src.out, sp.inp)
+    m.connect(sp.out, work.inp)
+    m.connect(work.out, m.add(Sink("done")).inp)
+    m.connect(sp.clones_out, m.add(Sink("discard")).inp)  # a clone thrown away at once
+    st = m.run(until=10).stats
+    v = lambda k: st[("system", "", k)].mean
+    assert (v("created"), v("clones_created"), v("batches_created")) == (1, 1, 0)
+    assert v("destroyed") == 1
+    assert v("mean_time_in_system") == pytest.approx(5.0)
+    assert v("throughput") == pytest.approx(0.1)
+
+
+def test_mean_in_system_counts_batched_members():
+    from vz import Model
+    from vz.blocks import Batch, Delay, Sink, Source, Unbatch
+    m = Model()
+    src = m.add(Source("src", 1.0, limit=2))
+    b = m.add(Batch("b", 2))
+    d = m.add(Delay("d", 3.0))
+    u = m.add(Unbatch("u"))
+    m.connect(src.out, b.inp)
+    m.connect(b.out, d.inp)
+    m.connect(d.out, u.inp)
+    m.connect(u.out, m.add(Sink("k")).inp)
+    st = m.run(until=10).stats
+    # roots alive: #0 from 1 to 5, #1 from 2 to 5
+    assert st[("system", "", "mean_in_system")].mean == pytest.approx(0.7)
+    assert st[("system", "", "batches_created")].mean == 1
+    assert st[("system", "", "created")].mean == 2

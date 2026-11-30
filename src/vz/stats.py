@@ -130,7 +130,8 @@ def _one_rep(rs, blocks, until, warm):
     level, last, area, peak = defaultdict(int), defaultdict(float), defaultdict(float), defaultdict(int)
     entries, exits, drops, times = defaultdict(int), defaultdict(int), defaultdict(int), defaultdict(list)
     since, born, sys_times = {}, {}, []
-    created = destroyed = dropped = 0
+    created = destroyed = dropped = clones_created = batches_created = 0
+    alive = _Step(warm)  # root entities created and not yet ended, batched members included
     batched = _Step(warm)
     blocked = defaultdict(lambda: _Step(warm))  # block -> number of its entities with a blocked offer
     gate = {}  # Hold block -> step of open (1) / closed (0)
@@ -160,22 +161,26 @@ def _one_rep(rs, blocks, until, warm):
         elif kind == "unbatch":
             batched.set(t, batched.level - 1)
         if kind == "create":
-            born[e] = t
-            created += t >= warm
-        elif kind == "destroy":
+            d = json.loads(data)
+            if "clone_of" in d:
+                clones_created += t >= warm
+            elif d.get("members"):  # a permanent batch (members []) is a new product: a root
+                batches_created += t >= warm
+            else:  # a root entity: the unit of system metrics
+                born[e] = t
+                created += t >= warm
+                alive.set(t, alive.level + 1)
+        elif kind in ("destroy", "drop") and e in born:
             t0 = born.pop(e)
-            # ponytail: a destroy with data is internal (absorbed into a batch, combined, unbatched),
-            # not a departure; only data-less (Sink) destroys count toward throughput and time in system
-            if data is None:
+            alive.set(t, alive.level - 1)
+            if kind == "drop" or data == LOST:
+                dropped += t >= warm
+            elif data is None:  # left through a Sink
                 if t0 >= warm:
                     sys_times.append(t - t0)
                 destroyed += t >= warm
-            elif data == LOST:  # a lost Sink: left unserved
-                dropped += t >= warm
-                drops[b] += t >= warm
-        elif kind == "drop":
-            born.pop(e)
-            dropped += t >= warm
+            # ponytail: a root destroyed inside a permanent batch is neither a departure nor a loss
+        if kind == "drop" or (kind == "destroy" and data == LOST):
             drops[b] += t >= warm
     out = {}
     for b in blocks:
@@ -197,7 +202,10 @@ def _one_rep(rs, blocks, until, warm):
     out[("system", "", "loss_fraction")] = dropped / created if created else NAN
     out[("system", "", "mean_time_in_system")] = _mean(sys_times)
     out[("system", "", "throughput")] = destroyed / span
-    out[("system", "", "mean_in_system")] = math.fsum(area[b] for b in blocks) / span
+    alive.set(until, alive.level)
+    out[("system", "", "mean_in_system")] = alive.area / span
+    out[("system", "", "clones_created")] = clones_created
+    out[("system", "", "batches_created")] = batches_created
     batched.set(until, batched.level)
     out[("system", "", "mean_in_batches")] = batched.area / span
     return out
