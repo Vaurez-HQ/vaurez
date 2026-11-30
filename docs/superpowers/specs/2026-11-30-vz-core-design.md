@@ -1,7 +1,7 @@
 # vz core: design spec (Phase 1)
 
 Date: 2026-11-30
-Status: draft, awaiting review
+Status: Phase 1 implemented (Plans 1 to 4 merged into `main`, 2026-11-30)
 Name: `vz` is a placeholder package name.
 
 ## Goal
@@ -120,24 +120,26 @@ One row per event:
 
 File header (Parquet metadata): model graph (blocks, ports, connections, params), seed, replication index, library version, run config. A trace is self-describing: any UI can render it without the Python model.
 
-Formats: Parquet via `pyarrow` (default), JSONL (debug).
+Formats: Parquet via `pyarrow` (default), JSONL (debug). `trace.write` and `trace.read` pick the format by suffix (`.parquet` or `.jsonl`); any other suffix is a `ValueError`.
 
 User code can emit `custom` events via `model.emit(data, entity=None, block=None)`.
 
 ## Stats
 
-Computed only from the trace, never tracked separately, so the UI and tests can never disagree. Per block: arrivals, exits, drops, time-weighted mean and max contents, time in block. Per resource: utilization, busy and idle intervals. Per entity: time in system. Across replications: mean and 95% CI. Warmup period is supported (discard events before `t_warmup`).
+Computed only from the trace, never tracked separately, so the UI and tests can never disagree. Per block: arrivals, exits, drops, time-weighted mean and max contents, time in block. Per resource: utilization, busy and idle intervals. Per entity: time in system. Across replications: mean and 95% CI (`Estimate.half`; `Estimate.half99` gives the 99% half-width, using `Estimate.df` when set, else n - 1). Warmup period is supported (discard events before `t_warmup`).
+
+Helpers: `levels(table, block, rep)` (contents step series), `pool_levels(table, pool, rep)` (busy, capacity, and failed step series), `welch(a, b)` (difference of means with a Welch-Satterthwaite interval).
 
 ## CLI
 
-- `vz run model.py [--seed N] [--reps R] [--until T] [--out trace.parquet]`: runs and prints a `rich` summary (tables, CIs, sparklines).
+- `vz run model.py [--seed N] [--reps R] [--until T] [--warmup T] [--out trace.parquet|trace.jsonl]`: runs and prints a `rich` summary (tables, CIs, sparklines).
 - `vz validate`, `vz report`, `vz trace`: see "Tools and verification (Plan 4)".
 
 ## Correctness strategy
 
 1. **Invariants, checked on every trace any test produces**: conservation (created = destroyed + dropped + in system), no negative contents, capacity never exceeded, time never goes backward, every `exit` matches a prior `enter`, every `release` matches a prior `seize`, Little's law within tolerance over long runs.
-2. **Analytical**: M/M/1, M/M/c, M/M/c/K (drop), M/G/1 (Pollaczek-Khinchine), Jackson networks. Closed form must lie inside the 95% CI across replications.
-3. **Oracle**: identical networks in Ciw; results must agree statistically.
+2. **Analytical**: M/M/1, M/M/c, M/M/c/K (drop), M/D/1 (Pollaczek-Khinchine), Jackson networks, priority queues, impatience, balking, failures. Closed form must lie inside the 99% CI across replications (see "Test acceptance level"); `vz validate` runs the same cases on several seeds.
+3. **Oracle**: identical networks in Ciw; per-replication means must agree (Welch interval at 99% covers 0).
 4. **Golden traces**: tiny deterministic models with hand-computed exact event sequences.
 5. **Determinism**: same seed and model give a byte-identical trace.
 6. **Property-based**: `hypothesis` generates random block graphs and policies; all invariants must hold.
@@ -147,19 +149,22 @@ Computed only from the trace, never tracked separately, so the UI and tests can 
 ```
 vz/
   src/vz/
-    core/        model, entity, ports, trace recorder
-    blocks/
-    resources/   pools, schedules, failures, preemption
+    core/          model, entity, ports, block base, trace recorder and I/O
+    blocks/        basic, queue, routing, resource_blocks, batching, gates, custom
+    resources/     pools, schedules, failures, dispatcher (priorities, preemption)
+    validation/    formulas, cases, verdict
     dist.py
-    stats/
-    cli/
-    report/
+    stats.py
+    invariants.py
+    cli.py
+    report.py
   tests/
-    unit/ invariants/ analytical/ oracle/ golden/ determinism/
-  ref/           shallow clones of reference projects (gitignored, read-only)
+    unit/ invariants/ analytical/ oracle/ property/ golden/ determinism/
+  examples/        mm1, clinic, assembly
+  ref/             shallow clones of reference projects (gitignored, read-only)
 ```
 
-Tooling: Python 3.12+, `uv`, `pytest`, `hypothesis`, `pyarrow`, `rich`, `plotly`, `ciw` (test dependency only).
+Tooling: Python 3.12+, `uv`, `pytest`. Runtime dependencies: `simpy`, `pyarrow`, `rich`. Optional extra `report`: `plotly`. Dev group: `pytest`, `hypothesis`, `plotly`, `ciw`.
 
 ## References in `ref/`
 
@@ -270,10 +275,11 @@ Plan 4 finishes Phase 1. Its job is to make "is the engine correct" answerable b
 
 - Analytical cases move from `tests/analytical/` to `src/vz/validation/`:
   - `formulas.py`: `mmc`, `mmck`, `md1`, `mm1_impatience`, plus priority-queue helpers.
-  - `cases.py`: a list of `Case` objects. A `Case` has `name`, `description`, `build(seed) -> Model`, a `run` config (until, warmup, replications), and `checks: list[Check]`. A `Check` has `name`, `metric(result) -> Estimate`, and `theory: float`.
+  - `cases.py`: a list of `Case` objects (`CASES`, `find(name)`, `run_case(case, seed, scale=1)`). A `Case` has `name`, `description`, `build(seed) -> Model`, a `run` config (until, warmup, replications), `checks: list[Check]`, and the `seed` the test suite uses. A `Check` has `name`, `metric(result) -> Estimate`, `theory: float`, and an optional relative tolerance `tol` that replaces the CI.
+  - `verdict.py`: `verdict(estimates, theory, tol=None) -> (label, bias)`.
 - Every analytical check that exists in tests today becomes a case check. The count must not drop. The tests become a thin parametrization over `CASES` at one seed, so the CLI and the tests cannot disagree.
 - `vz validate [--case NAME ...] [--seeds N] [--deep] [--list]`:
-  - Runs each case on N seeds (default 3; seeds are fixed and listed in the output).
+  - Runs each case on N seeds (default 3: 11, 13, 17; `--seeds N` takes the first N of the fixed primes 11 to 43, listed in the output).
   - Prints one row per check: theory, the simulated mean and 99% CI per seed, a bias score (mean over seeds of (sim - theory) / CI half-width), and a verdict:
     - `PASS`: theory inside the CI on every seed.
     - `NOISE`: a minority of seeds miss and the bias is under 1.
