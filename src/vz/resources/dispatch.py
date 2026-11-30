@@ -1,0 +1,152 @@
+"""Resource requests, grants, releases, preemption. The ONLY place seize/release/preempt are recorded."""
+from vz.core.errors import SimError
+from vz.resources.pool import ResourcePool
+
+
+def normalize(resources=None, alternatives=None) -> list:
+    """pool | [pools] | {pool: qty}, or alternatives=[spec, ...] -> list of {pool: qty} options."""
+    if (resources is None) == (alternatives is None):
+        raise ValueError("give exactly one of resources or alternatives")
+    specs = [resources] if alternatives is None else list(alternatives)
+    if not specs:
+        raise ValueError("alternatives must not be empty")
+    return [_option(s) for s in specs]
+
+
+def _option(spec) -> dict:
+    if isinstance(spec, ResourcePool):
+        return {spec: 1}
+    if isinstance(spec, dict):
+        items = list(spec.items())
+    elif isinstance(spec, (list, tuple)):
+        items = [(p, 1) for p in spec]
+    else:
+        raise TypeError(f"expected a ResourcePool, list of pools, or {{pool: qty}}, got {spec!r}")
+    out = {}
+    for p, q in items:
+        if not isinstance(p, ResourcePool):
+            raise TypeError(f"expected a ResourcePool, got {p!r}")
+        if not isinstance(q, int) or q < 1:
+            raise ValueError(f"quantity for {p.id} must be an int >= 1")
+        out[p] = out.get(p, 0) + q
+    if not out:
+        raise ValueError("a resource request needs at least one pool")
+    return out
+
+
+def describe(options) -> list:
+    return [{p.id: q for p, q in opt.items()} for opt in options]
+
+
+class Request:
+    def __init__(self, entity, block, options, priority, preempt, preemptible, seq, ev):
+        self.entity, self.block, self.options = entity, block, options
+        self.priority, self.preempt, self.preemptible = priority, preempt, preemptible
+        self.seq, self.ev = seq, ev
+
+
+class Dispatcher:
+    """All pending requests of one replication. Grants the best satisfiable request on every change."""
+
+    def __init__(self, model):
+        self.model = model
+        self.pending = []
+        self._seq = 0
+        self._running = False
+        self._dirty = False
+
+    def request(self, entity, block, options, priority=0, preempt=False, preemptible=False):
+        """Returns an event whose value is the list of granted units."""
+        self._seq += 1
+        ev = self.model.env.event()
+        self.pending.append(Request(entity, block, options, priority, preempt, preemptible, self._seq, ev))
+        self.run()
+        return ev
+
+    def run(self):
+        # ponytail: full scan of pending requests on every change; index by pool if models get huge
+        if self._running:
+            self._dirty = True
+            return
+        self._running = True
+        try:
+            while True:
+                self._dirty = False
+                granted = False
+                for req in sorted(self.pending, key=lambda r: (-r.priority, r.seq)):
+                    units = self._find(req) or (self._preempt(req) if req.preempt else None)
+                    if units:
+                        self.pending.remove(req)
+                        self._grant(req, units)
+                        granted = True
+                        break
+                if not granted and not self._dirty:
+                    return
+        finally:
+            self._running = False
+
+    def _find(self, req):
+        for opt in req.options:
+            picked = []
+            for pool, qty in opt.items():
+                idle = [u for u in pool.units if u.available]
+                if len(idle) < qty:
+                    break
+                picked += idle[:qty]
+            else:
+                return picked
+        return None
+
+    def _preempt(self, req):
+        for opt in req.options:
+            victims = {}  # ordered set of entities
+            for pool, qty in opt.items():
+                need = qty - sum(u.available for u in pool.units)
+                if need <= 0:
+                    continue
+                cands = sorted((u for u in pool.units if u.holder is not None and u.preemptible
+                                and u.on_shift and not u.failed and u.hold_priority < req.priority),
+                               key=lambda u: (u.hold_priority, -u.seized_at, -u.index))
+                if len(cands) < need:
+                    break
+                for u in cands[:need]:
+                    victims[u.holder] = None
+            else:
+                if victims:
+                    for v in victims:
+                        self._evict(v, req.entity)
+                    return self._find(req)
+        return None
+
+    def _evict(self, victim, by):
+        units = [u for u in victim.held if u.preemptible]
+        blk = units[0].holder_block
+        for u in units:
+            self.model.record("preempt", victim, blk, resource=u.pool.id, unit=u.index, data={"by": by.id})
+        release(victim, units, blk)
+        blk._preempted(victim)
+
+    def _grant(self, req, units):
+        now = self.model.env.now
+        for u in units:
+            u.holder, u.holder_block = req.entity, req.block
+            u.hold_priority, u.preemptible, u.seized_at = req.priority, req.preemptible, now
+            self.model.record("seize", req.entity, req.block, resource=u.pool.id, unit=u.index)
+        req.entity.held.extend(units)
+        req.ev.succeed(units)
+
+
+def release(entity, units, block):
+    model = block.model
+    for u in list(units):
+        if u.holder is not entity:
+            raise SimError(f"{block.id}: {entity!r} released {u!r}, which it does not hold")
+        model.record("release", entity, block, resource=u.pool.id, unit=u.index)
+        u.holder = u.holder_block = None
+        u.preemptible = False
+        entity.held.remove(u)
+        if u.fail_pending is not None:
+            ev, u.fail_pending = u.fail_pending, None
+            u.pool._fail(u)
+            ev.succeed()
+    model._dispatch.run()

@@ -1,6 +1,8 @@
 """Ports and the offer/accept handshake. The ONLY place entities move between blocks."""
 from collections import deque
 
+from vz.core.errors import SimError
+
 
 class InPort:
     def __init__(self, block, name):
@@ -29,6 +31,8 @@ def offer(entity, src):
         transfer(entity, src, dst)
         return ev.succeed(True)
     if dblock.full_policy(entity) == "drop":
+        if entity.held:
+            raise SimError(f"{dblock.id}: dropped {entity!r} while it holds {entity.held}")
         model.record("exit", entity, sblock, src)
         sblock._remove(entity)
         entity.block = None

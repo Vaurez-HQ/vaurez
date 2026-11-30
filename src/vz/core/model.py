@@ -9,24 +9,28 @@ from vz.core import trace
 from vz.core.entity import Entity
 from vz.core.errors import SimError
 from vz.core.ports import InPort, OutPort
+from vz.resources.dispatch import Dispatcher
+from vz.resources.pool import ResourcePool
 
 
 class Model:
     def __init__(self, seed=0):
         self.seed = seed
         self.blocks = {}
+        self.pools = {}
         self.env = None
         self.rng = None
         self.rep = 0
 
-    def add(self, block):
-        if block.id in self.blocks:
-            raise ValueError(f"duplicate block id {block.id!r}")
-        if block.model is not None:
-            raise ValueError(f"block {block.id!r} already belongs to a model")
-        block.model = self
-        self.blocks[block.id] = block
-        return block
+    def add(self, item):
+        """Add a block or a ResourcePool. Ids are unique across both."""
+        if item.id in self.blocks or item.id in self.pools:
+            raise ValueError(f"duplicate id {item.id!r}")
+        if item.model is not None:
+            raise ValueError(f"{item.id!r} already belongs to a model")
+        item.model = self
+        (self.pools if isinstance(item, ResourcePool) else self.blocks)[item.id] = item
+        return item
 
     def connect(self, out, inp):
         if not isinstance(out, OutPort) or not isinstance(inp, InPort):
@@ -64,6 +68,7 @@ class Model:
         self._next_id += 1
         e.block = block
         e.created_at = self.env.now
+        e.held = []
         e._model = self
         return e
 
@@ -74,6 +79,7 @@ class Model:
                 {"from": b.id, "out": p.name, "to": p.target.block.id, "in": p.target.name}
                 for b in self.blocks.values() for p in b.outputs
             ],
+            "pools": [{"id": p.id, "type": type(p).__name__, **p.params()} for p in self.pools.values()],
         }
 
     def _elaborate(self):
@@ -81,6 +87,10 @@ class Model:
             for p in b.outputs:
                 if p.target is None:
                     raise SimError(f"{b.id}.{p.name} is not connected")
+            for opt in getattr(b, "options", ()):
+                for pool in opt:
+                    if self.pools.get(pool.id) is not pool:
+                        raise SimError(f"{b.id}: pool {pool.id!r} was not added to this model")
 
     def run(self, until, replications=1, warmup=0.0) -> "RunResult":
         if not 0 <= warmup < until:
@@ -95,10 +105,11 @@ class Model:
             self.rng = random.Random(f"{self.seed}:{rep}")
             self._seq = -1
             self._next_id = 0
-            for b in self.blocks.values():
-                b._setup()
-            for b in self.blocks.values():
-                b._start()
+            self._dispatch = Dispatcher(self)
+            for x in (*self.pools.values(), *self.blocks.values()):
+                x._setup()
+            for x in (*self.pools.values(), *self.blocks.values()):
+                x._start()
             self.env.run(until=until)
         meta = {"version": version("vz"), "seed": self.seed, "until": until, "warmup": float(warmup),
                 "replications": replications, "graph": self.graph()}
