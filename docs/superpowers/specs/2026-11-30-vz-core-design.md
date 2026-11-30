@@ -343,6 +343,10 @@ Plan 4 finishes Phase 1. Its job is to make "is the engine correct" answerable b
 
 - Two results sat consistently but slightly off theory, though inside the CI: M/D/1 L (about 0.763 against 0.75) and preemptive-resume low-priority W (about 3.49 against 3.571).
 - Plan 4 runs both under `--deep`. If the bias persists, it is debugged to a root cause (warmup transient, statistic definition, or a kernel bug) and the finding is recorded here.
+- **Outcome (Plan 4): resolved as noise.** `vz validate --case md1 --case priority_preemptive --deep` (seeds 11, 13, 17; 80 replications, until 8000, warmup 800; mean ± 99% CI):
+  - M/D/1 L, theory 0.75: 0.7562 ± 0.0068, 0.7470 ± 0.0065, 0.7523 ± 0.0074. Bias +0.25, PASS. Lq, theory 0.25: 0.2557 ± 0.0051, 0.2473 ± 0.0050, 0.2517 ± 0.0055. Bias +0.30, NOISE (seed 11 misses by 0.0006). The mean offset over seeds fell from about 0.006 at the default horizon to 0.0018 deep, about the 2.8x shrink of the CI; a real bias would keep its absolute size and its score would grow.
+  - Preemptive resume W low, theory 3.571: 3.606 ± 0.078, 3.629 ± 0.085, 3.577 ± 0.081. Bias +0.40, PASS. The default-horizon runs sat below theory (about 3.49); deep runs sit above it. The sign flip rules out a systematic bias. W high: bias -0.02, PASS.
+  - No kernel change.
 
 ## Out of scope for Phase 1
 
