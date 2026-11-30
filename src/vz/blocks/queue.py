@@ -9,18 +9,24 @@ DISCIPLINES = ("fifo", "lifo", "priority", "random")
 
 
 class Queue(Block):
-    """`discipline` picks who leaves next: fifo, lifo, priority (highest entity.priority
-    first, FIFO on ties), random, or callable(entities, queue) -> entity.
+    """`discipline` picks who leaves next: fifo, lifo, priority (highest first, FIFO on ties),
+    random, or callable(entities, queue) -> entity. With "priority", `priority` is the attribute
+    name to read (default "priority") or callable(entity) -> number.
     If the picked entity is blocked downstream and a new arrival changes the pick,
     the blocked offer is withdrawn and the new pick is offered instead.
     `timeout` (number, Dist, or callable(entity, t)): patience per entity; on expiry the entity
     leaves through `timeout_out` (reneging). `on_at_head(entity, queue)`: the pick changed."""
 
-    def __init__(self, id, *, discipline="fifo", timeout=None, on_at_head=None, **kw):
+    def __init__(self, id, *, discipline="fifo", priority=None, timeout=None, on_at_head=None, **kw):
         if not callable(discipline) and discipline not in DISCIPLINES:
             raise ValueError(f"{id}: discipline must be one of {DISCIPLINES} or a callable")
+        if priority is not None and discipline != "priority":
+            raise ValueError(f"{id}: priority needs discipline='priority'")
+        if priority is not None and not (callable(priority) or isinstance(priority, str)):
+            raise ValueError(f"{id}: priority must be an attribute name or callable(entity)")
         super().__init__(id, **kw)
         self.discipline = discipline
+        self.priority = priority
         self.timeout = timeout
         self._patience = None if timeout is None else as_sampler(timeout)
         self.on_at_head = on_at_head
@@ -30,7 +36,7 @@ class Queue(Block):
             self.timeout_out = self._out("timeout_out")
 
     def params(self):
-        return {**super().params(), "discipline": self.discipline, "timeout": self.timeout}
+        return {**super().params(), "discipline": self.discipline, "priority": self.priority, "timeout": self.timeout}
 
     def _setup(self):
         super()._setup()
@@ -81,7 +87,10 @@ class Queue(Block):
         if d == "lifo":
             return c[-1]
         if d == "priority":
-            return max(c, key=lambda e: getattr(e, "priority", 0))
+            p = self.priority
+            if callable(p):
+                return max(c, key=lambda e: call(p, 1, e, rng=self.model.rng))
+            return max(c, key=lambda e, a=p or "priority": getattr(e, a, 0))
         if d == "random":
             return self.model.rng.choice(c)
         e = call(d, 2, list(c), self, rng=self.model.rng)
