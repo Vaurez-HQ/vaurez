@@ -161,3 +161,17 @@ def test_params_and_replication_reset():
     s = next(b for b in r.meta["graph"]["blocks"] if b["id"] == "sz")
     assert (s["options"], s["priority"], s["preempt"]) == ([{"a": 2}, {"b": 1}], 3, True)
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+def test_preempt_with_a_free_pool_and_a_fallback_alternative():
+    m = Model()
+    a, b, c = m.add(ResourcePool("a", 1)), m.add(ResourcePool("b", 1)), m.add(ResourcePool("c", 1))
+    chain(m, Source("lo", 1.0, limit=1), Service("svc", b, 10.0, on_preempted="resume"), Sink("k0"))
+    chain(m, Source("lo2", 1.0, limit=1), Seize("hold_c", c), Delay("dc", 10.0), Release("rc"), Sink("k2"))
+    # option 1 needs c, held by a Seize (not preemptible); option 2 = a (free) + b (preemptible)
+    chain(m, Source("hi", 3.0, limit=1), Seize("urgent", alternatives=[c, [a, b]], priority=1, preempt=True),
+          Release("rel"), Sink("k1"))
+    r = m.run(until=30)
+    assert (3.0, "preempt", 0, "svc", None, '{"by": 2}') in rows(r)
+    assert [(res, e) for t, k, e, res in rows(r, ("seize",), cols=("t", "kind", "entity", "resource")) if t == 3.0] == [
+        ("a", 2), ("b", 2), ("b", 0)]  # urgent releases at once, so the preempted one resumes

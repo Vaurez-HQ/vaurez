@@ -116,7 +116,7 @@ class Dispatcher:
                 for u in cands[:need]:
                     victims[u.holder] = None
             else:
-                if victims:
+                if victims:  # pragma: no branch (_find failed, so some pool of every option needs units)
                     for v in victims:
                         self._evict(v, req.entity)
                     return self._find(req)

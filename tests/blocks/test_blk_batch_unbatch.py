@@ -184,3 +184,11 @@ def test_params_and_replication_reset():
     b = next(x for x in r.meta["graph"]["blocks"] if x["id"] == "b")
     assert (b["size"], b["timeout"], b["permanent"], b["entity"].endswith("Pallet")) == (2, 5.0, False, True)
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+def test_a_timeout_with_every_member_removed_closes_nothing():
+    m = Model()
+    b = Batch("b", 3, timeout=5.0)
+    chain(m, Source("src", 1.0, limit=1), b, Unbatch("u"), Sink("k"))
+    at(m, 2.0, lambda: b.remove(b.contents[0]))
+    assert batches(m.run(until=20)) == []

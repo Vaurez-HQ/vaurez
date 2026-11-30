@@ -233,3 +233,13 @@ def test_params_in_trace_header():
     chain(m, Source("src", 1.0, limit=1), Delay("d", 1.0), Sink("k"))
     d = next(b for b in m.run(until=5).meta["graph"]["blocks"] if b["id"] == "d")
     assert d["capacity"] is None
+
+
+def test_port_and_traced_reprs():
+    from vz import Entity, traced
+    d = Delay("d", 1.0)
+    assert (repr(d.inp), repr(d.out)) == ("d.inp", "d.out")
+
+    class P(Entity):
+        color = traced("red")
+    assert isinstance(P.color, traced) and P().color == "red"

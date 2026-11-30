@@ -132,4 +132,4 @@ def withdraw(entity, src=None, resolve=False):
             if resolve:
                 ev.succeed(False)
             return True
-    return False
+    return False  # pragma: no cover (callers pass only the src their blocked offer came from)

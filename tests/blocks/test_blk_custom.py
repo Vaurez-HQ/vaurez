@@ -164,3 +164,34 @@ def test_params_and_reset():
     c = next(b for b in r.meta["graph"]["blocks"] if b["id"] == "c")
     assert (c["inputs"], c["outputs"], c["process"].endswith("pass_on")) == (1, 1, True)
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+def test_an_interrupt_other_than_removal_propagates():
+    import simpy
+    procs = {}
+
+    def proc(block, e, port):
+        procs["p"] = block.env.active_process
+        yield block.env.timeout(10.0)
+
+    def poke(block):
+        yield block.env.timeout(2.0)
+        procs["p"].interrupt("boom")
+
+    m = Model()
+    chain(m, Source("src", 1.0, limit=1), Custom("c", proc), Sink("k"))
+    m.add(Custom("poker", None, inputs=0, outputs=0, start=poke))
+    with pytest.raises(simpy.Interrupt):
+        m.run(until=5)
+
+
+def test_an_entity_can_remove_itself_from_inside_its_process():
+    def proc(block, e, port):
+        yield block.env.timeout(1.0)
+        block.remove(e, to=block.model.blocks["side"].inp)
+
+    m = Model()
+    m.add(Sink("side"))
+    chain(m, Source("src", 1.0, limit=1), Custom("c", proc), Sink("k"))
+    r = m.run(until=5)
+    assert (2.0, "enter", 0, "side", "inp", None) in rows(r)

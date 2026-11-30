@@ -203,3 +203,44 @@ def test_params_and_replication_reset():
     g = {b["id"]: b for b in r.meta["graph"]["blocks"]}
     assert (g["split"]["copies"], g["split"]["clone"], g["cb"]["need"] is not None) == (2, None, True)
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+def test_two_waiting_clones_are_both_orphaned_when_the_original_ends():
+    m = Model()
+    src, sp, cb = m.add(Source("src", 1.0, limit=1)), m.add(Split("split", 2)), m.add(Combine("cb"))
+    m.connect(src.out, sp.inp)
+    m.connect(sp.out, m.add(Delay("gone", 4.0)).inp)
+    m.connect(m.blocks["gone"].out, m.add(Sink("away")).inp)
+    m.connect(sp.clones_out, cb.inp)  # both clones wait at cb from 1.0
+    m.connect(cb.out, m.add(Sink("k")).inp)
+    r = m.run(until=10)
+    assert [(t, e) for t, k, e, d in at_cb(r, ("destroy",))] == [(5.0, 1), (5.0, 2)]
+
+
+def test_an_orphan_holding_units_raises():
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    src, sp, cb = m.add(Source("src", 1.0, limit=1)), m.add(Split("split", 1)), m.add(Combine("cb"))
+    m.connect(src.out, sp.inp)
+    m.connect(sp.out, m.add(Sink("away")).inp)  # the original ends at once
+    sz = m.add(Seize("sz", p))
+    m.connect(sp.clones_out, sz.inp)
+    m.connect(sz.out, cb.inp)
+    m.connect(cb.out, m.add(Sink("k")).inp)
+    with pytest.raises(SimError, match="orphan .* destroyed while holding"):
+        m.run(until=5)
+
+
+def test_remove_a_waiting_clone_or_a_passing_entity_from_combine():
+    m, sp, cb = family(orig=9.0, branches=(3.0, 1.0))
+    at(m, 5.0, lambda: cb.remove(next(e for e in cb.contents if e.id == 1)))  # clone 1 waits since 4.0
+    r = m.run(until=20)
+    assert (5.0, "drop", 1, "cb", None, '{"reason": "removed"}') in rows(r)
+    assert at_cb(r)[-1] == (10.0, "exit", 0, None)  # clone 2 arrived at 2.0, clone 1 no longer counts
+    m = Model()
+    cb = Combine("cb")
+    chain(m, Source("src", 1.0, limit=1), cb, Delay("d", 10.0, capacity=1), Sink("k"))
+    m.add(Source("s2", 2.0, limit=1))
+    m.connect(m.blocks["s2"].out, cb.inp)
+    at(m, 3.0, lambda: cb.remove(cb.contents[0]))  # a plain entity blocked on its way out
+    assert (3.0, "drop", 1, "cb", None, '{"reason": "removed"}') in rows(m.run(until=20))

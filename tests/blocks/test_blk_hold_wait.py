@@ -202,3 +202,12 @@ def test_wait_params_and_reset():
     p = next(b for b in r.meta["graph"]["blocks"] if b["id"] == "w")
     assert (p["timeout"], p["condition"]) == (3.0, None)
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+def test_signal_ignores_gates_without_conditions():
+    h, w = Hold("h", open=False), Wait("w")
+    m = Model()
+    chain(m, Source("src", 1.0, limit=1), w, h, Sink("k"))
+    at(m, 2.0, m.signal)
+    r = m.run(until=5)
+    assert gate_rows(r) == [(0.0, '{"open": false}')] and passed(r, "w") == []

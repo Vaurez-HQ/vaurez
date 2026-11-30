@@ -153,3 +153,24 @@ def test_params_and_replication_reset():
     p = next(b for b in r.meta["graph"]["blocks"] if b["id"] == "s")
     assert (p["policy"], p["n"], p["probs"], p["choose"]) == ("round_robin", 2, None, None)
     assert rows(r, rep=0) == rows(r, rep=1)  # the round-robin counter restarts
+
+
+def test_probs_rounding_falls_back_to_the_last_output():
+    sel = SelectOutput("s", probs=[0.5, 0.4999999999])  # sums to 1 within 1e-9
+
+    class Top:  # an rng whose draw lands above the float sum
+        def random(self):
+            return 0.99999999995
+
+    m = fan(sel, n=1)
+    at(m, 0.5, lambda: setattr(m, "rng", Top()))
+    assert routes(m.run(until=5)) == [(0, "k1")]
+
+
+def test_withdraw_finds_a_later_offer_at_the_same_port():
+    sel = SelectOutput("s", probs=[1.0])
+    m = fan(sel, n=3, targets=[Delay("d0", 10.0, capacity=1)])
+    at(m, 5.0, lambda: sel.remove(next(e for e in sel.contents if e.id == 2)))  # 1 and 2 blocked, remove 2
+    r = m.run(until=30)
+    assert (5.0, "unblock", 2, "s", "out0", '{"to": "d0", "withdrawn": true}') in rows(r)
+    assert (11.0, "enter", 1, "d0", "inp", None) in rows(r)
