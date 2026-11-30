@@ -132,3 +132,32 @@ def test_params_and_reset():
     g = r.meta["graph"]["pools"][0]
     assert (g["capacity"], g["size"], g["schedule"], g["period"]) == (1, 2, [[0.0, 1], [4.0, 2]], 10)
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_validation_messages_and_three_step_period():
+    with pytest.raises(ValueError, match="^pool id must be a non-empty string$"):
+        ResourcePool("")
+    with pytest.raises(ValueError, match="period must be longer"):
+        ResourcePool("p", schedule=[(0, 1), (5, 2), (8, 1)], period=7)
+
+
+def test_capacity_down_limits_grants_to_k_units():
+    r = busy_line(ResourcePool("p", schedule=[(0, 3), (0.5, 1)]), n=3, ia=1.0, job=0.5)
+    assert seizes(r) == [(1.0, 0, 0), (2.0, 1, 0), (3.0, 2, 0)]
+    r = busy_line(ResourcePool("p", schedule=[(0, 3), (0.5, 1)]), n=2, ia=1.0, job=5.0)
+    assert seizes(r) == [(1.0, 0, 0), (6.0, 1, 0)]  # capacity 1 from 0.5: unit 1 is never handed out
+
+
+def test_a_schedule_change_before_time_one_applies():
+    r = busy_line(ResourcePool("p", schedule=[(0, 0), (0.5, 1)]), n=1, ia=0.75, job=1.0)
+    assert seizes(r) == [(0.75, 0, 0)]
+
+
+def test_repair_sampler_gets_the_unit_and_params_list_failures():
+    p = ResourcePool("p", 2, failures=(3.0, lambda u, t: 1.0 + u.index))
+    r = busy_line(p, n=0, until=6)
+    assert [(t, k, u) for t, k, u in rows(r, ("repair",), cols=("t", "kind", "unit"))] == [(4.0, "repair", 0), (5.0, "repair", 1)]
+    assert "failures" in r.meta["graph"]["pools"][0]

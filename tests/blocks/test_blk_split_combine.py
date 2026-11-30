@@ -244,3 +244,37 @@ def test_remove_a_waiting_clone_or_a_passing_entity_from_combine():
     m.connect(m.blocks["s2"].out, cb.inp)
     at(m, 3.0, lambda: cb.remove(cb.contents[0]))  # a plain entity blocked on its way out
     assert (3.0, "drop", 1, "cb", None, '{"reason": "removed"}') in rows(m.run(until=20))
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_clone_callable_gets_the_original_and_the_rng():
+    seen = []
+    m, sp, cb = family(entity=lambda: Part(color="blue"),
+                       clone=lambda o, i, rng: (seen.append((o.color, rng is not None)), Part(color=o.color))[1])
+    m.run(until=20)
+    assert seen == [("blue", True), ("blue", True)]
+
+
+def test_need_gets_the_original_and_the_rng():
+    seen = []
+    m, sp, cb = family(need=lambda o, arrived, rng: (seen.append((o.id, rng is not None)), True)[1])
+    m.run(until=20)
+    assert seen and all(s == (0, True) for s in seen)
+
+
+def test_no_combine_state_is_left_after_orphans_and_families():
+    m, sp, cb = family(orig=1.0, branches=(3.0, 9.0))
+    at(m, 5.0, lambda: cb.remove(cb.contents[0]))
+    m.run(until=20)
+    assert cb._waiting == {}
+    m = Model()
+    src, sp2, cb2 = m.add(Source("src", 1.0, limit=1)), m.add(Split("split", 2)), m.add(Combine("cb"))
+    m.connect(src.out, sp2.inp)
+    m.connect(sp2.out, m.add(Delay("gone", 4.0)).inp)
+    m.connect(m.blocks["gone"].out, m.add(Sink("away")).inp)
+    m.connect(sp2.clones_out, cb2.inp)
+    m.connect(cb2.out, m.add(Sink("k")).inp)
+    m.run(until=10)
+    assert cb2._waiting == {} and cb2.contents == []

@@ -243,3 +243,150 @@ def test_port_and_traced_reprs():
     class P(Entity):
         color = traced("red")
     assert isinstance(P.color, traced) and P().color == "red"
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+ALL_BLOCKS = None
+
+
+def _all_blocks():
+    from vz.blocks import Batch, Combine, Custom, Hold, Queue, Release, Seize, SelectOutput, Service, Split, Unbatch, Wait
+    from vz.resources import ResourcePool
+    p = ResourcePool("p", 1)
+    return [Source("a", 1.0), Sink("b"), Delay("c", 1.0), Queue("d"), SelectOutput("e", probs=[1.0]),
+            Seize("f", p), Release("g"), Service("h", p, 1.0), Batch("i", 2), Unbatch("j"), Split("k"),
+            Combine("l"), Hold("m"), Wait("n"), Custom("o", None)]
+
+
+def test_every_block_passes_inherited_options_and_names_its_ports():
+    hook = lambda e, b: None
+    for b in _all_blocks():
+        cls = type(b)
+        kw = {"capacity": 2, "accept": hook, "on_enter": hook, "on_exit": hook, "on_blocked": hook}
+        if cls.__name__ != "Hold":
+            kw["on_full"] = "drop"
+        args = {"Source": (1.0,), "Delay": (1.0,), "Service": (b.options[0].popitem()[0] if False else None,),
+                }.get(cls.__name__, ())
+        x = _rebuild(b, **kw)
+        assert (x.capacity, x.accept, x.on_enter, x.on_exit, x.on_blocked) == (2, hook, hook, hook, hook), cls
+        assert x.on_full == ("block" if cls.__name__ == "Hold" else "drop")
+        if x.inputs:
+            assert [p.name for p in x.inputs][0] in ("inp", "in0"), cls
+
+
+def _rebuild(b, **kw):
+    from vz.blocks import Batch, Combine, Custom, Hold, Queue, Release, Seize, SelectOutput, Service, Split, Unbatch, Wait
+    from vz.resources import ResourcePool
+    p = ResourcePool("p", 1)
+    make = {"Source": lambda: Source("a", 1.0, **kw), "Sink": lambda: Sink("b", **kw), "Delay": lambda: Delay("c", 1.0, **kw),
+            "Queue": lambda: Queue("d", **kw), "SelectOutput": lambda: SelectOutput("e", probs=[1.0], **kw),
+            "Seize": lambda: Seize("f", p, **kw), "Release": lambda: Release("g", **kw),
+            "Service": lambda: Service("h", p, 1.0, **kw), "Batch": lambda: Batch("i", 2, **kw),
+            "Unbatch": lambda: Unbatch("j", **kw), "Split": lambda: Split("k", **kw), "Combine": lambda: Combine("l", **kw),
+            "Hold": lambda: Hold("m", **kw), "Wait": lambda: Wait("n", **kw), "Custom": lambda: Custom("o", None, **kw)}
+    return make[type(b).__name__]()
+
+
+def test_single_input_blocks_name_it_inp():
+    for b in _all_blocks():
+        if len(b.inputs) == 1:
+            assert b.inputs[0].name == "inp" and b.inp is b.inputs[0], type(b)
+
+
+def test_validation_messages_are_exact():
+    with pytest.raises(ValueError, match="^block id must be a non-empty string$"):
+        Delay("", 1.0)
+
+
+def test_subclass_can_accept_sees_the_entity():
+    class OddOnly(Delay):
+        def can_accept(self, entity):
+            return entity.id % 2 == 1
+
+    m = Model()
+    chain(m, Source("src", 1.0, limit=2), OddOnly("d", 1.0, on_full="drop"), Sink("k"))
+    r = m.run(until=10)
+    assert [e for t, k, e, *_ in rows(r, ("drop",))] == [0]
+
+
+def test_accept_gets_the_block_and_the_rng():
+    seen = []
+    m = Model()
+    chain(m, Source("src", 1.0, limit=1), Delay("d", 1.0, accept=lambda e, b, rng: (seen.append((b.id, rng is b.model.rng)), True)[1]), Sink("k"))
+    m.run(until=5)
+    assert seen == [("d", True)]
+
+
+def test_reroute_to_a_full_blocking_target_waits_there():
+    m = Model()
+    over = m.add(Delay("over", 10.0, capacity=1))
+    m.connect(over.out, m.add(Sink("k2")).inp)
+    chain(m, Source("src", 1.0, limit=3), Delay("d", 10.0, capacity=1, on_full=over.inp), Sink("k"))
+    r = m.run(until=30)
+    # 1 reroutes into over; 2 reroutes too but over is full, so it waits (blocked from src) until 12
+    assert (3.0, "block", 2, "src", "out", '{"to": "over"}') in rows(r)
+    assert (12.0, "enter", 2, "over", "inp", '{"rerouted_from": "d"}') in rows(r)
+    d = next(b for b in r.meta["graph"]["blocks"] if b["id"] == "d")
+    assert d["on_full"] == "over.inp"
+
+
+def test_remove_to_a_dropping_target_drops_there():
+    m, src, d, k = line(n=1)
+    trash = m.add(Sink("trash", accept=lambda e, b: False, on_full="drop"))
+    at(m, 2.0, lambda: d.remove(d.contents[0], to=trash.inp))
+    r = m.run(until=20)
+    assert rows(r, ("exit", "drop"))[-2:] == [(2.0, "exit", 0, "d", None, None), (2.0, "drop", 0, "trash", "inp", '{"from": "d"}')]
+
+
+def test_send_result_is_true_after_an_unblock_and_removal_interrupts_the_sender():
+    from vz.blocks import Custom
+    results, interrupted = [], []
+
+    def proc(block, e, port):
+        try:
+            results.append((e.id, (yield block.send(e))))
+        except BaseException:
+            interrupted.append(e.id)
+            raise
+
+    m = Model()
+    c = Custom("c", proc)
+    chain(m, Source("src", 1.0, limit=3), c, Delay("d", 5.0, capacity=1), Sink("k"))
+    at(m, 4.0, lambda: c.remove(next(e for e in c.contents if e.id == 2)))
+    m.run(until=30)
+    # entity 1 was blocked 2.0..6.0 and its send resolves True; entity 2 is removed while blocked,
+    # and a Custom removal interrupts its process (the withdrawn send itself resolves False)
+    assert results == [(0, True), (1, True)] and interrupted == [2]
+
+
+def test_an_entity_unblocked_earlier_can_be_removed_later():
+    m, src, d, k = line(n=2)
+    at(m, 4.0, lambda: d.remove(d.contents[0]))  # entity 1 was blocked 2.0..3.5, now inside d
+    r = m.run(until=20)
+    assert (4.0, "drop", 1, "d", None, '{"reason": "removed"}') in rows(r)
+
+
+def test_drain_checks_every_input_port():
+    from vz.blocks import Custom
+
+    def pass_on(block, e, port):
+        yield block.send(e)
+
+    m = Model()
+    c = m.add(Custom("c", pass_on, inputs=2, capacity=1, accept=lambda e, b: e.id != 1))
+    m.connect(c.out, m.add(Delay("d", 3.0)).inp)
+    m.connect(m.blocks["d"].out, m.add(Sink("k")).inp)
+    a, b = m.add(Source("a", 1.0, limit=2)), m.add(Source("b", 1.5, limit=1))
+    m.connect(a.out, c.in0)
+    m.connect(b.out, c.in1)
+    r = m.run(until=20)
+    # a's entity 1 is refused for good; b's entity 2 must still get in through in1
+    assert any(x[1] == "enter" and x[2] == 2 and x[3] == "c" for x in rows(r))
+
+
+def test_withdraw_of_an_entity_with_no_blocked_offer_returns_false():
+    from vz import Entity
+    from vz.core.ports import withdraw
+    assert withdraw(Entity()) is False

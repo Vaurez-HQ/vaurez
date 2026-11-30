@@ -175,3 +175,45 @@ def test_preempt_with_a_free_pool_and_a_fallback_alternative():
     assert (3.0, "preempt", 0, "svc", None, '{"by": 2}') in rows(r)
     assert [(res, e) for t, k, e, res in rows(r, ("seize",), cols=("t", "kind", "entity", "resource")) if t == 3.0] == [
         ("a", 2), ("b", 2), ("b", 0)]  # urgent releases at once, so the preempted one resumes
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_validation_messages_are_exact():
+    p = ResourcePool("p", 1)
+    with pytest.raises(ValueError, match="^give exactly one of resources or alternatives$"):
+        Seize("s")
+    with pytest.raises(ValueError, match="^alternatives must not be empty$"):
+        Seize("s", alternatives=[])
+    with pytest.raises(ValueError, match="^a resource request needs at least one pool$"):
+        Seize("s", {})
+
+
+def test_a_pool_listed_twice_needs_two_units():
+    m, sz, ps = hold_line(lambda ps: {"resources": [ps["p"], ps["p"]]}, n=1, pools=(("p", 2),))
+    assert grants(m.run(until=20)) == [(1.0, 0, "p", 0), (1.0, 0, "p", 1)]
+
+
+def test_one_change_grants_every_request_it_can():
+    m, sz, ps = hold_line(lambda ps: {"resources": ps["p"]}, n=2, ia=0.5, pools=(("p", 1),))
+    m = Model()
+    p = m.add(ResourcePool("p", schedule=[(0, 0), (5, 2)]))
+    chain(m, Source("src", 1.0, limit=2), Seize("sz", p), Delay("d", 1.0), Release("rel"), Sink("k"))
+    assert [t for t, *_ in grants(m.run(until=20))] == [5.0, 5.0]
+
+
+def test_preemption_picks_the_lowest_priority_then_the_latest_seized_then_the_highest_unit():
+    def run(prios, ats):
+        m = Model()
+        p = m.add(ResourcePool("p", 2))
+        svc = m.add(Service("svc", p, 100.0, priority=lambda e: e.prio, on_preempted="resume"))
+        m.connect(svc.out, m.add(Sink("k")).inp)
+        for i, (pr, t) in enumerate(zip(prios, ats)):
+            s = m.add(Source(f"s{i}", t, limit=1, entity=lambda pr=pr: Entity(prio=pr)))
+            m.connect(s.out, svc.inp)
+        chain(m, Source("hi", 5.0, limit=1), Seize("urgent", p, priority=9, preempt=True), Release("rel"), Sink("k2"))
+        return [e for t, k, e, *_ in rows(m.run(until=10), ("preempt",))]
+    assert run([1, 0], [1.0, 2.0]) == [1]  # lowest priority
+    assert run([0, 0], [1.0, 2.0]) == [1]  # same priority: the latest seized
+    assert run([0, 0], [1.0, 1.0]) == [1]  # same time too: the highest unit index (entity 1 has unit 1)

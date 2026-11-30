@@ -192,3 +192,48 @@ def test_a_timeout_with_every_member_removed_closes_nothing():
     chain(m, Source("src", 1.0, limit=1), b, Unbatch("u"), Sink("k"))
     at(m, 2.0, lambda: b.remove(b.contents[0]))
     assert batches(m.run(until=20)) == []
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_exact_batch_and_unbatch_rows_and_params():
+    r = line(Batch("b", 2, close=None, on_batch=None), Unbatch("u"), n=2)
+    assert (2.0, "create", 2, "b", None, '{"attrs": {}, "members": [0, 1], "type": "Entity"}') in rows(r)
+    assert (2.0, "destroy", 2, "u", None, '{"unbatched": 2}') in rows(r)
+    b = next(x for x in r.meta["graph"]["blocks"] if x["id"] == "b")
+    assert set(b) >= {"size", "close", "timeout", "permanent", "entity", "on_batch"}
+
+
+def test_close_gets_the_block_and_the_rng_and_members_can_change_attrs_while_batched():
+    seen = []
+    r = line(Batch("b", close=lambda ms, b, rng: (seen.append((b.id, rng is b.model.rng)), len(ms) == 2)[1],
+                   on_batch=lambda batch, ms: [setattr(m, "color", "x") for m in ms]),
+             Unbatch("u"), n=2, ent=None) if False else None
+    m = Model()
+    b = Batch("b", close=lambda ms, b, rng: (seen.append((b.id, rng is b.model.rng)), len(ms) == 2)[1],
+              on_batch=lambda batch, ms: [setattr(x, "color", "x") for x in ms])
+    chain(m, Source("src", 1.0, limit=2, entity=Pallet), b, Unbatch("u"), Sink("k"))
+    r = m.run(until=10)
+    assert set(seen) == {("b", True)}
+    pallet_attr = [x for x in rows(r, ("attr",))]
+    assert pallet_attr == []  # Pallet has weight only; color is not traced
+
+
+def test_a_batched_member_attr_change_is_recorded_without_a_block():
+    class P(Entity):
+        tag = traced("")
+    m = Model()
+    chain(m, Source("src", 1.0, limit=2, entity=P),
+          Batch("b", 2, on_batch=lambda batch, ms: [setattr(x, "tag", "in") for x in ms]), Unbatch("u"), Sink("k"))
+    r = m.run(until=10)
+    assert (2.0, "attr", 0, None, None, '{"tag": "in"}') in rows(r)
+
+
+def test_unbatch_leaves_the_batch_empty():
+    got = []
+    m = Model()
+    u = Unbatch("u", on_exit=lambda e, blk: got.append(e.id))
+    chain(m, Source("src", 1.0, limit=2), Batch("b", 2, on_batch=lambda batch, ms: got.append(batch)), u, Sink("k"))
+    m.run(until=10)
+    assert got[0].members == [] and got[0].block is None

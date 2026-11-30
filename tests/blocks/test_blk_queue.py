@@ -174,3 +174,53 @@ def test_params_and_replication_reset():
     p = next(b for b in r.meta["graph"]["blocks"] if b["id"] == "q")
     assert (p["discipline"], p["priority"], p["timeout"]) == ("priority", "sev", 2.0)
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_the_pump_keeps_serving_after_the_head_reneges():
+    r = qline(timeout=lambda e, t: 1.5 if e.id == 1 else 100.0)[0].run(until=50)
+    assert served(r) == [0, 2]
+
+
+def test_an_entity_leaving_through_a_blocked_timeout_out_is_not_offered_through_out():
+    m = Model()
+    src, q = m.add(Source("src", 1.0, limit=3)), m.add(Queue("q", timeout=1.5))
+    chain(m, q, Delay("d", 10.0, capacity=1), Sink("k"))
+    m.connect(src.out, q.inp)
+    rd = m.add(Delay("rd", 4.0, capacity=1))
+    m.connect(q.timeout_out, rd.inp)
+    m.connect(rd.out, m.add(Sink("gone")).inp)
+    r = m.run(until=30)
+    assert (7.5, "exit", 2, "q", "timeout_out", '{"reason": "timeout"}') in rows(r)  # reason kept after the wait
+    assert not any(x[2] == 2 and x[1] == "exit" and x[3] == "q" and x[4] == "out" for x in rows(r))
+
+
+def test_priority_default_for_a_missing_attribute_is_zero_not_more():
+    def make(rng, n=iter(range(3))):
+        e = Entity()
+        if next(n) == 1:
+            e.priority = 0.5
+        return e
+    assert served(qline(ent=make, discipline="priority")[0].run(until=50)) == [0, 1, 2]
+    def make2(rng, n=iter(range(3))):
+        e = Entity()
+        if next(n) == 2:
+            e.priority = 0.5  # beats entity 1 (no attribute = 0)
+        return e
+    assert served(qline(ent=make2, discipline="priority")[0].run(until=50)) == [0, 2, 1]
+
+
+def test_callables_get_the_queue_and_the_rng():
+    seen = []
+    qline(discipline="priority", priority=lambda e, rng: (seen.append(rng is not None), e.id)[1])[0].run(until=50)
+    qline(discipline=lambda es, q: (seen.append(q.id == "q"), es[0])[1])[0].run(until=50)
+    assert seen and all(seen)
+
+
+def test_no_state_is_left_behind():
+    m, q = qline(timeout=1.5)
+    at(m, 2.5, lambda: q.remove(next(e for e in q.contents if e.id == 1)))
+    m.run(until=50)
+    assert (q._visit, q._leaving) == ({}, set())

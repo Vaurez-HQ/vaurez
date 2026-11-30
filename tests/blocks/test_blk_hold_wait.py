@@ -211,3 +211,30 @@ def test_signal_ignores_gates_without_conditions():
     at(m, 2.0, m.signal)
     r = m.run(until=5)
     assert gate_rows(r) == [(0.0, '{"open": false}')] and passed(r, "w") == []
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_conditions_get_the_block_and_the_rng():
+    seen = []
+    h = Hold("h", condition=lambda b, rng: (seen.append((b.id, rng is b.model.rng)), True)[1])
+    w = Wait("w", condition=lambda e, b, rng: (seen.append((b.id, rng is b.model.rng)), True)[1])
+    m = Model()
+    chain(m, Source("src", 1.0, limit=1), w, h, Sink("k"))
+    at(m, 2.0, m.signal)
+    m.run(until=5)
+    assert set(seen) == {("h", True), ("w", True)}
+    assert len([s for s in seen if s[0] == "h"]) == 2  # at setup and at the signal
+
+
+def test_wait_timeout_callable_gets_the_entity_and_no_state_is_left():
+    w = Wait("w", timeout=lambda e, t: 1.0 + e.id)
+    m = wline(w, n=2)
+    r = m.run(until=10)
+    assert [(t, e) for t, k, e, b, p, d in rows(r, ("exit",)) if b == "w"] == [(2.0, 0), (4.0, 1)]
+    w = Wait("w", timeout=5.0)
+    m = wline(w, n=1)
+    at(m, 2.0, lambda: w.remove(w.contents[0]))
+    m.run(until=10)
+    assert w._visit == {}

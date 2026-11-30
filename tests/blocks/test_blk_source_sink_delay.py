@@ -178,3 +178,22 @@ def test_replications_start_clean():
     r = run(Source("s", 1.0, limit=3), Delay("d", 2.5, capacity=1), Sink("k"), reps=2)
     strip = lambda rep: [x for x in rows(r, rep=rep)]
     assert strip(0) == strip(1)
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_entity_repr_and_traced_fields_are_separate():
+    class Two(Entity):
+        a = traced(1)
+        b = traced(2)
+    t = Two(a=10)
+    assert (t.a, t.b) == (10, 2) and repr(Part()) == "Part#None"
+
+
+def test_delay_leaves_no_state_behind():
+    m = Model()
+    d = Delay("d", 1.0)
+    chain(m, Source("src", 1.0, limit=3), d, Sink("k"))
+    m.run(until=10)
+    assert d._procs == {}

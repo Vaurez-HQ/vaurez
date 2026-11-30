@@ -48,7 +48,7 @@ def _check_rep(rep, rs, cap, size, gates):
         if t < last_t:
             fail("time went backwards", r)
         last_t = t
-        if isinstance(where.get(e), tuple) and kind != "unbatch":
+        if isinstance(where.get(e), tuple) and kind not in ("unbatch", "attr", "custom"):  # not movement
             fail(f"{kind} for an entity inside a batch", r)
         if kind == "create":
             if e in where or e in ended:
@@ -126,7 +126,8 @@ def _check_rep(rep, rs, cap, size, gates):
                 fail("repaired a unit that is not failed", r)
             failed.discard(key)
         elif kind in ("block", "unblock", "attr"):
-            if e not in ended and where.get(e) != b:
+            batched_attr = kind == "attr" and b is None and isinstance(where.get(e), tuple)
+            if e not in ended and where.get(e) != b and not batched_attr:
                 fail(f"{kind} for an entity not in {b}", r)
         if kind in ("destroy", "drop") and holding[e]:
             fail(f"{kind} of an entity still holding units", r)

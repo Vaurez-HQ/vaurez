@@ -174,3 +174,19 @@ def test_withdraw_finds_a_later_offer_at_the_same_port():
     r = m.run(until=30)
     assert (5.0, "unblock", 2, "s", "out0", '{"to": "d0", "withdrawn": true}') in rows(r)
     assert (11.0, "enter", 1, "d0", "inp", None) in rows(r)
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_three_way_probs_use_cumulative_bounds():
+    n = 3000
+    r = fan(SelectOutput("s", probs=[0.3, 0.3, 0.4]), n=n, seed=5).run(until=n + 1)
+    counts = [sum(1 for _, b in routes(r) if b == f"k{i}") for i in range(3)]
+    for c, p in zip(counts, (0.3, 0.3, 0.4)):
+        assert abs(c - p * n) < 2.576 * math.sqrt(n * p * (1 - p))
+
+
+def test_choose_error_message_names_the_valid_range():
+    with pytest.raises(SimError, match=r"choose returned 5, expected 0\.\.2$"):
+        fan(SelectOutput("s", choose=lambda e, b: 5, n=3)).run(until=10)

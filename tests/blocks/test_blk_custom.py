@@ -195,3 +195,44 @@ def test_an_entity_can_remove_itself_from_inside_its_process():
     chain(m, Source("src", 1.0, limit=1), Custom("c", proc), Sink("k"))
     r = m.run(until=5)
     assert (2.0, "enter", 0, "side", "inp", None) in rows(r)
+
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_request_passes_alternatives_priority_preempt_and_block():
+    from vz.blocks import Service
+
+    def urgent(block, e, port):
+        a, b = block.model.pools["a"], block.model.pools["b"]
+        yield block.request(e, alternatives=[a, b], priority=5, preempt=True)
+        block.release(e)
+        yield block.send(e)
+
+    m = Model()
+    a, b = m.add(ResourcePool("a", 1)), m.add(ResourcePool("b", 1))
+    chain(m, Source("lo", 1.0, limit=2), Service("svc", alternatives=[a, b], delay=10.0, on_preempted="resume"), Sink("k0"))
+    chain(m, Source("hi", 3.0, limit=1), Custom("c", urgent), Sink("k1"))
+    r = m.run(until=30)
+    assert (3.0, "preempt", 0, "svc", None, '{"by": 2}') in rows(r)
+    assert (3.0, "seize", 2, "c", None, None) in rows(r)
+
+
+def test_remove_an_entity_whose_process_already_ended():
+    def keep(block, e, port):
+        yield block.env.timeout(0)
+
+    m = Model()
+    c = Custom("c", keep)
+    chain(m, Source("src", 1.0, limit=1), c, Sink("k"))
+    at(m, 3.0, lambda: c.remove(c.contents[0]))
+    r = m.run(until=5)
+    assert (3.0, "drop", 0, "c", None, '{"reason": "removed"}') in rows(r)
+    assert c._procs == {}
+
+
+def test_params_include_start():
+    m = Model()
+    m.add(Custom("c", None, inputs=0, outputs=0, start=None))
+    g = m.run(until=1).meta["graph"]["blocks"][0]
+    assert set(g) >= {"process", "start", "inputs", "outputs"}
