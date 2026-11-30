@@ -75,9 +75,59 @@ def per_rep(table) -> list:
         by_rep[r[0]].append(r)
     blocks = [b["id"] for b in m["graph"]["blocks"]]
     pools = [p["id"] for p in m["graph"].get("pools", [])]
+    waits_at = _waits_at(m)
     return [{**_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]),
+             **_waits_rep(by_rep[rep], waits_at, m["warmup"]),
              **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"]),
              **_vars_rep(by_rep[rep], m["until"], m["warmup"])} for rep in range(m["replications"])]
+
+
+def _waits_at(m) -> list:
+    """Blocks where entities wait for resources inside: Service and Seize."""
+    return [b["id"] for b in m["graph"]["blocks"] if b["type"] in ("Service", "Seize")]
+
+
+def _waits_rep(rs, waits_at, warm):
+    """Per Service and Seize: mean time from enter to first grant, per granted visit."""
+    at, enter, waits = set(waits_at), {}, defaultdict(list)
+    for _, _, t, kind, e, b, *_ in rs:
+        if kind == "enter" and b in at:
+            enter[(e, b)] = t
+        elif kind == "seize" and (e, b) in enter:
+            t0 = enter.pop((e, b))
+            if t0 >= warm:
+                waits[b].append(t - t0)
+    return {("block", b, "mean_wait"): _mean(waits[b]) for b in waits_at}
+
+
+def _bins_rep(rs, period, bin, sl, warm):
+    """Per bin of creation time of day (t % period), for root entities created after warmup:
+    arrivals, mean_wait (creation to first grant, granted ones), service_level (share granted
+    within `sl`, of all arrivals), and loss_fraction."""
+    born, first, lost = {}, {}, set()
+    for _, _, t, kind, e, b, *_, data in rs:
+        if kind == "create":
+            d = json.loads(data)
+            if "clone_of" not in d and not d.get("members") and t >= warm:
+                born[e] = t
+        elif kind == "seize" and e in born and e not in first:
+            first[e] = t - born[e]
+        elif (kind == "drop" or (kind == "destroy" and data == LOST)) and e in born:
+            lost.add(e)
+    out = {}
+    for start in [i * bin for i in range(round(period / bin))]:
+        es = [e for e, t in born.items() if start <= t % period < start + bin]
+        key = f"{start:g}"
+        out[("bin", key, "arrivals")] = len(es)
+        if not es:
+            continue
+        ws = [first[e] for e in es if e in first]
+        if ws:
+            out[("bin", key, "mean_wait")] = _mean(ws)
+        if sl is not None:
+            out[("bin", key, "service_level")] = sum(w <= sl for w in ws) / len(es)
+        out[("bin", key, "loss_fraction")] = sum(e in lost for e in es) / len(es)
+    return out
 
 
 class _Step:
@@ -306,22 +356,34 @@ def _by_rep(rs, attr, waits_at, until, warm):
     return out
 
 
-def summarize(table, by=()) -> dict:
+COUNTS = ("created", "arrivals")  # grouped counts: 0 in a replication without that group
+
+
+def summarize(table, by=(), period=None, bin=None, sl=None) -> dict:
     """Mean ± CI over replications of every per-replication metric. `by`: attribute names to
-    group by (see _by_rep). A grouped metric averages over the replications that have it, except
-    counts, which are 0 where missing."""
+    group by (see _by_rep). `period` and `bin`: time-of-day bins (see _bins_rep), with `sl` the
+    service level threshold. A grouped metric averages over the replications that have it,
+    except counts, which are 0 where missing."""
+    if (period is None) != (bin is None):
+        raise ValueError("give both period and bin")
+    if period is not None and abs(period / bin - round(period / bin)) > 1e-9:
+        raise ValueError("bin must divide period")
     reps = per_rep(table)
     out = {k: estimate([r[k] for r in reps]) for k in reps[0]}
-    if by:
+    if by or period:
         m = meta(table)
-        waits_at = {b["id"] for b in m["graph"]["blocks"] if b["type"] in ("Service", "Seize")}
+        waits_at = set(_waits_at(m))
         by_rep = defaultdict(list)
         for r in rows(table):
             by_rep[r[0]].append(r)
-        grouped = [{k: v for a in by for k, v in _by_rep(by_rep[i], a, waits_at, m["until"], m["warmup"]).items()}
-                   for i in range(m["replications"])]
+        grouped = []
+        for i in range(m["replications"]):
+            g = {k: v for a in by for k, v in _by_rep(by_rep[i], a, waits_at, m["until"], m["warmup"]).items()}
+            if period:
+                g.update(_bins_rep(by_rep[i], period, bin, sl, m["warmup"]))
+            grouped.append(g)
         for k in dict.fromkeys(k for g in grouped for k in g):
-            vals = [g.get(k, 0 if k[2] == "created" else None) for g in grouped]
+            vals = [g.get(k, 0 if k[2] in COUNTS else None) for g in grouped]
             out[k] = estimate([v for v in vals if v is not None])
     return out
 

@@ -97,3 +97,14 @@ def test_run_by_prints_grouped_tables(tmp_path, capsys):
     text = capsys.readouterr().out
     for word in ("by kind", "mean_wait svc", "pool by team", "crew red", "crew blue"):
         assert word in text
+
+
+def test_run_time_of_day_bins(tmp_path, capsys):
+    path = tmp_path / "m.py"
+    path.write_text(BY_MODEL)
+    main(["run", str(path), "--until", "40", "--period", "20", "--bin", "10", "--sl", "0.5"])
+    text = capsys.readouterr().out
+    for word in ("time of day", "service_level", "arrivals", "bin start"):
+        assert word in text
+    with pytest.raises(SystemExit, match="go together"):
+        main(["run", str(path), "--until", "40", "--period", "20"])

@@ -45,7 +45,7 @@ def load_model(path) -> Model:
     return model
 
 
-def scoped_table(st, scope, title=None) -> Table | None:
+def scoped_table(st, scope, title=None, label=None) -> Table | None:
     """One row per id of `scope`, one column per metric; None if the scope has no metrics."""
     ids = list(dict.fromkeys(k[1] for k in st if k[0] == scope))
     if not ids:
@@ -54,7 +54,7 @@ def scoped_table(st, scope, title=None) -> Table | None:
         ids.sort()
     metrics = list(dict.fromkeys(k[2] for k in st if k[0] == scope))
     table = Table(title=title or scope)
-    for col in (scope.split(" ")[-1] if scope.startswith("by ") else "pool", *metrics):
+    for col in (label or (scope.split(" ")[-1] if scope.startswith("by ") else "pool"), *metrics):
         table.add_column(col)
     for i in ids:
         table.add_row(i, *(str(st[(scope, i, m)]) if (scope, i, m) in st else "" for m in metrics))
@@ -66,7 +66,9 @@ def cmd_run(args, console):
     if args.seed is not None:
         model.seed = args.seed
     result = model.run(until=args.until, replications=args.reps, warmup=args.warmup)
-    st = summarize(result.trace, by=args.by or ())
+    if (args.period is None) != (args.bin is None):
+        raise SystemExit("--period and --bin go together")
+    st = summarize(result.trace, by=args.by or (), period=args.period, bin=args.bin, sl=args.sl)
     table = Table(title=f"{args.model}  until={args.until} reps={args.reps} warmup={args.warmup} seed={model.seed}")
     gates = any(k[2] == "fraction_open" for k in st)
     blocking = any(k[2] == "mean_blocked" and st[k].mean > 0 for k in st)
@@ -101,6 +103,9 @@ def cmd_run(args, console):
             t = scoped_table(st, scope)
             if t is not None:
                 console.print(t)
+    if args.period is not None:
+        console.print(scoped_table(st, "bin", f"by time of day (period {args.period:g}, bin {args.bin:g}, by creation time)",
+                                   label="bin start"))
     if args.out:
         result.write(args.out)
         console.print(f"trace written to {args.out}")
@@ -209,6 +214,9 @@ def main(argv=None):
     r.add_argument("--out", help="write the trace here (.parquet or .jsonl)")
     r.add_argument("--by", action="append", metavar="ATTR",
                    help="also group by this entity attribute (from create rows) or unit attribute (repeatable)")
+    r.add_argument("--period", type=float, help="time-of-day period for --bin tables, e.g. 1440")
+    r.add_argument("--bin", type=float, help="bin width within --period, e.g. 60")
+    r.add_argument("--sl", type=float, help="service level threshold: share first granted within this wait")
     v = sub.add_parser("validate", help="run the analytical validation cases against closed-form theory")
     v.add_argument("--case", action="append", help="case name (repeatable); default: all")
     v.add_argument("--seeds", type=int, default=3, choices=range(1, len(SEEDS) + 1), metavar="N",
