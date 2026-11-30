@@ -24,6 +24,7 @@ class Estimate:
     mean: float
     half: float  # 95% CI half-width; NaN with one replication
     n: int
+    df: float | None = None  # degrees of freedom of the t interval; None means n - 1
 
     @property
     def lo(self):
@@ -36,6 +37,12 @@ class Estimate:
     def covers(self, x) -> bool:
         return self.lo <= x <= self.hi
 
+    @property
+    def half99(self):
+        """99% CI half-width, rescaled from the stored 95% one."""
+        df = self.df if self.df is not None else self.n - 1
+        return self.half * t_quantile(0.995, df) / t_quantile(0.975, df) if df > 0 else NAN
+
     def __str__(self):
         return f"{self.mean:.4g}" if math.isnan(self.half) else f"{self.mean:.4g} ± {self.half:.2g}"
 
@@ -46,6 +53,15 @@ def estimate(values) -> Estimate:
     if n < 2 or math.isnan(mean):
         return Estimate(mean, NAN, n)
     return Estimate(mean, t_quantile(0.975, n - 1) * statistics.stdev(values) / math.sqrt(n), n)
+
+
+def welch(a, b) -> Estimate:
+    """mean(a) - mean(b) with a Welch-Satterthwaite t interval (95% in `half`, 99% in `half99`)."""
+    va, vb = statistics.variance(a) / len(a), statistics.variance(b) / len(b)
+    se2 = va + vb
+    df = se2**2 / (va**2 / (len(a) - 1) + vb**2 / (len(b) - 1)) if se2 else math.inf
+    mean = statistics.fmean(a) - statistics.fmean(b)
+    return Estimate(mean, t_quantile(0.975, df) * math.sqrt(se2), len(a) + len(b), df)
 
 
 def _mean(xs):
@@ -186,4 +202,20 @@ def levels(table, block, rep=0) -> list:
         if r[0] == rep and r[5] == block and r[3] in DELTA:
             lvl += DELTA[r[3]]
             out.append((r[2], lvl))
+    return out
+
+
+def pool_levels(table, pool, rep=0) -> dict:
+    """Busy, capacity, and failed units of `pool` over time, each a step series [(t, level), ...]."""
+    out = {"busy": [(0.0, 0)], "capacity": [(0.0, 0)], "failed": [(0.0, 0)]}
+    for r in rows(table):
+        if r[0] != rep or r[7] != pool:
+            continue
+        kind, t = r[3], r[2]
+        if kind in ("seize", "release"):
+            out["busy"].append((t, out["busy"][-1][1] + (1 if kind == "seize" else -1)))
+        elif kind in ("fail", "repair"):
+            out["failed"].append((t, out["failed"][-1][1] + (1 if kind == "fail" else -1)))
+        elif kind == "capacity":
+            out["capacity"].append((t, json.loads(r[9])["capacity"]))
     return out

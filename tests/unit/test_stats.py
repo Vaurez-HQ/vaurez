@@ -85,3 +85,15 @@ def test_pool_stats():
 def test_estimate_with_nan_is_nan():
     e = estimate([1.0, math.nan, 2.0])
     assert math.isnan(e.mean) and math.isnan(e.half) and e.n == 3
+
+
+def test_welch_known_samples():
+    from vz.stats import t_quantile, welch
+    w = welch([1, 2, 3, 4, 5], [2, 4, 6])
+    se = (2.5 / 5 + 4 / 3) ** 0.5
+    df = (2.5 / 5 + 4 / 3) ** 2 / ((2.5 / 5) ** 2 / 4 + (4 / 3) ** 2 / 2)
+    assert w.mean == pytest.approx(-1.0)
+    assert w.df == pytest.approx(df) and df == pytest.approx(3.533, abs=1e-3)
+    assert w.half == pytest.approx(t_quantile(0.975, df) * se)
+    assert w.half99 == pytest.approx(t_quantile(0.995, df) * se)
+    assert w.covers(0) and not welch([10, 11, 12], [0, 1, 2]).covers(0)

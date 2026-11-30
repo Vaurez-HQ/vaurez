@@ -1,0 +1,70 @@
+import builtins
+import runpy
+
+import pytest
+
+from vz import Model
+from vz.blocks import Seize, Delay, Release, Sink, Source
+from vz.cli import main
+from vz.core import trace
+from vz.resources import ResourcePool
+from vz.stats import pool_levels
+
+
+@pytest.fixture(scope="module")
+def clinic_trace(tmp_path_factory):
+    path = tmp_path_factory.mktemp("rep") / "clinic.parquet"
+    runpy.run_path("examples/clinic.py")["model"].run(until=1500, replications=3).write(path)
+    return path
+
+
+def test_report_has_every_block_and_pool_and_no_external_scripts(clinic_trace, monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    main(["report", str(clinic_trace), "--no-open"])
+    html = clinic_trace.with_suffix(".html").read_text()
+    assert not opened
+    g = trace.meta(trace.read(clinic_trace))["graph"]
+    for item in (*g["blocks"], *g["pools"]):
+        assert item["id"] in html
+    assert "<script src=" not in html
+    sections = html.split('<section id="')[1:]
+    charts = [s for s in sections if s.startswith(("contents", "pools", "time-in-system", "replications"))]
+    assert len(charts) == 4
+    assert all("plotly-graph-div" in s for s in charts)
+
+
+def test_report_opens_browser_and_honors_output(clinic_trace, tmp_path, monkeypatch):
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    out = tmp_path / "r.html"
+    main(["report", str(clinic_trace), "-o", str(out)])
+    assert out.exists() and opened and opened[0].endswith("r.html")
+
+
+def test_missing_plotly_gives_install_hint(clinic_trace, monkeypatch):
+    real = builtins.__import__
+
+    def no_plotly(name, *a, **kw):
+        if name.startswith("plotly"):
+            raise ImportError(name)
+        return real(name, *a, **kw)
+
+    monkeypatch.setattr(builtins, "__import__", no_plotly)
+    with pytest.raises(SystemExit) as e:
+        main(["report", str(clinic_trace), "--no-open"])
+    assert "pip install vz[report]" in str(e.value)
+
+
+def test_pool_levels_golden():
+    """Source every 1.0 (2 entities) seizes a 1-unit pool, holds 1.5, releases. Entity 1 waits from 2.0 to 2.5."""
+    m = Model(seed=0)
+    pool = m.add(ResourcePool("p", 1))
+    chain = [m.add(Source("src", 1.0, limit=2)), m.add(Seize("sz", pool)), m.add(Delay("d", 1.5)),
+             m.add(Release("rel")), m.add(Sink("sink"))]
+    for a, b in zip(chain, chain[1:]):
+        m.connect(a.out, b.inp)
+    lv = pool_levels(m.run(until=10).trace, "p")
+    assert lv["busy"] == [(0.0, 0), (1.0, 1), (2.5, 0), (2.5, 1), (4.0, 0)]
+    assert lv["capacity"] == [(0.0, 0), (0.0, 1)]
+    assert lv["failed"] == [(0.0, 0)]
