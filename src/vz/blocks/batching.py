@@ -170,7 +170,10 @@ class Combine(Block):
 
     def _entered(self, entity, port):
         orig = entity.clone_of
-        if orig is not None and any(c is entity for c in orig.clones):
+        attached = orig is not None and any(c is entity for c in orig.clones)
+        if attached and getattr(orig, "_ended", False):
+            self._orphan(entity)
+        elif attached:
             self._waiting.setdefault(orig.id, [None, []])[1].append(entity)
             self._check(orig)
         elif entity.clones:
@@ -201,6 +204,21 @@ class Combine(Block):
             c.block = None
             end(c)
         self.env.process(self._send(original))
+        self._space_freed()
+
+    def _orphan(self, clone):
+        """`clone`'s original has ended, so nothing will ever combine it: destroy it here."""
+        entry = self._waiting.get(clone.clone_of.id)
+        if entry is not None:
+            entry[1][:] = [c for c in entry[1] if c is not clone]
+            if entry[0] is None and not entry[1]:
+                del self._waiting[clone.clone_of.id]
+        if clone.held:
+            raise SimError(f"{self.id}: orphan {clone!r} destroyed while holding {clone.held}")
+        self.model.record("destroy", clone, self, data={"reason": "orphan", "clone_of": clone.clone_of.id})
+        self.contents.remove(clone)
+        clone.block = None
+        end(clone)
         self._space_freed()
 
     def _removing(self, entity):

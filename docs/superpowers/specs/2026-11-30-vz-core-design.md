@@ -366,6 +366,12 @@ Plan 4 finishes Phase 1. Its job is to make "is the engine correct" answerable b
 - **Property tests** compare entries minus exits with the live contents of the last replication (live block state belongs to the last replication), not replication 0. Drop-capable stages (Queue `on_full="drop"`, Service `on_preempted="drop"`) are not generated inside Batch or Seize pairs, since dropping a batch with members or an entity holding units is a `SimError` by design.
 - **Results.** `vz validate` (seeds 11, 13, 17): 24 PASS, 2 NOISE (mm1_impatience L, mm1k_balking L; one seed each just outside, bias -0.06 and +0.38), 0 FAIL. The Ciw oracle agrees on all five networks; the tandem difference (z about 0.8) was rechecked on three other seed sets at 60 replications (+0.012, +0.008, -0.010). Hypothesis found no bug in 200 examples.
 
+## Fix round A (from dogfooding)
+
+Plan: `docs/superpowers/plans/2026-11-30-fixes-a.md`. Finding ids refer to `docs/dogfood/findings.md`.
+
+- **Orphan clones (F12).** When an original ends (destroyed or dropped) while clones are still attached to it, those clones can never be combined. A clone waiting in a Combine is destroyed at once, and an attached clone that reaches a Combine later is destroyed on arrival: `destroy`, `data={"reason": "orphan", "clone_of": original_id}`. Attached clones elsewhere keep flowing (their work may be real, like a running lab test). Clones detached by an earlier `need` release still pass straight through.
+
 ## Out of scope for Phase 1
 
 Any web UI, canvas, live mode, spatial or 3D views, agent-based and system dynamics paradigms, optimization experiments, verticals, desktop packaging.
