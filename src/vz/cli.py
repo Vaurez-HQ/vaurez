@@ -263,7 +263,10 @@ def cmd_trace(args, console):
 def cmd_report(args, console):
     from vz.report import build_report
     out = Path(args.output or Path(args.trace).with_suffix(".html"))
-    out.write_text(build_report(trace.read(args.trace), by=args.by or ()), encoding="utf-8")
+    if (args.period is None) != (args.bin is None):
+        raise SystemExit("--period and --bin go together")
+    out.write_text(build_report(trace.read(args.trace), by=args.by or (), period=args.period, bin=args.bin),
+                   encoding="utf-8")
     console.print(f"report written to {out}")
     if not args.no_open:
         webbrowser.open(out.resolve().as_uri())
@@ -308,6 +311,8 @@ def main(argv=None):
     rp.add_argument("-o", "--out", "--output", dest="output", help="HTML file (default: the trace path with .html)")
     rp.add_argument("--no-open", action="store_true", help="do not open the report in a browser")
     rp.add_argument("--by", action="append", metavar="ATTR", help="add grouped tables, as in `vz run --by`")
+    rp.add_argument("--period", type=float, help="fold contents and output-rate charts onto one period")
+    rp.add_argument("--bin", type=float, help="bin width within --period")
     args = p.parse_args(argv)
     console = Console(width=160)
     {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report}[args.cmd](args, console)
