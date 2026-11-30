@@ -35,15 +35,28 @@ model.connect(svc.out, sink.inp)
 
 ```sh
 vz run model.py --until 1000 --reps 10 --warmup 100 --out trace.parquet   # summary tables; .jsonl also works
+vz run model.py --by acuity --period 1440 --bin 60 --sl 0.33   # per attribute and per hour of day
 vz trace trace.parquet --entity 42            # follow one entity through batches and clones
+vz trace trace.parquet --entity 42 --journey  # one row per block visit: in, out, waited, outcome
 vz trace trace.parquet --kind drop --summary  # filter by rep, block, kind, time; counts per kind and block
 vz report trace.parquet                       # one offline HTML file with charts, from the trace alone
+vz report trace.parquet --period 1440 --bin 60  # charts folded onto one day
 vz validate                                   # analytical cases on 3 fixed seeds: PASS, NOISE, or FAIL
 vz validate --case md1 --deep --seeds 5       # longer runs to chase a small bias
 ```
 
+**Buffers in front of a Service.** Entities waiting for units stay inside the Service, which has
+unlimited capacity by default. So a finite `Queue` in front of it never fills, and nothing upstream
+ever blocks. Give the Service `capacity=1` (one in service at a time) to make the buffer real.
+
+**Release everything now.** A Hold opened and closed at the same instant lets only one entity
+through, because blocks offer one entity at a time. To let a whole group go at once (a truck
+departs), keep them in a `Wait` and call `free_all()`.
+
 `examples/` has an M/M/1, a clinic (priorities, shifts, breakdowns), and an assembly line (batching,
-fork and join, gates).
+fork and join, gates). `examples/dogfood/` has five larger models, each with its problem statement
+and the expected numbers written before it was run: a factory line, a hospital emergency department,
+a call center, a warehouse, and an (s, S) inventory.
 
 ## How correctness is checked
 

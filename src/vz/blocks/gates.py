@@ -8,7 +8,9 @@ from vz.resources.pool import ResourcePool
 
 class Hold(Block):
     """A gate entities pass in zero time. While closed it refuses offers, so upstream blocks.
-    `open()`, `close()`, `toggle()`, or `condition(block) -> bool` re-evaluated at model.signal()."""
+    `open()`, `close()`, `toggle()`, or `condition(block) -> bool` re-evaluated at model.signal().
+    Upstream offers one entity at a time, so opening and closing at the same instant passes only
+    one. To let a whole group go at once, hold them in a Wait and call `Wait.free_all()`."""
 
     def __init__(self, id, open=True, *, condition=None, **kw):
         if "on_full" in kw:

@@ -116,6 +116,8 @@ RELEASE = ("before_send", "after_send")
 
 class Service(_Patient):
     """Seize, delay, release, send, in one block; waiting entities stay in its contents.
+    Capacity is unlimited by default, so a finite Queue in front never fills and never blocks
+    upstream; set `capacity=1` (one in service) to make such a buffer real.
     `preempt`: this block's requests may take units from lower-priority preemptible holders.
     `on_preempted`: None (not preemptible), "resume" (remaining time), "restart" (fresh sample),
     or "drop" (entity leaves as lost). `timeout`: see _Patient. `where`: see Seize.
