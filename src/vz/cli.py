@@ -7,6 +7,10 @@ from rich.table import Table
 
 from vz.core.model import Model
 from vz.stats import levels
+from vz.validation import cases, run_case
+from vz.validation.verdict import verdict
+
+SEEDS = (11, 13, 17, 19, 23, 29, 31, 37, 41, 43)
 
 BARS = "▁▂▃▄▅▆▇█"
 
@@ -70,6 +74,33 @@ def cmd_run(args, console):
         console.print(f"trace written to {args.out}")
 
 
+def cmd_validate(args, console):
+    if args.list:
+        for c in cases.CASES:
+            console.print(f"{c.name:24} {c.description}")
+        return
+    chosen = [cases.find(n) for n in args.case] if args.case else cases.CASES
+    seeds = SEEDS[:args.seeds]
+    table = Table(title=f"vz validate  seeds={list(seeds)}{'  deep' if args.deep else ''}  (mean ± 99% CI)")
+    for col in ("case", "check", "theory", *(f"seed {s}" for s in seeds), "bias", "verdict"):
+        table.add_column(col)
+    failed = False
+    for case in chosen:
+        per_seed = [run_case(case, s, scale=4 if args.deep else 1) for s in seeds]
+        for i, check in enumerate(case.checks):
+            ests = [r[i][1] for r in per_seed]
+            label, bias = verdict(ests, check.theory, check.tol)
+            failed |= label == "FAIL"
+            color = {"PASS": "green", "NOISE": "yellow", "FAIL": "red"}[label]
+            cells = [f"{e.mean:.4g} ± {check.tol * abs(check.theory) if check.tol is not None else e.half99:.2g}"
+                     for e in ests]
+            table.add_row(case.name, check.name, f"{check.theory:.4g}", *cells, f"{bias:+.2f}",
+                          f"[{color}]{label}[/{color}]")
+    console.print(table)
+    if failed:
+        raise SystemExit(1)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="vz")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -80,7 +111,12 @@ def main(argv=None):
     r.add_argument("--warmup", type=float, default=0.0)
     r.add_argument("--seed", type=int)
     r.add_argument("--out", help="write the trace here (.parquet or .jsonl)")
+    v = sub.add_parser("validate", help="run the analytical validation cases against closed-form theory")
+    v.add_argument("--case", action="append", help="case name (repeatable); default: all")
+    v.add_argument("--seeds", type=int, default=3, choices=range(1, len(SEEDS) + 1), metavar="N",
+                   help=f"run on the first N of the fixed seeds {SEEDS}")
+    v.add_argument("--deep", action="store_true", help="4x replications, 2x horizon and warmup")
+    v.add_argument("--list", action="store_true", help="list the cases and exit")
     args = p.parse_args(argv)
     console = Console(width=160)
-    if args.cmd == "run":
-        cmd_run(args, console)
+    {"run": cmd_run, "validate": cmd_validate}[args.cmd](args, console)
