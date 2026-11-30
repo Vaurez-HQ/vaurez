@@ -8,7 +8,7 @@ Ledger for Part A of `docs/superpowers/plans/2026-11-30-testing-phase.md`. One r
 
 ## Synthesis (A6)
 
-Five models, all built with the public API only, run through `vz run`, `vz trace`, and `vz report`. Every back-of-envelope expectation was met or explained (factory arrivals: source blocking; call center night service level: tiny staff groups; warehouse dock wait: night pick backlog). No engine result was wrong. The one engine bug is F12 (orphan clones). 30 findings: 1 bug, 14 missing, 7 friction, 7 tooling, 2 docs (F07 and F24 are docs).
+Five models, all built with the public API only, run through `vz run`, `vz trace`, and `vz report`. Every back-of-envelope expectation was met or explained (factory arrivals: source blocking; call center night service level: tiny staff groups; warehouse dock wait: night pick backlog). No engine result was wrong. The one engine bug is F12 (orphan clones). 30 findings: 1 bug, 12 missing, 7 friction, 8 tooling, 2 docs.
 
 Score = models hit x severity weight (bug 3, missing 2, friction 1.5, tooling 1, docs 1).
 
