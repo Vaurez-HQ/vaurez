@@ -63,6 +63,10 @@ class Dispatcher:
         self.run()
         return ev
 
+    def cancel(self, entity):
+        """Drop `entity`'s pending requests; their events never fire."""
+        self.pending = [r for r in self.pending if r.entity is not entity]
+
     def run(self):
         # ponytail: full scan of pending requests on every change; index by pool if models get huge
         if self._running:

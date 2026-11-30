@@ -32,3 +32,15 @@ def assert_covers(est, theory, what):
     half = est.half * t_quantile(0.995, est.n - 1) / t_quantile(0.975, est.n - 1)
     assert est.mean - half <= theory <= est.mean + half, (
         f"{what}: theory {theory:.4f} outside 99% CI [{est.mean - half:.4f}, {est.mean + half:.4f}] (95%: {est})")
+
+
+def mm1_impatience(lam, mu, theta, nmax=200):
+    """M/M/1+M: waiting customers renege at rate theta each. Birth and death chain on the number in
+    system, truncated at nmax: birth lam, death mu + (n - 1) * theta."""
+    w = [1.0]
+    for n in range(1, nmax + 1):
+        w.append(w[-1] * lam / (mu + (n - 1) * theta))
+    p = [x / sum(w) for x in w]
+    L = sum(n * pn for n, pn in enumerate(p))
+    Lq = sum((n - 1) * pn for n, pn in enumerate(p) if n > 1)
+    return {"L": L, "Lq": Lq, "P0": p[0], "P_abandon": theta * Lq / lam}

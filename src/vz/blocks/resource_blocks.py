@@ -34,6 +34,10 @@ class Seize(Block):
         yield self.model._dispatch.request(entity, self, self.options, _priority(self.priority, entity), self.preempt)
         yield self.out.send(entity)
 
+    def _removing(self, entity):
+        # ponytail: the waiting process is left suspended on an event that never fires; it is garbage
+        self.model._dispatch.cancel(entity)
+
 
 class Release(Block):
     """Release all held units, or only those of `resources` (a pool or list of pools)."""
@@ -103,7 +107,9 @@ class Service(Block):
                 start = self.now
                 yield self.env.timeout(dur)
                 break
-            except simpy.Interrupt:
+            except simpy.Interrupt as i:
+                if i.cause == "removed":
+                    return
                 if self.on_preempted == "drop":
                     del self._procs[e]
                     lose(e, self.out, self, None, {"reason": "preempted"})
@@ -113,6 +119,15 @@ class Service(Block):
         release(e, self._held.pop(e), self)
         del self._procs[e]
         yield self.out.send(e)
+
+    def _removing(self, entity):
+        proc = self._procs.pop(entity, None)
+        if proc is None:  # already released, blocked on its send: remove() withdraws that
+            return
+        self.model._dispatch.cancel(entity)
+        if entity in self._held:
+            release(entity, self._held.pop(entity), self)
+        proc.interrupt("removed")
 
     def _preempted(self, entity):
         """Called by the dispatcher after it released this entity's units."""

@@ -25,3 +25,23 @@ def golden_model(**delay_kw):
     m.connect(src.out, d.inp)
     m.connect(d.out, k.inp)
     return m
+
+
+class _At(Sink):
+    """Runs fn() at time t each replication. A Sink subclass only to borrow a Block; never connected."""
+
+    def __init__(self, id, t, fn):
+        super().__init__(id)
+        self.inputs = []
+        self.t, self.fn = t, fn
+
+    def _start(self):
+        def run():
+            yield self.env.timeout(self.t)
+            self.fn()
+        self.env.process(run())
+
+
+def at(m, t, fn, id=None):
+    """Call fn() at sim time t in every replication of model m."""
+    return m.add(_At(id or f"at{len(m.blocks)}", t, fn))

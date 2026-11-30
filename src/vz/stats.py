@@ -8,7 +8,7 @@ from statistics import NormalDist
 
 from vz.core.trace import meta, rows
 
-DELTA = {"create": 1, "enter": 1, "exit": -1, "destroy": -1}
+DELTA = {"create": 1, "enter": 1, "unbatch": 1, "exit": -1, "destroy": -1, "batch": -1}
 NAN = math.nan
 
 
@@ -112,29 +112,40 @@ def _one_rep(rs, blocks, until, warm):
     entries, exits, drops, times = defaultdict(int), defaultdict(int), defaultdict(int), defaultdict(list)
     since, born, sys_times = {}, {}, []
     created = destroyed = dropped = 0
-    for _, _, t, kind, e, b, *_ in rs:
+    batched = _Step(warm)
+    gate = {}  # Hold block -> step of open (1) / closed (0)
+    for _, _, t, kind, e, b, _, _, _, data in rs:
         d = DELTA.get(kind)
         if d:
             area[b] += level[b] * (max(t, warm) - max(last[b], warm))
             last[b] = t
             level[b] += d
             peak[b] = max(peak[b], level[b])
-        if kind in ("create", "enter"):
+        if kind in ("create", "enter", "unbatch"):
             since[(e, b)] = t
             entries[b] += t >= warm
-        elif kind in ("exit", "destroy"):
+        elif kind in ("exit", "destroy", "batch"):
             t0 = since.pop((e, b))
             if t0 >= warm:
                 times[b].append(t - t0)
             exits[b] += t >= warm
+        if kind == "gate":
+            gate.setdefault(b, _Step(warm)).set(t, int(json.loads(data)["open"]))
+        if kind == "batch":
+            batched.set(t, batched.level + 1)
+        elif kind == "unbatch":
+            batched.set(t, batched.level - 1)
         if kind == "create":
             born[e] = t
             created += t >= warm
         elif kind == "destroy":
             t0 = born.pop(e)
-            if t0 >= warm:
-                sys_times.append(t - t0)
-            destroyed += t >= warm
+            # ponytail: a destroy with data is internal (absorbed into a batch, combined, unbatched),
+            # not a departure; only data-less (Sink) destroys count toward throughput and time in system
+            if data is None:
+                if t0 >= warm:
+                    sys_times.append(t - t0)
+                destroyed += t >= warm
         elif kind == "drop":
             born.pop(e)
             dropped += t >= warm
@@ -148,6 +159,9 @@ def _one_rep(rs, blocks, until, warm):
         out[("block", b, "mean_contents")] = area[b] / span
         out[("block", b, "max_contents")] = peak[b]
         out[("block", b, "mean_time")] = _mean(times[b])
+    for b, g in gate.items():
+        g.set(until, g.level)
+        out[("block", b, "fraction_open")] = g.area / span
     out[("system", "", "created")] = created
     out[("system", "", "destroyed")] = destroyed
     out[("system", "", "dropped")] = dropped
@@ -155,6 +169,8 @@ def _one_rep(rs, blocks, until, warm):
     out[("system", "", "mean_time_in_system")] = _mean(sys_times)
     out[("system", "", "throughput")] = destroyed / span
     out[("system", "", "mean_in_system")] = math.fsum(area[b] for b in blocks) / span
+    batched.set(until, batched.level)
+    out[("system", "", "mean_in_batches")] = batched.area / span
     return out
 
 

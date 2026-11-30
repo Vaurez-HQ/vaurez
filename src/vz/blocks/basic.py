@@ -1,6 +1,8 @@
 """Source, Sink, Delay."""
+import simpy
+
 from vz.core.block import Block
-from vz.core.entity import Entity
+from vz.core.entity import Entity, end
 from vz.core.errors import SimError
 from vz.dist import as_sampler
 
@@ -44,9 +46,12 @@ class Sink(Block):
     def _entered(self, entity, port):
         if entity.held:
             raise SimError(f"{self.id}: {entity!r} reached the sink still holding {entity.held}")
+        if getattr(entity, "members", None):
+            raise SimError(f"{self.id}: batch {entity!r} reached the sink with members inside; unbatch first")
         self.model.record("destroy", entity, self)
         self.contents.remove(entity)
         entity.block = None
+        end(entity)
 
 
 class Delay(Block):
@@ -62,9 +67,21 @@ class Delay(Block):
     def params(self):
         return {**super().params(), "delay": self.delay}
 
+    def _setup(self):
+        super()._setup()
+        self._procs = {}
+
     def _entered(self, entity, port):
-        self.env.process(self._hold(entity))
+        self._procs[entity] = self.env.process(self._hold(entity))
 
     def _hold(self, entity):
-        yield self.env.timeout(self._d(self.model, entity))
-        yield self.out.send(entity)
+        try:
+            yield self.env.timeout(self._d(self.model, entity))
+            yield self.out.send(entity)
+        except simpy.Interrupt:
+            return
+        finally:
+            self._procs.pop(entity, None)
+
+    def _removing(self, entity):
+        self._procs.pop(entity).interrupt()

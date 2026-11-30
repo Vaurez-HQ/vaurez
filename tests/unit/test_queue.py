@@ -67,3 +67,37 @@ def test_capacity_with_drop():
 def test_capacity_with_block_pauses_source():
     r = line(n=5, capacity=2).run(until=50)
     assert "block" in kinds(r) and "drop" not in kinds(r)
+
+
+def test_on_at_head_lifo_sequence():
+    heads = []
+    m = line("lifo", n=4, on_at_head=lambda e, q: heads.append((q.now, e.id)))
+    m.run(until=25)
+    assert heads == [(1.0, 0), (2.0, 1), (3.0, 2), (4.0, 3), (11.0, 2), (21.0, 1)]
+
+
+def test_timeout_requires_timeout_out_connected():
+    m = line(timeout=1.0)
+    with pytest.raises(SimError, match="timeout_out is not connected"):
+        m.run(until=5)
+
+
+def test_timeout_into_blocked_target_waits_then_leaves():
+    """The renege offer itself blocks; the pump must not re-offer that entity through `out`."""
+    m = Model()
+    src = m.add(Source("src", 1.0, limit=3))
+    q = m.add(Queue("q", timeout=1.5))
+    d = m.add(Delay("d", 10.0, capacity=1))
+    rd = m.add(Delay("rd", 4.0, capacity=1))
+    k = m.add(Sink("sink"))
+    m.connect(src.out, q.inp)
+    m.connect(q.out, d.inp)
+    m.connect(d.out, k.inp)
+    m.connect(q.timeout_out, rd.inp)
+    m.connect(rd.out, k.inp)
+    ev = events(m.run(until=30), ("t", "kind", "entity", "block", "port"))
+    # e1 reneges at 3.5 into rd; e2 times out at 4.5 but rd is busy until 7.5
+    assert (3.5, "exit", 1, "q", "timeout_out") in ev
+    assert (4.5, "block", 2, "q", "timeout_out") in ev
+    assert (7.5, "exit", 2, "q", "timeout_out") in ev
+    assert not any(k == "exit" and e == 2 and b == "q" and p == "out" for (_, k, e, b, p) in ev)

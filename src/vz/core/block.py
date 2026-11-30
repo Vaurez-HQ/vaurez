@@ -2,24 +2,31 @@
 import math
 
 from vz.core.errors import SimError
-from vz.core.ports import InPort, OutPort, drain
+from vz.core.ports import InPort, OutPort, drain, lose, offer, withdraw
 
 ON_FULL = ("block", "drop")
 
 
+def _policy_ok(p) -> bool:
+    return isinstance(p, InPort) or (isinstance(p, str) and p in ON_FULL)
+
+
 class Block:
-    def __init__(self, id, *, capacity=math.inf, on_full="block", on_enter=None, on_exit=None):
+    def __init__(self, id, *, capacity=math.inf, on_full="block", accept=None,
+                 on_enter=None, on_exit=None, on_blocked=None):
         if not isinstance(id, str) or not id:
             raise ValueError("block id must be a non-empty string")
         if not capacity >= 1:  # also rejects NaN
             raise ValueError(f"{id}: capacity must be >= 1")
-        if not callable(on_full) and on_full not in ON_FULL:
-            raise ValueError(f"{id}: on_full must be one of {ON_FULL} or a callable")
+        if not _policy_ok(on_full) and not callable(on_full):
+            raise ValueError(f"{id}: on_full must be one of {ON_FULL}, an InPort, or a callable")
         self.id = id
         self.capacity = capacity
         self.on_full = on_full
+        self.accept = accept
         self.on_enter = on_enter
         self.on_exit = on_exit
+        self.on_blocked = on_blocked
         self.model = None
         self.contents = []
         self.inputs = []
@@ -47,15 +54,18 @@ class Block:
     def can_accept(self, entity) -> bool:
         return len(self.contents) < self.capacity
 
-    def full_policy(self, entity) -> str:
+    def full_policy(self, entity):
+        """"block", "drop", or an InPort to reroute to."""
         p = self.on_full(entity, self) if callable(self.on_full) else self.on_full
-        if p not in ON_FULL:
-            raise SimError(f"{self.id}: on_full returned {p!r}, expected one of {ON_FULL}")
+        if not _policy_ok(p):
+            raise SimError(f"{self.id}: on_full returned {p!r}, expected one of {ON_FULL} or an InPort")
         return p
 
     def params(self) -> dict:
         """Parameters written to the trace header. Subclasses extend."""
-        return {"capacity": None if self.capacity == math.inf else self.capacity, "on_full": self.on_full}
+        return {"capacity": None if self.capacity == math.inf else self.capacity,
+                "on_full": repr(self.on_full) if isinstance(self.on_full, InPort) else self.on_full,
+                "accept": self.accept}
 
     # Lifecycle.
     def _setup(self):
@@ -69,6 +79,24 @@ class Block:
 
     def _entered(self, entity, port):
         """An entity just entered through `port`."""
+
+    def _signal(self):
+        """model.signal() was called: re-check conditions."""
+
+    def remove(self, entity, to=None):
+        """Pull `entity` out of this block now. `to=None`: it is lost (exit, drop). `to=InPort`:
+        it moves there (exit, enter); a refusal runs the target's on_full, where "block" is an error."""
+        if entity.block is not self or not any(x is entity for x in self.contents):
+            raise SimError(f"{self.id}: cannot remove {entity!r}, it is not in this block")
+        withdraw(entity, resolve=True)
+        self._removing(entity)
+        if to is None:
+            lose(entity, None, self, None, {"reason": "removed"}, sblock=self)
+        else:
+            offer(entity, None, to, sblock=self)
+
+    def _removing(self, entity):
+        """`entity` is about to be removed: cancel this block's work on it (timers, requests)."""
 
     def _remove(self, entity):
         self.contents.remove(entity)
