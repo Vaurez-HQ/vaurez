@@ -8,7 +8,7 @@ class InPort:
     def __init__(self, block, name):
         self.block = block
         self.name = name
-        self.waiting = deque()  # (entity, src OutPort, event, enter_data): offers blocked on this port
+        self.waiting = deque()  # (entity, src OutPort, event, transfer kwargs): offers blocked on this port
 
     def __repr__(self):
         return f"{self.block.id}.{self.name}"
@@ -33,7 +33,7 @@ def admits(block, entity) -> bool:
     return block.can_accept(entity) and (block.accept is None or bool(block.accept(entity, block)))
 
 
-def offer(entity, src, dst=None, _seen=None, enter_data=None, sblock=None):
+def offer(entity, src, dst=None, _seen=None, enter_data=None, sblock=None, exit_data=None):
     """Offer `entity` from `src` to `dst` (default: src.target). A refusal runs the receiving
     block's on_full: block (wait in dst.waiting), drop, or reroute to another InPort.
     `src=None` with `sblock` is a removal: it has nothing to wait in, so "block" is an error."""
@@ -41,36 +41,36 @@ def offer(entity, src, dst=None, _seen=None, enter_data=None, sblock=None):
     dst = dst or src.target
     dblock, model = dst.block, sblock.model
     if not dst.waiting and admits(dblock, entity):
-        transfer(entity, src, dst, enter_data=enter_data, sblock=sblock)
+        transfer(entity, src, dst, enter_data=enter_data, exit_data=exit_data, sblock=sblock)
         return model.env.event().succeed(True)
     p = dblock.full_policy(entity)
     if isinstance(p, InPort):
         seen = (_seen or set()) | {dst}
         if p in seen:
             raise SimError(f"{dblock.id}: reroute cycle via {p!r}")
-        return offer(entity, src, p, seen, {"rerouted_from": dblock.id}, sblock)
+        return offer(entity, src, p, seen, {"rerouted_from": dblock.id}, sblock, exit_data)
     if p == "drop":
-        lose(entity, src, dblock, dst, {"from": sblock.id}, sblock=sblock)
+        lose(entity, src, dblock, dst, {"from": sblock.id}, sblock=sblock, exit_data=exit_data)
         return model.env.event().succeed(False)
     if src is None:
         raise SimError(f"{sblock.id}: cannot move {entity!r} to {dst!r}: it refuses and on_full is 'block'")
     ev = model.env.event()
     model.record("block", entity, sblock, src, data={"to": dblock.id})
-    dst.waiting.append((entity, src, ev, enter_data))
+    dst.waiting.append((entity, src, ev, {"enter_data": enter_data, "exit_data": exit_data}))
     entity._waiting_at = dst
     if sblock.on_blocked:
         sblock.on_blocked(entity, sblock, dblock)
     return ev
 
 
-def lose(entity, src, at_block, at_port, data, sblock=None):
+def lose(entity, src, at_block, at_port, data, sblock=None, exit_data=None):
     """Entity leaves `src.block` (or `sblock` when src is None) and the system as lost:
     exit then drop (recorded at `at_block`)."""
     sblock = sblock or src.block
     model = sblock.model
     if entity.held:
         raise SimError(f"{at_block.id}: dropped {entity!r} while it holds {entity.held}")
-    model.record("exit", entity, sblock, src)
+    model.record("exit", entity, sblock, src, data=exit_data)
     sblock._remove(entity)
     entity.block = None
     model.record("drop", entity, at_block, at_port, data=data)
@@ -100,13 +100,13 @@ def drain(block):
     """`block` may have room: accept blocked offers, oldest first, port by port."""
     for inp in block.inputs:
         while inp.waiting:
-            entity, src, ev, data = inp.waiting[0]
+            entity, src, ev, kw = inp.waiting[0]
             if not admits(block, entity):
                 break
             inp.waiting.popleft()
             entity._waiting_at = None
             block.model.record("unblock", entity, src.block, src, data={"to": block.id})
-            transfer(entity, src, inp, enter_data=data)
+            transfer(entity, src, inp, **kw)
             ev.succeed(True)
 
 

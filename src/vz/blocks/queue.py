@@ -1,7 +1,8 @@
 """Queue: holds entities until downstream accepts."""
 from vz.core.block import Block
 from vz.core.errors import SimError
-from vz.core.ports import withdraw
+from vz.core.ports import offer, withdraw
+from vz.dist import as_sampler
 
 DISCIPLINES = ("fifo", "lifo", "priority", "random")
 
@@ -10,38 +11,70 @@ class Queue(Block):
     """`discipline` picks who leaves next: fifo, lifo, priority (highest entity.priority
     first, FIFO on ties), random, or callable(entities, queue) -> entity.
     If the picked entity is blocked downstream and a new arrival changes the pick,
-    the blocked offer is withdrawn and the new pick is offered instead."""
+    the blocked offer is withdrawn and the new pick is offered instead.
+    `timeout` (number, Dist, or callable(entity, t)): patience per entity; on expiry the entity
+    leaves through `timeout_out` (reneging). `on_at_head(entity, queue)`: the pick changed."""
 
-    def __init__(self, id, *, discipline="fifo", **kw):
+    def __init__(self, id, *, discipline="fifo", timeout=None, on_at_head=None, **kw):
         if not callable(discipline) and discipline not in DISCIPLINES:
             raise ValueError(f"{id}: discipline must be one of {DISCIPLINES} or a callable")
         super().__init__(id, **kw)
         self.discipline = discipline
+        self.timeout = timeout
+        self._patience = None if timeout is None else as_sampler(timeout)
+        self.on_at_head = on_at_head
         self.inp = self._in("inp")
         self.out = self._out("out")
+        if timeout is not None:
+            self.timeout_out = self._out("timeout_out")
 
     def params(self):
-        return {**super().params(), "discipline": self.discipline}
+        return {**super().params(), "discipline": self.discipline, "timeout": self.timeout}
 
     def _setup(self):
         super()._setup()
         self._wake = None
+        self._head = None
+        self._visit = {}  # entity -> token of its current visit (stale timers check it)
+        self._leaving = set()  # entities offered through timeout_out
 
     def _start(self):
         self.env.process(self._pump())
 
     def _entered(self, entity, port):
+        if self._patience is not None:
+            self._visit[entity] = token = object()
+            self.env.process(self._renege(entity, token))
         self._poke()
 
     def _removing(self, entity):
+        self._visit.pop(entity, None)
+        self._poke()
+
+    def _remove(self, entity):
+        super()._remove(entity)
+        self._visit.pop(entity, None)
+        self._leaving.discard(entity)
         self._poke()
 
     def _poke(self):
         if self._wake is not None and not self._wake.triggered:
             self._wake.succeed()
 
+    def _renege(self, entity, token):
+        yield self.env.timeout(self._patience(self.model, entity))
+        if self._visit.get(entity) is not token:
+            return  # left, or removed and back on a new visit
+        del self._visit[entity]
+        withdraw(entity, self.out)  # if it is the pick; the pump re-picks
+        self._leaving.add(entity)
+        yield offer(entity, self.timeout_out, exit_data={"reason": "timeout"})
+
+    def _candidates(self):
+        return [e for e in self.contents if e not in self._leaving] if self._leaving else self.contents
+
     def _pick(self):
-        d, c = self.discipline, self.contents
+        d, c = self.discipline, self._candidates()
         if d == "fifo":
             return c[0]
         if d == "lifo":
@@ -57,14 +90,23 @@ class Queue(Block):
 
     def _pump(self):
         while True:
-            if not self.contents:
+            if not self._candidates():
+                self._head = None
                 self._wake = self.env.event()
                 yield self._wake
                 continue
             e = self._pick()
+            if e is not self._head:
+                self._head = e
+                if self.on_at_head:
+                    self.on_at_head(e, self)
             ev = self.out.send(e)
             while not ev.triggered:
                 self._wake = self.env.event()
                 yield ev | self._wake
-                if not ev.triggered and self._pick() is not e and withdraw(e, self.out):
+                if ev.triggered:
+                    break
+                if e.block is not self or e in self._leaving:
+                    break  # its offer was withdrawn (timeout); that event never fires
+                if self._pick() is not e and withdraw(e, self.out):
                     break
