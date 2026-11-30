@@ -39,7 +39,7 @@ Desktop readiness rules, enforced from Phase 2: the frontend talks to the backen
 ## Model API
 
 ```python
-from vz import Model, Entity, dist
+from vz import Model, Entity, traced, dist
 from vz.blocks import Source, Queue, Service, Sink
 from vz.resources import ResourcePool
 
