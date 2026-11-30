@@ -217,3 +217,34 @@ def test_preemption_picks_the_lowest_priority_then_the_latest_seized_then_the_hi
     assert run([1, 0], [1.0, 2.0]) == [1]  # lowest priority
     assert run([0, 0], [1.0, 2.0]) == [1]  # same priority: the latest seized
     assert run([0, 0], [1.0, 1.0]) == [1]  # same time too: the highest unit index (entity 1 has unit 1)
+
+
+
+def test_default_priority_is_zero_for_seize_and_custom_requests():
+    from vz.blocks import Custom
+
+    def ask(block, e, port):
+        yield block.request(e, block.model.pools["p"])
+        block.release(e)
+        yield block.send(e)
+
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    chain(m, Source("first", 1.0, limit=1), Seize("hold", p), Delay("d", 5.0), Release("r"), Sink("k0"))
+    chain(m, Source("a", 2.0, limit=1), Custom("c", ask), Sink("k1"))                    # default 0
+    chain(m, Source("b", 3.0, limit=1), Seize("half", p, priority=0.5), Release("r2"), Sink("k2"))
+    chain(m, Source("z", 4.0, limit=1), Seize("plain", p), Release("r3"), Sink("k3"))  # default 0, after a
+    r = m.run(until=30)
+    assert [e for t, k, e, *_ in rows(r, ("seize",))] == [0, 2, 1, 3]
+    assert ResourcePool("q").capacity == 1
+
+
+def test_a_preemptor_keeps_the_unit_it_freed_over_a_higher_waiting_request():
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    chain(m, Source("lo", 1.0, limit=1), Service("svc", p, 10.0, on_preempted="resume"), Sink("k0"))
+    chain(m, Source("vip", 2.0, limit=1), Seize("vip_q", p, priority=5), Release("r1"), Sink("k1"))  # waits, no preempt
+    chain(m, Source("hi", 3.0, limit=1), Seize("urgent", p, priority=3, preempt=True), Delay("d", 1.0),
+          Release("r2"), Sink("k2"))
+    r = m.run(until=30)
+    assert [(t, e) for t, k, e, *_ in rows(r, ("seize",))][:3] == [(1.0, 0), (3.0, 2), (4.0, 1)]

@@ -238,3 +238,16 @@ def test_wait_timeout_callable_gets_the_entity_and_no_state_is_left():
     at(m, 2.0, lambda: w.remove(w.contents[0]))
     m.run(until=10)
     assert w._visit == {}
+
+
+
+def test_wait_condition_at_signal_gets_the_block_and_rng_and_a_freed_blocked_entity_can_be_removed():
+    seen = []
+    flag = {"go": False}
+    w = Wait("w", condition=lambda e, b, rng: (seen.append((b.id, rng is b.model.rng)), flag["go"])[1])
+    m = wline(w, n=2, downstream=[Delay("d", 10.0, capacity=1)])
+    at(m, 3.0, lambda: (flag.update(go=True), m.signal()))
+    at(m, 4.0, lambda: w.remove(next(e for e in w.contents if e.id == 1)))  # freed at 3, blocked on d
+    r = m.run(until=30)
+    assert seen[-1] == ("w", True) and len(seen) == 4  # 2 arrivals + 2 at the signal
+    assert (4.0, "drop", 1, "w", None, '{"reason": "removed"}') in rows(r)

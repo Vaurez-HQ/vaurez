@@ -371,19 +371,73 @@ def test_an_entity_unblocked_earlier_can_be_removed_later():
 def test_drain_checks_every_input_port():
     from vz.blocks import Custom
 
-    def pass_on(block, e, port):
+    def hold3(block, e, port):
+        yield block.env.timeout(3.0)
         yield block.send(e)
 
     m = Model()
-    c = m.add(Custom("c", pass_on, inputs=2, capacity=1, accept=lambda e, b: e.id != 1))
-    m.connect(c.out, m.add(Delay("d", 3.0)).inp)
-    m.connect(m.blocks["d"].out, m.add(Sink("k")).inp)
+    c = m.add(Custom("c", hold3, inputs=2, capacity=1, accept=lambda e, b: e.id != 2))
+    m.connect(c.out, m.add(Sink("k")).inp)
     a, b = m.add(Source("a", 1.0, limit=2)), m.add(Source("b", 1.5, limit=1))
     m.connect(a.out, c.in0)
     m.connect(b.out, c.in1)
     r = m.run(until=20)
-    # a's entity 1 is refused for good; b's entity 2 must still get in through in1
-    assert any(x[1] == "enter" and x[2] == 2 and x[3] == "c" for x in rows(r))
+    # 0 holds c 1..4; 1 (from b) and 2 (from a, refused for good) wait; at 4 in0's head is refused,
+    # so draining must go on to in1
+    assert (4.0, "enter", 1, "c", "in1", None) in rows(r)
+
+
+def test_exit_data_survives_a_dropped_or_rerouted_renege():
+    from vz.blocks import Queue
+    for target_kw, kind in (({"on_full": "drop"}, "drop"), ({"on_full": "reroute"}, "enter")):
+        m = Model()
+        q = Queue("q", timeout=1.0)
+        chain(m, Source("src", 1.0, limit=2), q, Delay("d", 10.0, capacity=1), Sink("k"))
+        side = m.add(Sink("side"))
+        if target_kw["on_full"] == "reroute":
+            target_kw = {"on_full": side.inp}
+        rd = m.add(Delay("rd", 0.0, accept=lambda e, b: False, **target_kw))
+        m.connect(q.timeout_out, rd.inp)
+        m.connect(rd.out, m.add(Sink("gone")).inp)
+        r = m.run(until=20)
+        assert (3.0, "exit", 1, "q", "timeout_out", '{"reason": "timeout"}') in rows(r), kind
+
+
+def test_remove_to_a_target_that_reroutes():
+    m, src, d, k = line(n=1)
+    side = m.add(Sink("side"))
+    full = m.add(Sink("full", accept=lambda e, b: False, on_full=side.inp))
+    at(m, 2.0, lambda: d.remove(d.contents[0], to=full.inp))
+    r = m.run(until=20)
+    assert (2.0, "enter", 0, "side", "inp", '{"rerouted_from": "full"}') in rows(r)
+
+
+def test_remove_a_blocked_entity_to_another_block_then_remove_it_again():
+    m, src, d, k = line(n=2)
+    side = m.add(Delay("side", 10.0))
+    m.connect(side.out, m.add(Sink("k2")).inp)
+    at(m, 2.5, lambda: src.remove(src.contents[0], to=side.inp))  # entity 1, blocked on d since 2.0
+    at(m, 3.0, lambda: side.remove(side.contents[0]))
+    r = m.run(until=20)
+    assert (3.0, "drop", 1, "side", None, '{"reason": "removed"}') in rows(r)
+
+
+def test_hooks_may_set_traced_attrs_after_a_destroy_or_a_drop():
+    from vz import Entity, traced
+
+    class T(Entity):
+        tag = traced("")
+
+    kept = []
+    m = Model()
+    chain(m, Source("src", 1.0, limit=2, entity=T),
+          Delay("d", 2.5, capacity=1, on_full="drop"),
+          Sink("k", on_enter=lambda e, b: kept.append(e)))  # hooks run before the Sink destroys it
+    m.blocks["src"].on_exit = lambda e, b: setattr(e, "tag", "left") if e.id == 1 else None
+    at(m, 5.0, lambda: setattr(kept[0], "tag", "done"))
+    r = m.run(until=20)
+    assert (2.0, "attr", 1, None, None, '{"tag": "left"}') in rows(r)
+    assert (5.0, "attr", 0, None, None, '{"tag": "done"}') in rows(r)
 
 
 def test_withdraw_of_an_entity_with_no_blocked_offer_returns_false():
