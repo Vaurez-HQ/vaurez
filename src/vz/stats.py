@@ -36,6 +36,11 @@ class Estimate:
     def covers(self, x) -> bool:
         return self.lo <= x <= self.hi
 
+    @property
+    def half99(self):
+        """99% CI half-width, rescaled from the stored 95% one."""
+        return self.half * t_quantile(0.995, self.n - 1) / t_quantile(0.975, self.n - 1) if self.n > 1 else NAN
+
     def __str__(self):
         return f"{self.mean:.4g}" if math.isnan(self.half) else f"{self.mean:.4g} ± {self.half:.2g}"
 

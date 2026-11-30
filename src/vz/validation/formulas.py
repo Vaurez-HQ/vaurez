@@ -25,15 +25,6 @@ def md1(lam, d):
     return {"Lq": lq, "L": lq + rho, "W": (lq + rho) / lam}
 
 
-def assert_covers(est, theory, what):
-    """Assert theory lies in the 99% CI. The suite makes ~25 such checks, so 95% per check would
-    miss by chance on most seed sets; bugs show up as bias across seeds instead."""
-    from vz.stats import t_quantile
-    half = est.half * t_quantile(0.995, est.n - 1) / t_quantile(0.975, est.n - 1)
-    assert est.mean - half <= theory <= est.mean + half, (
-        f"{what}: theory {theory:.4f} outside 99% CI [{est.mean - half:.4f}, {est.mean + half:.4f}] (95%: {est})")
-
-
 def mm1_impatience(lam, mu, theta, nmax=200):
     """M/M/1+M: waiting customers renege at rate theta each. Birth and death chain on the number in
     system, truncated at nmax: birth lam, death mu + (n - 1) * theta."""
@@ -44,3 +35,29 @@ def mm1_impatience(lam, mu, theta, nmax=200):
     L = sum(n * pn for n, pn in enumerate(p))
     Lq = sum((n - 1) * pn for n, pn in enumerate(p) if n > 1)
     return {"L": L, "Lq": Lq, "P0": p[0], "P_abandon": theta * Lq / lam}
+
+
+def _sigma(lams, mu):
+    """Cumulative load of classes 0..k (class 0 has the highest priority)."""
+    out, acc = [], 0.0
+    for lam in lams:
+        acc += lam / mu
+        out.append(acc)
+    return out
+
+
+def priority_nonpreemptive(lams, mu):
+    """M/M/1 with classes in priority order (highest first), common rate mu: W per class (Cobham)."""
+    w0 = sum(lam * 2 / mu**2 for lam in lams) / 2  # sum lambda_i E[S^2] / 2
+    sig = [0.0, *_sigma(lams, mu)]
+    return [w0 / ((1 - sig[k]) * (1 - sig[k + 1])) + 1 / mu for k in range(len(lams))]
+
+
+def priority_preemptive_resume(lams, mu):
+    """M/M/1 preemptive resume, classes in priority order (highest first): W per class."""
+    sig = [0.0, *_sigma(lams, mu)]
+    out = []
+    for k in range(len(lams)):
+        r = sum(lam * 2 / mu**2 for lam in lams[:k + 1]) / 2
+        out.append((1 / mu) / (1 - sig[k]) + r / ((1 - sig[k]) * (1 - sig[k + 1])))
+    return out
