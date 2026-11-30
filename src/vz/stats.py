@@ -76,8 +76,11 @@ def per_rep(table) -> list:
     blocks = [b["id"] for b in m["graph"]["blocks"]]
     pools = [p["id"] for p in m["graph"].get("pools", [])]
     waits_at = _waits_at(m)
+    services = {b["id"]: b["options"] for b in m["graph"]["blocks"] if b["type"] == "Service"}
+    size = {p["id"]: p["size"] for p in m["graph"].get("pools", [])}
     return [{**_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]),
              **_waits_rep(by_rep[rep], waits_at, m["warmup"]),
+             **_stations_rep(by_rep[rep], services, size, m["until"], m["warmup"]),
              **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"]),
              **_vars_rep(by_rep[rep], m["until"], m["warmup"]),
              **_custom_rep(by_rep[rep], m["warmup"])} for rep in range(m["replications"])]
@@ -99,6 +102,73 @@ def _waits_rep(rs, waits_at, warm):
             if t0 >= warm:
                 waits[b].append(t - t0)
     return {("block", b, "mean_wait"): _mean(waits[b]) for b in waits_at}
+
+
+STATES = ("busy", "blocked", "down", "waiting", "starved")
+
+
+def _stations_rep(rs, services, size, until, warm):
+    """Per Service: time shares of its state, first match wins: busy (an entity holds its units
+    and is not blocked), blocked (an entity is blocked on its exit), down (no option can be
+    served: some pool of each has too few unfailed units), waiting (entities wait for units),
+    starved (empty). Also `preemptions`: preemption events (one per victim and instant, however
+    many unit rows)."""
+    span = until - warm
+    held = {b: defaultdict(int) for b in services}  # entity -> units it holds from this Service
+    blocked = {b: set() for b in services}
+    level = defaultdict(int)
+    failed = defaultdict(int)
+    steps = {b: {st: _Step(warm) for st in STATES} for b in services}
+    watch = defaultdict(list)  # pool -> Services that use it
+    for b, opts in services.items():
+        for p in dict.fromkeys(p for o in opts for p in o):
+            watch[p].append(b)
+    preempts = {b: set() for b in services}
+
+    def update(b, t):
+        if any(n > 0 and e not in blocked[b] for e, n in held[b].items()):
+            state = "busy"
+        elif blocked[b]:
+            state = "blocked"
+        elif all(any(size[p] - failed[p] < q for p, q in o.items()) for o in services[b]):
+            state = "down"
+        else:
+            state = "waiting" if level[b] else "starved"
+        for st, step in steps[b].items():
+            step.set(t, int(st == state))
+
+    for b in services:
+        update(b, 0.0)
+    for _, _, t, kind, e, b, _, res, _, _ in rs:
+        if kind in ("fail", "repair"):
+            failed[res] += 1 if kind == "fail" else -1
+            for sb in watch[res]:
+                update(sb, t)
+            continue
+        if b not in services:
+            continue
+        if kind in DELTA:
+            level[b] += DELTA[kind]
+        elif kind in ("seize", "release"):
+            held[b][e] += 1 if kind == "seize" else -1
+        elif kind == "block":
+            blocked[b].add(e)
+        elif kind == "unblock":
+            blocked[b].discard(e)
+        elif kind == "preempt":
+            if t >= warm:
+                preempts[b].add((t, e))
+            continue
+        else:
+            continue
+        update(b, t)
+    out = {}
+    for b in services:
+        for st, step in steps[b].items():
+            step.set(until, step.level)
+            out[("block", b, f"share_{st}")] = step.area / span
+        out[("block", b, "preemptions")] = len(preempts[b])
+    return out
 
 
 def _bins_rep(rs, period, bin, sl, warm):

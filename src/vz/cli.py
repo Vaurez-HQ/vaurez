@@ -15,7 +15,7 @@ from pathlib import Path
 
 from vz.core import trace
 from vz.core.model import Model
-from vz.stats import levels, summarize
+from vz.stats import STATES, levels, summarize
 from vz.validation import cases, run_case
 from vz.validation.verdict import verdict
 
@@ -82,6 +82,15 @@ def cmd_run(args, console):
                       *((cell("fraction_open"),) if gates else ()),
                       sparkline(levels(result.trace, b), args.until))
     console.print(table)
+    station_cols = ("mean_wait", "preemptions", *(f"share_{x}" for x in STATES))
+    stations = [b for b in model.blocks if ("block", b, "mean_wait") in st]
+    if stations:
+        t = Table(title="stations (Service and Seize): wait for units, preemptions, time shares by state")
+        for col in ("block", *(c.removeprefix("share_") for c in station_cols)):
+            t.add_column(col)
+        for b in stations:
+            t.add_row(b, *(str(st[("block", b, c)]) if ("block", b, c) in st else "" for c in station_cols))
+        console.print(t)
     if model.pools:
         pools = Table(title="resource pools")
         for col in ("pool", "mean busy", "mean capacity", "utilization", "mean failed", "seizes", "failures"):

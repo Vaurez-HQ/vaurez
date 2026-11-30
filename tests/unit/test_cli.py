@@ -126,3 +126,12 @@ model.add(Custom("c", None, inputs=0, outputs=0, start=tick))
     main(["run", str(path), "--until", "5"])
     text = capsys.readouterr().out
     assert "vars" in text and "stock" in text and "custom row fields" in text and "c n" in text
+
+
+def test_run_prints_the_stations_table(tmp_path, capsys):
+    path = tmp_path / "m.py"
+    path.write_text(BY_MODEL)
+    main(["run", str(path), "--until", "20"])
+    text = capsys.readouterr().out
+    for word in ("stations", "preemptions", "starved", "blocked"):
+        assert word in text
