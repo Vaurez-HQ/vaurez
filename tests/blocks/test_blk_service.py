@@ -200,3 +200,77 @@ def test_defaults_zero_delay_and_no_preemption():
         s = m.add(Source(name, at_t, limit=1, entity=lambda prio=prio, job=job: Entity(prio=prio, job=job)))
         m.connect(s.out, svc.inp)
     assert not rows(m.run(until=30), ("preempt",))  # preempt defaults to False
+
+
+# timeout (patience while waiting for a unit, F13)
+
+def tline(n=3, delay=5.0, timeout=3.0, block=Service, **kw):
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    b = block("svc", p, delay, timeout=timeout, **kw) if block is Service else block("svc", p, timeout=timeout, **kw)
+    chain(m, Source("src", 1.0, limit=n), b, Sink("k"))
+    m.connect(b.timeout_out, m.add(Sink("gone", lost=True)).inp)
+    return m, b
+
+
+def test_timeout_port_only_when_set():
+    p = ResourcePool("p", 1)
+    assert [x.name for x in Service("s", p).outputs] == ["out"]
+    assert [x.name for x in Service("s", p, timeout=1.0).outputs] == ["out", "timeout_out"]
+
+
+def test_waiting_entity_times_out_and_a_grant_at_the_same_t_wins():
+    m, svc = tline()
+    r = m.run(until=30)
+    # 0 holds the unit 1..6; 1 waits from 2 and leaves at 5; 2 would leave at 6 but 0 releases at 6
+    assert [x for x in rows(r) if x[2] == 1 and x[0] == 5.0] == [
+        (5.0, "exit", 1, "svc", "timeout_out", '{"reason": "timeout"}'),
+        (5.0, "enter", 1, "gone", "inp", None),
+        (5.0, "destroy", 1, "gone", None, '{"lost": true}')]
+    assert ends(r) == {0: 6.0, 1: 5.0, 2: 11.0}
+    assert not [x for x in rows(r) if x[2] == 1 and x[1] in ("seize", "release")]
+
+
+def test_timeout_covers_only_the_first_grant():
+    mm = Model()
+    p = mm.add(ResourcePool("p", 1))
+    svc = mm.add(Service("svc", p, lambda e, t: e.job, priority=lambda e: e.prio, preempt=True,
+                         on_preempted="resume", timeout=1.0))
+    mm.connect(svc.timeout_out, mm.add(Sink("gone")).inp)
+    mm.connect(svc.out, mm.add(Sink("k")).inp)
+    for sid, t, prio, job in [("lo", 1.0, 0, 10.0), ("hi", 3.0, 1, 5.0)]:
+        s = mm.add(Source(sid, t, limit=1, entity=lambda prio=prio, job=job: Entity(prio=prio, job=job)))
+        mm.connect(s.out, svc.inp)
+    r = mm.run(until=50)
+    assert ends(r) == {1: 8.0, 0: 16.0}  # 0 waits 3..8 after its preemption without timing out
+
+
+def test_timeout_callable_gets_the_entity_and_removal_cancels_it():
+    m, svc = tline(n=3, timeout=lambda e, t: 2.0 + e.id)
+    r = m.run(until=30)
+    assert ends(r) == {0: 6.0, 1: 5.0, 2: 11.0}
+    m, svc = tline(n=2)
+    at(m, 3.0, lambda: svc.remove(next(e for e in svc.contents if e.id == 1)))
+    r = m.run(until=30)
+    assert all(x[3] != "gone" for x in rows(r, ("enter",)))
+    assert svc._patient == {}
+
+
+def test_timeout_with_a_blocked_timeout_out_can_be_removed():
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    svc = Service("svc", p, 10.0, timeout=1.0)
+    chain(m, Source("src", 1.0, limit=3), svc, Sink("k"))
+    m.connect(svc.timeout_out, m.add(Delay("d", 20.0, capacity=1)).inp)
+    m.connect(m.blocks["d"].out, m.add(Sink("gone")).inp)
+    at(m, 5.0, lambda: svc.remove(next(e for e in svc.contents if e.id == 2)))
+    r = m.run(until=12)
+    assert (4.0, "block", 2, "svc", "timeout_out", '{"to": "d"}') in rows(r)
+    assert (5.0, "drop", 2, "svc", None, '{"reason": "removed"}') in rows(r)
+
+
+def test_timeout_params_and_reset():
+    m, svc = tline(n=3)
+    r = m.run(until=30, replications=2)
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "svc")["timeout"] == 3.0
+    assert rows(r, rep=0) == rows(r, rep=1)

@@ -37,6 +37,8 @@ EXPECTED (back of envelope, before running):
     Door to discharge: acuity 1 about 70 to 80 min; acuity 2 about 60 to 90 (labs add when
     the lab is slower than treatment); acuity 4 and 5 dominated by waiting, maybe 60 to 150 min.
 """
+import math
+
 from vz import Entity, Model, dist, traced
 from vz.blocks import Combine, Delay, Queue, SelectOutput, Service, Sink, Source, Split
 from vz.resources import ResourcePool
@@ -78,22 +80,13 @@ draw = model.add(Split("draw_labs", 1))
 lab = model.add(Delay("lab", dist.expo(45.0)))
 
 
-def lwbs_watch(p, block):
-    """LWBS while waiting for a doctor and nurse: Service has no patience option, so start a
-    timer on enter and pull the patient out if they still hold nothing when it fires."""
-    if p.acuity not in PATIENCE:
-        return
-
-    def watch():
-        yield block.env.timeout(PATIENCE[p.acuity].sample(model.rng))
-        if p.block is block and not p.held:
-            block.remove(p, to=lwbs.inp)
-
-    block.env.process(watch())
+def patience(p, t, rng):
+    """LWBS: only acuity 3 to 5 give up while waiting for a doctor and nurse."""
+    return PATIENCE[p.acuity].sample(rng) if p.acuity in PATIENCE else math.inf
 
 
 treat = model.add(Service("treat", [doctors, nurses], lambda p, t, rng: TREAT[p.acuity].sample(rng),
-                          priority=lambda p: 6 - p.acuity, on_preempted="resume", on_enter=lwbs_watch))
+                          priority=lambda p: 6 - p.acuity, on_preempted="resume", timeout=patience))
 lwbs = model.add(Sink("lwbs", lost=True))
 join = model.add(Combine("await_labs"))
 home = model.add(Sink("discharged"))
@@ -110,3 +103,4 @@ model.connect(draw.clones_out, lab.inp)
 model.connect(lab.out, join.inp)
 model.connect(treat.out, join.inp)
 model.connect(join.out, home.inp)
+model.connect(treat.timeout_out, lwbs.inp)

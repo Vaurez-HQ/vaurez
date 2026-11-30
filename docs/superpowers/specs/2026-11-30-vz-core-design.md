@@ -379,6 +379,7 @@ Plan: `docs/superpowers/plans/2026-11-30-fixes-a.md`. Finding ids refer to `docs
 - **Attribute changes on batched members (F31).** `attr` rows (and `custom` rows) for an entity inside a batch are valid, with no block. They are not movement, so the trace invariants accept them.
 - **Reneging head (F32).** When a Queue entity starts reneging, the pump is woken at once, so the next pick is offered even if the renege offer itself blocks on `timeout_out`.
 - **Per-block test suites (phase 1.5).** `tests/blocks/test_blk_*.py` hold one suite per block, plus inherited behavior. They give 100% line and branch coverage of blocks, ports, entity, and resources on their own, and catch 96.9% of mutants (`docs/testing/mutation.md`).
+- **Patience for resources (F13).** `Service(..., timeout=None)` and `Seize(..., timeout=None)` take a number, Dist, or `callable(entity, t[, rng])` (`math.inf` means never). It covers only the wait for the first grant. On expiry the request is cancelled and the entity leaves through `timeout_out` with exit `data={"reason": "timeout"}`; the port exists only when `timeout` is set. A grant at the same t wins: the timer yields one zero delay before it checks, so every grant due at that instant happens first. After a preemption the patience does not restart. Validation case `mm1_impatience_service` checks it against the M/M/1+M formula.
 
 ## Out of scope for Phase 1
 

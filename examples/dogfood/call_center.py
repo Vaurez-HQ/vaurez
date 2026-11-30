@@ -33,6 +33,8 @@ EXPECTED (back of envelope, before running):
     callbacks concentrate there. Guess abandonment 3 to 8% overall, mostly tech and lunch;
     service level above 80% at night and in the afternoon, well below it at lunch.
 """
+import math
+
 from vz import Entity, Model, dist, traced
 from vz.blocks import Custom, SelectOutput, Service, Sink, Source, Wait
 from vz.resources import ResourcePool
@@ -87,17 +89,9 @@ def waiting(svc):
     return sum(1 for e in svc.contents if not e.held)
 
 
-def abandon_watch(c, block):
-    """Service has no patience option (see F13): timer plus remove()."""
-    if c.callback:
-        return
-
-    def watch():
-        yield block.env.timeout(model.rng.expovariate(1 / 4.0))
-        if c.block is block and not c.held:
-            block.remove(c, to=abandoned.inp)
-
-    block.env.process(watch())
+def patience(c, t, rng):
+    """Callers hang up after exponential mean 4 min of waiting; released callbacks never do."""
+    return math.inf if c.callback else rng.expovariate(1 / 4.0)
 
 
 def agent_free(c, block):
@@ -106,7 +100,7 @@ def agent_free(c, block):
 
 calls = model.add(Source("calls", interarrival, entity=new_call))
 svcs = {g: model.add(Service(f"answer_{g}", alternatives=pools, delay=lambda c, t, rng: HANDLE[c.topic].sample(rng),
-                             priority=lambda c: -1 if c.callback else 0, on_enter=abandon_watch,
+                             priority=lambda c: -1 if c.callback else 0, timeout=patience,
                              on_exit=lambda c, b: model.signal()))
         for g, pools in GROUPS.items()}
 names = list(svcs)
@@ -137,6 +131,7 @@ model.connect(calls.out, router.inp)
 for i, g in enumerate(names):
     model.connect(router.outs[i], svcs[g].inp)
     model.connect(svcs[g].out, done.inp)
+    model.connect(svcs[g].timeout_out, abandoned.inp)
 model.connect(router.outs[3], take_cb.inp)
 model.connect(take_cb.out, callbacks.inp)
 model.connect(callbacks.out, router.inp)

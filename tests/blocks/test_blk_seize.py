@@ -248,3 +248,16 @@ def test_a_preemptor_keeps_the_unit_it_freed_over_a_higher_waiting_request():
           Release("r2"), Sink("k2"))
     r = m.run(until=30)
     assert [(t, e) for t, k, e, *_ in rows(r, ("seize",))][:3] == [(1.0, 0), (3.0, 2), (4.0, 1)]
+
+
+# timeout (F13)
+
+def test_seize_timeout_leaves_through_timeout_out_and_a_grant_cancels_it():
+    m, sz, ps = hold_line(lambda ps: {"resources": ps["p"]}, n=3, hold=5.0, seize_kw={"timeout": 3.0})
+    m.connect(sz.timeout_out, m.add(Sink("gone", lost=True)).inp)
+    r = m.run(until=30)
+    assert [x.name for x in sz.outputs] == ["out", "timeout_out"]
+    assert (5.0, "exit", 1, "sz", "timeout_out", '{"reason": "timeout"}') in rows(r)
+    assert grants(r) == [(1.0, 0, "p", 0), (6.0, 2, "p", 0)]  # 2 would leave at 6: the grant wins
+    assert sz._patient == {}
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "sz")["timeout"] == 3.0

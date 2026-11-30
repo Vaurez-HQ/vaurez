@@ -182,6 +182,18 @@ def impatient(lam, mu, theta):
     return build
 
 
+def impatient_service(lam, mu, theta):
+    def build(seed):
+        m = Model(seed=seed)
+        src = m.add(Source("src", dist.expo(1 / lam)))
+        svc = m.add(Service("svc", m.add(ResourcePool("server", 1)), dist.expo(1 / mu), timeout=dist.expo(1 / theta)))
+        m.connect(src.out, svc.inp)
+        m.connect(svc.out, m.add(Sink("sink")).inp)
+        m.connect(svc.timeout_out, m.add(Sink("reneged")).inp)
+        return m
+    return build
+
+
 def balking(lam, mu, K):
     def build(seed):
         m = Model(seed=seed)
@@ -255,6 +267,12 @@ CASES = [
     ], seed=21),
     Case("mm1_impatience", "M/M/1+M, lambda 0.8, mu 1, patience rate 0.5 (Queue timeout)",
          impatient(0.8, 1.0, 0.5), [
+        Check("P_abandon", per_rep_ratio(("block", "reneged", "entries"), ("system", "", "created")),
+              _imp["P_abandon"]),
+        Check("L", SYS("mean_in_system"), _imp["L"]),
+    ]),
+    Case("mm1_impatience_service", "M/M/1+M, lambda 0.8, mu 1, patience rate 0.5 (Service timeout)",
+         impatient_service(0.8, 1.0, 0.5), [
         Check("P_abandon", per_rep_ratio(("block", "reneged", "entries"), ("system", "", "created")),
               _imp["P_abandon"]),
         Check("L", SYS("mean_in_system"), _imp["L"]),
