@@ -42,20 +42,11 @@ DAY, SHIFT_END = 1440, 960
 model = Model(seed=101)
 
 
-def blanks(_, t, rng):
-    """Exponential interarrival, but nothing arrives at night: push into the next morning."""
-    dt = rng.expovariate(1 / 2.2)
-    tod = (t + dt) % DAY
-    if tod >= SHIFT_END:
-        dt += DAY - tod
-    return dt
-
-
 crew = model.add(ResourcePool("crew", schedule=[(0, 5), (480, 4), (960, 0)], period=DAY))
 STATIONS = [("cut", (1.0, 1.4, 2.0)), ("mill", (1.2, 1.5, 2.1)), ("drill", (0.8, 1.1, 1.6)),
             ("weld", (1.2, 1.6, 2.0)), ("inspect", (0.6, 0.9, 1.2))]
 
-source = model.add(Source("blanks", blanks))
+source = model.add(Source("blanks", dist.rate_schedule([(0, 1 / 2.2), (SHIFT_END, 0)], period=DAY)))
 prev, buffers = source.out, {}
 for name, (lo, mode, hi) in STATIONS:
     machine = model.add(ResourcePool(f"{name}_m", 1, failures=(dist.expo(240.0), dist.expo(15.0))))

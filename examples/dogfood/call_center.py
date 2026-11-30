@@ -41,24 +41,9 @@ from vz.resources import ResourcePool
 
 DAY = 1440
 RATES = [(0, 0.4), (420, 1.5), (540, 3.0), (720, 2.5), (840, 3.0), (1020, 1.5), (1260, 0.6)]
-LMAX = 3.0
 HANDLE = {"billing": dist.gamma(2, 2.5), "tech": dist.gamma(2, 4.0)}
 
 model = Model(seed=303)
-
-
-def rate(t):
-    tod = t % DAY
-    return [r for s, r in RATES if s <= tod][-1]
-
-
-def interarrival(_, t, rng):
-    """Nonhomogeneous Poisson by thinning (vz has no built-in)."""
-    s = t
-    while True:
-        s += rng.expovariate(LMAX)
-        if rng.random() < rate(s) / LMAX:
-            return s - t
 
 
 class Call(Entity):
@@ -98,7 +83,7 @@ def agent_free(c, block):
     return any(u.available for p in GROUPS[group(c)] for u in p.units)
 
 
-calls = model.add(Source("calls", interarrival, entity=new_call))
+calls = model.add(Source("calls", dist.rate_schedule(RATES, period=DAY), entity=new_call))
 svcs = {g: model.add(Service(f"answer_{g}", alternatives=pools, delay=lambda c, t, rng: HANDLE[c.topic].sample(rng),
                              priority=lambda c: -1 if c.callback else 0, timeout=patience,
                              on_exit=lambda c, b: model.signal()))
