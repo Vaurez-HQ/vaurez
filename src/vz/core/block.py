@@ -80,6 +80,9 @@ class Block:
     def _entered(self, entity, port):
         """An entity just entered through `port`."""
 
+    def _signal(self):
+        """model.signal() was called: re-check conditions."""
+
     def remove(self, entity, to=None):
         """Pull `entity` out of this block now. `to=None`: it is lost (exit, drop). `to=InPort`:
         it moves there (exit, enter); a refusal runs the target's on_full, where "block" is an error."""

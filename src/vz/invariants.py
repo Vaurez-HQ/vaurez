@@ -17,14 +17,15 @@ def check(table) -> None:
     m = meta(table)
     cap = {b["id"]: b.get("capacity") or math.inf for b in m["graph"]["blocks"]}
     size = {p["id"]: p["size"] for p in m["graph"].get("pools", [])}
+    gates = {b["id"] for b in m["graph"]["blocks"] if "gate" in b}
     by_rep = defaultdict(list)
     for r in rows(table):
         by_rep[r[0]].append(r)
     for rep, rs in by_rep.items():
-        _check_rep(rep, rs, cap, size)
+        _check_rep(rep, rs, cap, size, gates)
 
 
-def _check_rep(rep, rs, cap, size):
+def _check_rep(rep, rs, cap, size, gates):
     def fail(msg, r):
         raise InvariantError(f"rep {rep}: {msg} at {r}")
 
@@ -117,6 +118,9 @@ def _check_rep(rep, rs, cap, size):
             if key in failed:
                 fail("failed a unit that is already failed", r)
             failed.add(key)
+        elif kind == "gate":
+            if b not in gates:
+                fail(f"gate event for {b}, which is not a Hold", r)
         elif kind == "repair":
             if key not in failed:
                 fail("repaired a unit that is not failed", r)

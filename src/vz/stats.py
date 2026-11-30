@@ -113,6 +113,7 @@ def _one_rep(rs, blocks, until, warm):
     since, born, sys_times = {}, {}, []
     created = destroyed = dropped = 0
     batched = _Step(warm)
+    gate = {}  # Hold block -> step of open (1) / closed (0)
     for _, _, t, kind, e, b, _, _, _, data in rs:
         d = DELTA.get(kind)
         if d:
@@ -128,6 +129,8 @@ def _one_rep(rs, blocks, until, warm):
             if t0 >= warm:
                 times[b].append(t - t0)
             exits[b] += t >= warm
+        if kind == "gate":
+            gate.setdefault(b, _Step(warm)).set(t, int(json.loads(data)["open"]))
         if kind == "batch":
             batched.set(t, batched.level + 1)
         elif kind == "unbatch":
@@ -156,6 +159,9 @@ def _one_rep(rs, blocks, until, warm):
         out[("block", b, "mean_contents")] = area[b] / span
         out[("block", b, "max_contents")] = peak[b]
         out[("block", b, "mean_time")] = _mean(times[b])
+    for b, g in gate.items():
+        g.set(until, g.level)
+        out[("block", b, "fraction_open")] = g.area / span
     out[("system", "", "created")] = created
     out[("system", "", "destroyed")] = destroyed
     out[("system", "", "dropped")] = dropped

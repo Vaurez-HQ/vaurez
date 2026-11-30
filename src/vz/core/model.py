@@ -60,6 +60,11 @@ class Model:
             block = entity.block
         self.record("custom", entity, block, data=data)
 
+    def signal(self):
+        """Re-evaluate every Hold and Wait condition now. Conditions are never polled."""
+        for b in self.blocks.values():
+            b._signal()
+
     def new_entity(self, factory, block):
         e = factory()
         if not isinstance(e, Entity):
