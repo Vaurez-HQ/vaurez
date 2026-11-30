@@ -1,10 +1,16 @@
 """vz command line."""
 import argparse
+import json
 import runpy
+from collections import Counter
+
+import pyarrow as pa
+import pyarrow.compute as pc
 
 from rich.console import Console
 from rich.table import Table
 
+from vz.core import trace
 from vz.core.model import Model
 from vz.stats import levels
 from vz.validation import cases, run_case
@@ -101,6 +107,61 @@ def cmd_validate(args, console):
         raise SystemExit(1)
 
 
+LINK_KEYS = ("into", "from", "clone_of", "combined_into", "by", "members")
+
+
+def names(data, eid) -> bool:
+    """True if a row's data JSON links it to entity `eid` (batch, unbatch, clone, combine, preempt)."""
+    d = json.loads(data)
+    return isinstance(d, dict) and any(d.get(k) == eid or (isinstance(d.get(k), list) and eid in d[k])
+                                       for k in LINK_KEYS)
+
+
+def filter_trace(tbl, args):
+    mask = pa.array([True] * len(tbl))
+    if args.rep is not None:
+        mask = pc.and_(mask, pc.equal(tbl["rep"], args.rep))
+    if args.block:
+        mask = pc.and_(mask, pc.equal(tbl["block"], args.block))
+    if args.kind:
+        mask = pc.and_(mask, pc.is_in(tbl["kind"], pa.array(args.kind)))
+    if args.t_from is not None:
+        mask = pc.and_(mask, pc.greater_equal(tbl["t"], args.t_from))
+    if args.t_to is not None:
+        mask = pc.and_(mask, pc.less_equal(tbl["t"], args.t_to))
+    if args.entity is not None:
+        own = pc.fill_null(pc.equal(tbl["entity"], args.entity), False)
+        hint = pc.fill_null(pc.match_substring(tbl["data"], str(args.entity)), False)  # cheap prefilter
+        data = tbl["data"].to_pylist()
+        linked = [bool(h) and names(data[i], args.entity) for i, h in enumerate(hint.to_pylist())]
+        mask = pc.and_(mask, pc.or_(own, pa.array(linked)))
+    return tbl.filter(mask)
+
+
+def cmd_trace(args, console):
+    tbl = filter_trace(trace.read(args.trace), args)
+    if args.summary:
+        for title, col in (("per kind", "kind"), ("per block", "block")):
+            t = Table(title=title)
+            t.add_column(col)
+            t.add_column("rows")
+            for k, n in sorted(Counter(tbl[col].to_pylist()).items(), key=lambda kv: (-kv[1], str(kv[0]))):
+                t.add_row(str(k), str(n))
+            console.print(t)
+        return
+    shown = tbl.slice(0, args.limit) if args.limit is not None else tbl
+    if args.format == "jsonl":
+        for r in trace.rows(shown):
+            print(trace.dumps(dict(zip(trace.SCHEMA.names, r))))
+        return
+    t = Table(title=f"{args.trace}  rows {len(shown)} of {len(tbl)}")
+    for name in trace.SCHEMA.names:
+        t.add_column(name)
+    for r in trace.rows(shown):
+        t.add_row(*("" if v is None else str(v) for v in r))
+    console.print(t)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="vz")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -117,6 +178,17 @@ def main(argv=None):
                    help=f"run on the first N of the fixed seeds {SEEDS}")
     v.add_argument("--deep", action="store_true", help="4x replications, 2x horizon and warmup")
     v.add_argument("--list", action="store_true", help="list the cases and exit")
+    t = sub.add_parser("trace", help="filter and inspect a trace file")
+    t.add_argument("trace", help=".parquet or .jsonl trace")
+    t.add_argument("--rep", type=int)
+    t.add_argument("--entity", type=int, help="follow one entity, including batch, unbatch, and clone rows naming it")
+    t.add_argument("--block")
+    t.add_argument("--kind", action="append", choices=sorted(trace.KINDS))
+    t.add_argument("--from", dest="t_from", type=float)
+    t.add_argument("--to", dest="t_to", type=float)
+    t.add_argument("--limit", type=int)
+    t.add_argument("--format", choices=("table", "jsonl"), default="table")
+    t.add_argument("--summary", action="store_true", help="counts per kind and per block instead of rows")
     args = p.parse_args(argv)
     console = Console(width=160)
-    {"run": cmd_run, "validate": cmd_validate}[args.cmd](args, console)
+    {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace}[args.cmd](args, console)
