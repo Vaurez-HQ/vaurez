@@ -24,6 +24,7 @@ class Estimate:
     mean: float
     half: float  # 95% CI half-width; NaN with one replication
     n: int
+    df: float | None = None  # degrees of freedom of the t interval; None means n - 1
 
     @property
     def lo(self):
@@ -39,7 +40,8 @@ class Estimate:
     @property
     def half99(self):
         """99% CI half-width, rescaled from the stored 95% one."""
-        return self.half * t_quantile(0.995, self.n - 1) / t_quantile(0.975, self.n - 1) if self.n > 1 else NAN
+        df = self.df if self.df is not None else self.n - 1
+        return self.half * t_quantile(0.995, df) / t_quantile(0.975, df) if df > 0 else NAN
 
     def __str__(self):
         return f"{self.mean:.4g}" if math.isnan(self.half) else f"{self.mean:.4g} ± {self.half:.2g}"
@@ -51,6 +53,15 @@ def estimate(values) -> Estimate:
     if n < 2 or math.isnan(mean):
         return Estimate(mean, NAN, n)
     return Estimate(mean, t_quantile(0.975, n - 1) * statistics.stdev(values) / math.sqrt(n), n)
+
+
+def welch(a, b) -> Estimate:
+    """mean(a) - mean(b) with a Welch-Satterthwaite t interval (95% in `half`, 99% in `half99`)."""
+    va, vb = statistics.variance(a) / len(a), statistics.variance(b) / len(b)
+    se2 = va + vb
+    df = se2**2 / (va**2 / (len(a) - 1) + vb**2 / (len(b) - 1)) if se2 else math.inf
+    mean = statistics.fmean(a) - statistics.fmean(b)
+    return Estimate(mean, t_quantile(0.975, df) * math.sqrt(se2), len(a) + len(b), df)
 
 
 def _mean(xs):
