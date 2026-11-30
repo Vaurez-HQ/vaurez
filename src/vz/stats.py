@@ -76,7 +76,8 @@ def per_rep(table) -> list:
     blocks = [b["id"] for b in m["graph"]["blocks"]]
     pools = [p["id"] for p in m["graph"].get("pools", [])]
     return [{**_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]),
-             **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"])} for rep in range(m["replications"])]
+             **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"]),
+             **_vars_rep(by_rep[rep], m["until"], m["warmup"])} for rep in range(m["replications"])]
 
 
 class _Step:
@@ -119,6 +120,31 @@ def _pools_rep(rs, pools, until, warm):
         out[("pool", p, "mean_failed")] = down[p].area / span
         out[("pool", p, "seizes")] = seizes[p]
         out[("pool", p, "failures")] = failures[p]
+    return out
+
+
+def _vars_rep(rs, until, warm):
+    """Per var: time average, min, and max over [warm, until], and the final value."""
+    step, lo, hi = {}, {}, {}
+    for _, _, t, kind, *_, data in rs:
+        if kind != "var":
+            continue
+        d = json.loads(data)
+        name, v = d["name"], d["value"]
+        s = step.setdefault(name, _Step(warm))
+        if t > warm and name not in lo:  # the value held at warm, before this change
+            lo[name] = hi[name] = s.level
+        s.set(t, v)
+        if t >= warm:
+            lo[name], hi[name] = min(lo.get(name, v), v), max(hi.get(name, v), v)
+    out = {}
+    for name, s in step.items():
+        final = s.level
+        s.set(until, final)
+        out[("var", name, "mean")] = s.area / (until - warm)
+        out[("var", name, "min")] = lo.get(name, final)
+        out[("var", name, "max")] = hi.get(name, final)
+        out[("var", name, "final")] = final
     return out
 
 

@@ -115,14 +115,19 @@ class Unbatch(Block):
         yield self.out.send(entity)
 
 
+def _count_ok(n) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool) and n >= 0
+
+
 class Split(Block):
-    """Each entering entity (the original) gets `copies` clones, created here. Clones copy the
-    original's traced attributes, or come from `clone(original, i) -> Entity`. The original leaves
-    through `out`, the clones through `clones_out`."""
+    """Each entering entity (the original) gets `copies` clones, created here: an int >= 0 or
+    `copies(original) -> int`. Clones copy the original's traced attributes, or come from
+    `clone(original, i) -> Entity`. The original leaves through `out`, the clones through
+    `clones_out`. With 0 copies only the original leaves."""
 
     def __init__(self, id, copies=1, *, clone=None, **kw):
-        if not isinstance(copies, int) or copies < 1:
-            raise ValueError(f"{id}: copies must be an int >= 1")
+        if not callable(copies) and not _count_ok(copies):
+            raise ValueError(f"{id}: copies must be an int >= 0 or a callable")
         super().__init__(id, **kw)
         self.copies, self.clone = copies, clone
         self.inp = self._in("inp")
@@ -134,7 +139,10 @@ class Split(Block):
 
     def _entered(self, entity, port):
         model, new = self.model, []
-        for i in range(self.copies):
+        n = call(self.copies, 1, entity, rng=model.rng) if callable(self.copies) else self.copies
+        if not _count_ok(n):
+            raise SimError(f"{self.id}: copies returned {n!r}, expected an int >= 0")
+        for i in range(n):
             # ponytail: the default clone calls type(original)(**traced attrs); pass clone= for other constructors
             make = functools.partial(call, self.clone, 2, entity, i, rng=model.rng) if self.clone else (
                 lambda: type(entity)(**entity.traced_values()))

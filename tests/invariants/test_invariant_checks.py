@@ -46,3 +46,23 @@ def test_seq_gap_is_caught():
                    "graph": {"blocks": [{"id": "a", "capacity": None}], "connections": []}})
     with pytest.raises(InvariantError, match="seq"):
         check(t)
+
+
+@pytest.mark.parametrize("data, e, b, ok", [
+    ({"name": "x", "value": 1}, None, None, True),
+    ({"name": "y", "value": 1}, None, None, False),
+    ({"name": "x"}, None, None, False),
+    ({"name": "x", "value": 1}, 0, None, False),
+    ({"name": "x", "value": 1}, None, "a", False),
+    (None, None, None, False),
+])
+def test_var_rows(data, e, b, ok):
+    rec = Recorder()
+    rec.add(0, 0, 0.0, "var", e, b, None, None, None, data)
+    graph = {"blocks": [{"id": "a", "capacity": None}], "connections": [], "vars": [{"name": "x", "initial": 0}]}
+    tbl = rec.table({"until": 10, "warmup": 0.0, "replications": 1, "graph": graph})
+    if ok:
+        check(tbl)
+    else:
+        with pytest.raises(InvariantError, match="var row"):
+            check(tbl)

@@ -48,12 +48,12 @@ def at(m, t, fn, id=None):
 
 
 def chain(m, *blocks):
-    """Add `blocks` to m and connect each one's `out` (or outs[0]) to the next one's `inp`."""
+    """Add `blocks` to m and connect each one's `out` (or its first output) to the next one's `inp`."""
     for b in blocks:
         if b.model is None:
             m.add(b)
     for a, b in zip(blocks, blocks[1:]):
-        m.connect(a.out if hasattr(a, "out") else a.outs[0], b.inp)
+        m.connect(a.out if hasattr(a, "out") else a.outputs[0], b.inp)
     return blocks
 
 

@@ -267,3 +267,46 @@ def test_request_where():
     m.add(ResourcePool("p", 2))
     chain(m, Source("src", 1.0, limit=1), Custom("c", proc), Sink("k"))
     assert [u for _, u in rows(m.run(until=5), ("seize",), cols=("kind", "unit"))] == [1]
+
+
+# create (F30)
+
+def test_create_makes_a_root_entity_and_sends_it():
+    from vz import Entity
+    sent = []
+
+    def order(block, e, port):
+        ok = yield block.create(lambda: Entity(kind="po"), 1)
+        sent.append(ok)
+        yield block.send(e)
+
+    m = Model()
+    c = Custom("c", order, outputs=2)
+    chain(m, Source("src", 1.0, limit=1), c, Sink("k"))
+    m.connect(c.out1, m.add(Sink("po")).inp)
+    r = m.run(until=5)
+    assert [x for x in rows(r) if x[2] == 1] == [
+        (1.0, "create", 1, "c", None, '{"attrs": {}, "type": "Entity"}'),
+        (1.0, "exit", 1, "c", "out1", None), (1.0, "enter", 1, "po", "inp", None),
+        (1.0, "destroy", 1, "po", None, None)]
+    assert sent == [True]
+    assert r.stats[("system", "", "created")].mean == 2
+
+
+def test_create_from_a_start_process_with_an_rng_factory_and_blocking():
+    from vz import Entity
+    from vz.blocks import Delay
+
+    def clock(block):
+        for _ in range(2):
+            yield block.env.timeout(1.0)
+            yield block.create(lambda rng: Entity(r=rng.random()))
+
+    m = Model()
+    gen = Custom("gen", None, inputs=0, outputs=1, start=clock)
+    m.add(gen)
+    m.connect(gen.out, m.add(Delay("d", 5.0, capacity=1)).inp)
+    m.connect(m.blocks["d"].out, m.add(Sink("k")).inp)
+    r = m.run(until=10)
+    assert (2.0, "block", 1, "gen", "out", '{"to": "d"}') in rows(r)
+    assert [(t, e) for t, k, e, b, *_ in rows(r, ("enter",)) if b == "d"] == [(1.0, 0), (6.0, 1)]

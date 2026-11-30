@@ -28,7 +28,7 @@ EXPECTED (back of envelope, before running):
     the others about 180.
 """
 from vz import Entity, Model, dist, traced
-from vz.blocks import Batch, Combine, Custom, SelectOutput, Service, Sink, Source, Split, Unbatch, Wait
+from vz.blocks import Batch, Combine, Custom, Service, Sink, Source, Split, Unbatch, Wait
 from vz.resources import ResourcePool
 
 DAY, MAX_LINES = 1440, 8
@@ -52,10 +52,7 @@ pickers = model.add(ResourcePool("pickers", schedule=[(0, 6), (360, 12), (1320, 
 packers = model.add(ResourcePool("packers", 2))
 
 orders = model.add(Source("orders", dist.expo(2.0), entity=new_order))
-# Split has a fixed clone count, so make the maximum and discard the unused ones right away.
-split = model.add(Split("split_lines", MAX_LINES - 1, clone=lambda o, i: Line(index=i + 1)))
-used = model.add(SelectOutput("line_used", choose=lambda c, b: 0 if c.index < c.clone_of.lines else 1, n=2))
-unused = model.add(Sink("unused_line"))
+split = model.add(Split("split_lines", lambda o: o.lines - 1, clone=lambda o, i: Line(index=i + 1)))
 pick_first = model.add(Service("pick_first_line", pickers, dist.tri(2, 3, 6)))
 pick = model.add(Service("pick_line", pickers, dist.tri(2, 3, 6)))
 consolidate = model.add(Combine("consolidate"))
@@ -74,7 +71,7 @@ shipped = model.add(Sink("shipped"))
 
 def trucks(block):
     """A Hold opened and closed at departure lets only the head order through (Queue offers
-    one at a time), so trucks use Wait.free_all()."""
+    one at a time), so trucks use Wait.free_all() (F24)."""
     while True:
         tod = block.now % DAY
         nxt = min((d for d in (480, 840, 1200) if d > tod), default=480 + DAY)
@@ -87,9 +84,7 @@ model.add(Custom("truck_clock", None, inputs=0, outputs=0, start=trucks))
 
 model.connect(orders.out, split.inp)
 model.connect(split.out, pick_first.inp)
-model.connect(split.clones_out, used.inp)
-model.connect(used.outs[0], pick.inp)
-model.connect(used.outs[1], unused.inp)
+model.connect(split.clones_out, pick.inp)
 model.connect(pick_first.out, consolidate.inp)
 model.connect(pick.out, consolidate.inp)
 model.connect(consolidate.out, wave.inp)

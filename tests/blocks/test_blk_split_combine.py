@@ -40,8 +40,8 @@ def at_cb(r, kinds=("destroy", "exit")):
 # Split
 
 def test_split_validation():
-    for bad in (0, -1, 1.5, "2"):
-        with pytest.raises(ValueError, match="copies must be an int >= 1"):
+    for bad in (-1, 1.5, "2", True):
+        with pytest.raises(ValueError, match="copies must be an int >= 0 or a callable"):
             Split("s", bad)
 
 
@@ -286,3 +286,40 @@ def test_split_default_is_one_clone():
     chain(m, Source("src", 1.0, limit=1), sp, Sink("k"))
     m.connect(sp.clones_out, m.add(Sink("ck")).inp)
     assert len(rows(m.run(until=5), ("create",))) == 2
+
+
+# copies as a count per entity (F23)
+
+def counted(copies, n=3):
+    m = Model()
+    src = m.add(Source("src", 1.0, limit=n, entity=lambda: Part(color="x")))
+    sp, cb = m.add(Split("split", copies)), m.add(Combine("cb"))
+    m.connect(src.out, sp.inp)
+    m.connect(sp.out, cb.inp)
+    m.connect(sp.clones_out, cb.inp)
+    m.connect(cb.out, m.add(Sink("k")).inp)
+    return m
+
+
+def test_copies_zero_sends_only_the_original_through_combine():
+    r = counted(0).run(until=10)
+    assert not [x for x in rows(r, ("create",)) if x[3] == "split"]
+    assert [(t, e) for t, k, e, b, *_ in rows(r, ("destroy",))] == [(1.0, 0), (2.0, 1), (3.0, 2)]
+
+
+def test_copies_callable_per_entity_with_or_without_rng():
+    def creates(r):
+        return [e for t, k, e, b, p, d in rows(r, ("create",)) if b == "split"]
+
+    r = counted(lambda e: e.id % 3).run(until=10)  # originals 0, 1, 3: 0, 1, 0 clones
+    assert creates(r) == [2]
+    seen = []
+    r = counted(lambda e, rng: (seen.append(rng is not None), 1)[1], n=2).run(until=10)
+    assert seen == [True, True] and len(creates(r)) == 2
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "split")["copies"] is not None
+
+
+@pytest.mark.parametrize("bad", [-1, 1.5, None])
+def test_copies_callable_must_return_an_int_at_least_zero(bad):
+    with pytest.raises(SimError, match="copies returned"):
+        counted(lambda e: bad).run(until=5)

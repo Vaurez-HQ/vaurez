@@ -10,7 +10,7 @@ from vz.resources.dispatch import check_where, normalize, release
 class Custom(Block):
     """For each entering entity, `process(block, entity, port)` runs as a SimPy generator:
     `yield block.env.timeout(..)`, `yield block.send(e, i)`, `yield block.request(e, pools)`,
-    `block.release(e)`, `block.model.emit(..)`, `block.remove(..)`. `start(block)` is an optional
+    `block.release(e)`, `block.create(factory, i)`, `block.model.emit(..)`, `block.remove(..)`. `start(block)` is an optional
     generator started once per replication. Ports: `inp` or `in0..`, `out` or `out0..`."""
 
     def __init__(self, id, process, *, inputs=1, outputs=1, start=None, **kw):
@@ -57,6 +57,14 @@ class Custom(Block):
     # Process API.
     def send(self, entity, i=0):
         return self.outputs[i].send(entity)
+
+    def create(self, factory, i=0):
+        """Create a root entity here from `factory([rng])` (recorded like a Source arrival) and
+        send it through output `i`. Returns the send event."""
+        e = self.model.new_entity(factory, self)
+        self.contents.append(e)
+        self.model.record("create", e, self, data={"type": type(e).__name__, "attrs": e.traced_values()})
+        return self.send(e, i)
 
     def request(self, entity, resources=None, alternatives=None, priority=0, preempt=False, where=None):
         """Event whose value is the list of granted units. `where(unit, entity)`: see Seize."""

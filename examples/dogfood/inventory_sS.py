@@ -23,83 +23,81 @@ EXPECTED (back of envelope, before running):
     shortage per cycle about 10 * 0.198 = 2 units of 46, so a unit fill rate around 0.95 and
     a customer fill rate a bit lower (backorders queue new customers behind them).
     Cost per day about 28 holding + 11 ordering + a few backorder = 40 to 45.
+
+Reading the output: vars on_hand and backordered give the stock levels (time averages), the
+lead_time block's entries per day are orders per day, and served vs served_late the fill rate.
 """
 from vz import Entity, Model, dist, traced
-from vz.blocks import Custom, Sink, Source, Wait
+from vz.blocks import Custom, Delay, Sink, Source, Wait
 
 S_LOW, S_UP, START = 35, 80, 80
 
 model = Model(seed=505)
-inv = {}  # model state that is not an entity: on hand, on order, backorder FIFO; reset per replication
+on_hand = model.var("on_hand", START)
+on_order = model.var("on_order", 0)
+backordered = model.var("backordered", 0)
 
 
 class Customer(Entity):
     qty = traced(1)
+    filled = False  # freed from the backorder list (it may not have left the Wait yet)
+
+
+class PurchaseOrder(Entity):
+    qty = traced(0)
 
 
 def position():
-    return inv["on_hand"] + inv["on_order"] - sum(c.qty for c in inv["back"])
-
-
-def log_stock(block):
-    model.emit({"on_hand": inv["on_hand"], "on_order": inv["on_order"],
-                "backordered": sum(c.qty for c in inv["back"])}, block=block)
-
-
-def review(block):
-    if position() <= S_LOW:
-        q = S_UP - position()
-        inv["on_order"] += q
-        model.emit({"order": q}, block=block)
-        block.env.process(deliver(block, q))
-
-
-def deliver(block, q):
-    yield block.env.timeout(block.model.rng.uniform(2, 4))
-    inv["on_order"] -= q
-    inv["on_hand"] += q
-    log_stock(block)
-    model.signal()  # backorders re-check their condition
-
-
-def reset(block):
-    """Custom start runs once per replication: the only place to reset user state."""
-    inv.update(on_hand=START, on_order=0, back=[])
-    log_stock(block)
-    yield block.env.timeout(0)
+    return on_hand.value + on_order.value - backordered.value
 
 
 def serve(block, c, port):
-    if not inv["back"] and inv["on_hand"] >= c.qty:
-        inv["on_hand"] -= c.qty
-        review(block)
-        log_stock(block)
-        yield block.send(c, 0)
+    """Serve from stock, or backorder. Either way, review the position and maybe order."""
+    if not backordered.value and on_hand.value >= c.qty:
+        on_hand.add(-c.qty)
+        out = 0
     else:
-        inv["back"].append(c)
-        review(block)
-        log_stock(block)
-        yield block.send(c, 1)
+        backordered.add(c.qty)
+        out = 1
+    if position() <= S_LOW:
+        q = S_UP - position()
+        on_order.add(q)
+        block.create(lambda: PurchaseOrder(qty=q), 2)
+    yield block.send(c, out)
+
+
+def receive(block, po, port):
+    on_order.add(-po.qty)
+    on_hand.add(po.qty)
+    block.model.signal()  # backorders re-check their condition
+    yield block.send(po)
 
 
 def fillable(c, block):
-    """FIFO: only the oldest backorder may take stock."""
-    return inv["back"][0] is c and inv["on_hand"] >= c.qty
+    """FIFO: only the oldest unfilled backorder may take stock, and only all of its quantity."""
+    head = next(e for e in block.contents if not e.filled)
+    return head is c and on_hand.value >= c.qty
 
 
 def fill(c, block):
-    inv["back"].pop(0)
-    inv["on_hand"] -= c.qty
-    log_stock(block)
+    c.filled = True
+    on_hand.add(-c.qty)
+    backordered.add(-c.qty)
 
 
 customers = model.add(Source("customers", dist.expo(1 / 5), entity=lambda rng: Customer(qty=rng.randint(1, 3))))
-store = model.add(Custom("store", serve, outputs=2, start=reset))
+store = model.add(Custom("store", serve, outputs=3))
 backorders = model.add(Wait("backorders", condition=fillable, on_free=fill))
 served = model.add(Sink("served"))
 late = model.add(Sink("served_late"))
+lead = model.add(Delay("lead_time", dist.uniform(2, 4)))
+dock = model.add(Custom("receive", receive))
+received = model.add(Sink("received"))
 
 model.connect(customers.out, store.inp)
 model.connect(store.out0, served.inp)
 model.connect(store.out1, backorders.inp)
+model.connect(store.out2, lead.inp)
 model.connect(backorders.out, late.inp)
+model.connect(lead.out, dock.inp)
+model.connect(dock.out, received.inp)

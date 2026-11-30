@@ -18,14 +18,15 @@ def check(table) -> None:
     cap = {b["id"]: b.get("capacity") or math.inf for b in m["graph"]["blocks"]}
     size = {p["id"]: p["size"] for p in m["graph"].get("pools", [])}
     gates = {b["id"] for b in m["graph"]["blocks"] if "gate" in b}
+    names = {v["name"] for v in m["graph"].get("vars", [])}
     by_rep = defaultdict(list)
     for r in rows(table):
         by_rep[r[0]].append(r)
     for rep, rs in by_rep.items():
-        _check_rep(rep, rs, cap, size, gates)
+        _check_rep(rep, rs, cap, size, gates, names)
 
 
-def _check_rep(rep, rs, cap, size, gates):
+def _check_rep(rep, rs, cap, size, gates, names):
     def fail(msg, r):
         raise InvariantError(f"rep {rep}: {msg} at {r}")
 
@@ -121,6 +122,10 @@ def _check_rep(rep, rs, cap, size, gates):
         elif kind == "gate":
             if b not in gates:
                 fail(f"gate event for {b}, which is not a Hold", r)
+        elif kind == "var":
+            d = json.loads(data) if data else {}
+            if d.get("name") not in names or "value" not in d or e is not None or b is not None:
+                fail("var row must name a declared var, carry a value, and have no entity or block", r)
         elif kind == "repair":
             if key not in failed:
                 fail("repaired a unit that is not failed", r)
