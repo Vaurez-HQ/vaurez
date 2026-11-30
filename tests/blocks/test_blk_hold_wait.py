@@ -251,3 +251,65 @@ def test_wait_condition_at_signal_gets_the_block_and_rng_and_a_freed_blocked_ent
     r = m.run(until=30)
     assert seen[-1] == ("w", True) and len(seen) == 4  # 2 arrivals + 2 at the signal
     assert (4.0, "drop", 1, "w", None, '{"reason": "removed"}') in rows(r)
+
+
+# signal_on and on_free (F22, F29)
+
+def test_signal_on_rechecks_at_release_capacity_change_and_repair():
+    from vz.blocks import Service
+    from vz.resources import ResourcePool
+
+    def run(pool, job=4.0, until=30):
+        m = Model()
+        m.add(pool)
+        w = Wait("w", condition=lambda e, b: any(u.available for u in pool.units), signal_on=[pool])
+        chain(m, Source("hog", 0.5, limit=1), Service("svc", pool, job), Sink("k0"))
+        chain(m, Source("src", 1.0, limit=1), w, Sink("k1"))
+        return passed(m.run(until=until), "w")
+
+    assert run(ResourcePool("p", 1)) == [(4.5, 1)]  # the hog releases at 4.5
+    assert run(ResourcePool("p", schedule=[(0, 1), (2, 2)])) == [(2.0, 1)]  # a second unit comes on shift
+    # failure due at 5 while held: the unit fails at its release at 10.5 and is repaired at 13.5
+    assert run(ResourcePool("p", 1, failures=(lambda u, t: 5.0 if t == 0 else 99.0, 3.0)), job=10.0) == [(13.5, 1)]
+
+
+def test_signal_on_is_opt_in_and_validated():
+    from vz.blocks import Service
+    from vz.resources import ResourcePool
+    with pytest.raises(ValueError, match="signal_on must be a list of pools"):
+        Wait("w", signal_on=["p"])
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    w = Wait("w", condition=lambda e, b: any(u.available for u in p.units))
+    chain(m, Source("hog", 0.5, limit=1), Service("svc", p, 4.0), Sink("k0"))
+    chain(m, Source("src", 1.0, limit=1), w, Sink("k1"))
+    r = m.run(until=30)
+    assert passed(r, "w") == []
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "w")["signal_on"] is None
+
+
+def test_signal_on_params_list_pool_ids():
+    from vz.resources import ResourcePool
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    chain(m, Source("src", 1.0, limit=1), Wait("w", signal_on=[p]), Sink("k"))
+    assert next(b for b in m.run(until=2).meta["graph"]["blocks"] if b["id"] == "w")["signal_on"] == ["p"]
+
+
+def test_on_free_runs_when_freed_in_order_and_not_on_timeout():
+    stock = {"n": 0}
+    log = []
+
+    def take(e, b):
+        stock["n"] -= 1
+        log.append((b.now, e.id))
+
+    w = Wait("w", condition=lambda e, b: stock["n"] > 0, on_free=take, timeout=10.0)
+    m = wline(w, n=4)
+    at(m, 5.0, lambda: (stock.update(n=2), m.signal()))  # one pass: 0 frees, takes 1; 1 sees 1 left
+    at(m, 6.0, lambda: w.free(next(e for e in w.contents if e.id == 2)))
+    r = m.run(until=20)
+    assert log == [(5.0, 0), (5.0, 1), (6.0, 2)]
+    assert (14.0, "exit", 3, "w", "timeout_out", '{"reason": "timeout"}') in rows(r)
+    assert stock["n"] == -1
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "w")["on_free"] is not None

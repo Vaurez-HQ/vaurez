@@ -81,6 +81,8 @@ class ResourcePool:
         return self.model.env
 
     def _setup(self):
+        self._waits = [b for b in self.model.blocks.values()
+                       if any(p is self for p in getattr(b, "signal_on", None) or ())]
         self.units = [Unit(self, i) for i in range(self.size)]
         for u in self.units:
             u.on_shift = u.index < self.capacity
@@ -100,6 +102,7 @@ class ResourcePool:
             u.on_shift = u.index < k  # busy units going off shift finish their task first
         self.model.record("capacity", resource=self.id, data={"capacity": k})
         self.model._dispatch.run()
+        self._changed()
 
     def _shifts(self):
         base = 0.0
@@ -115,6 +118,11 @@ class ResourcePool:
     def _fail(self, u):
         u.failed = True
         self.model.record("fail", resource=self.id, unit=u.index)
+
+    def _changed(self):
+        """Units may have become available: re-check the Waits that listen to this pool."""
+        for w in self._waits:
+            w._signal()
 
     def _held_changed(self, u):
         """`u` was granted or released: wake its busy failure clock."""
@@ -152,3 +160,4 @@ class ResourcePool:
             u.failed = False
             self.model.record("repair", resource=self.id, unit=u.index)
             self.model._dispatch.run()
+            self._changed()

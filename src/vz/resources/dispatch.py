@@ -178,3 +178,6 @@ def release(entity, units, block):
             u.pool._fail(u)
             ev.succeed()
     model._dispatch.run()
+    if not model._dispatch._running:  # a preemption hands the units straight to the preemptor
+        for pool in dict.fromkeys(u.pool for u in units):
+            pool._changed()

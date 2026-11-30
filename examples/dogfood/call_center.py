@@ -91,8 +91,7 @@ def agent_free(c, block):
 calls = model.add(Source("calls", dist.rate_schedule(RATES, period=DAY), entity=new_call))
 svcs = {g: model.add(Service(f"answer_{g}", alternatives=[agents] * len(gs), where=[in_group(x) for x in gs],
                              delay=lambda c, t, rng: HANDLE[c.topic].sample(rng),
-                             priority=lambda c: -1 if c.callback else 0, timeout=patience,
-                             on_exit=lambda c, b: model.signal()))
+                             priority=lambda c: -1 if c.callback else 0, timeout=patience))
         for g, gs in SKILLS.items()}
 names = list(svcs)
 
@@ -106,7 +105,7 @@ def route(c, block, rng):
 
 
 router = model.add(SelectOutput("router", choose=route, n=4))
-callbacks = model.add(Wait("callbacks", condition=agent_free))
+callbacks = model.add(Wait("callbacks", condition=agent_free, signal_on=[agents]))
 
 
 def mark_callback(block, c, port):

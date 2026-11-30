@@ -82,19 +82,20 @@ def serve(block, c, port):
         yield block.send(c, 1)
 
 
+def fillable(c, block):
+    """FIFO: only the oldest backorder may take stock."""
+    return inv["back"][0] is c and inv["on_hand"] >= c.qty
+
+
 def fill(c, block):
-    """FIFO: only the oldest backorder may take stock. Side effect inside a condition."""
-    if inv["back"] and inv["back"][0] is c and inv["on_hand"] >= c.qty:
-        inv["back"].pop(0)
-        inv["on_hand"] -= c.qty
-        log_stock(block)
-        return True
-    return False
+    inv["back"].pop(0)
+    inv["on_hand"] -= c.qty
+    log_stock(block)
 
 
 customers = model.add(Source("customers", dist.expo(1 / 5), entity=lambda rng: Customer(qty=rng.randint(1, 3))))
 store = model.add(Custom("store", serve, outputs=2, start=reset))
-backorders = model.add(Wait("backorders", condition=fill))
+backorders = model.add(Wait("backorders", condition=fillable, on_free=fill))
 served = model.add(Sink("served"))
 late = model.add(Sink("served_late"))
 

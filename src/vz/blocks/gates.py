@@ -3,6 +3,7 @@ from vz.core.block import Block
 from vz.core.callables import call
 from vz.core.ports import drain, offer
 from vz.dist import as_sampler
+from vz.resources.pool import ResourcePool
 
 
 class Hold(Block):
@@ -60,13 +61,20 @@ class Hold(Block):
 
 
 class Wait(Block):
-    """Entities stay until `free(entity)` / `free_all()`, until `condition(entity, block)` is true
-    (checked on arrival and at model.signal()), or until `timeout` expires (they then leave
-    through `timeout_out`)."""
+    """Entities stay until `free(entity)` / `free_all()`, until `condition(entity, block)` is true,
+    or until `timeout` expires (they then leave through `timeout_out`).
+    The condition is checked on arrival, at model.signal(), and, for pools in `signal_on`, after
+    every release, capacity change, and repair in them. A check walks the contents in order, once,
+    and each check sees the effects of earlier frees. `on_free(entity, block)` runs at once when
+    an entity is freed (not on timeout): put side effects there and keep the condition pure."""
 
-    def __init__(self, id, *, condition=None, timeout=None, **kw):
+    def __init__(self, id, *, condition=None, timeout=None, signal_on=None, on_free=None, **kw):
+        if signal_on is not None and not (isinstance(signal_on, (list, tuple))
+                                          and all(isinstance(p, ResourcePool) for p in signal_on)):
+            raise ValueError(f"{id}: signal_on must be a list of pools")
         super().__init__(id, **kw)
         self.condition, self.timeout = condition, timeout
+        self.signal_on, self.on_free = signal_on, on_free
         self._patience = None if timeout is None else as_sampler(timeout)
         self.inp = self._in("inp")
         self.out = self._out("out")
@@ -74,7 +82,9 @@ class Wait(Block):
             self.timeout_out = self._out("timeout_out")
 
     def params(self):
-        return {**super().params(), "condition": self.condition, "timeout": self.timeout}
+        return {**super().params(), "condition": self.condition, "timeout": self.timeout,
+                "signal_on": None if self.signal_on is None else [p.id for p in self.signal_on],
+                "on_free": self.on_free}
 
     def _setup(self):
         super()._setup()
@@ -89,6 +99,8 @@ class Wait(Block):
 
     def free(self, entity):
         if self._visit.pop(entity, None) is not None:
+            if self.on_free:
+                self.on_free(entity, self)
             self.env.process(self._send(entity, self.out))
 
     def free_all(self):
