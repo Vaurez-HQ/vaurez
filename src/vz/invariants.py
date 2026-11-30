@@ -2,6 +2,8 @@
 import math
 from collections import defaultdict
 
+import json
+
 from vz.core.trace import meta, rows
 
 _MISSING = object()
@@ -26,7 +28,8 @@ def _check_rep(rep, rs, cap, size):
     def fail(msg, r):
         raise InvariantError(f"rep {rep}: {msg} at {r}")
 
-    where = {}  # entity -> block id it is in; None between exit and enter/drop
+    where = {}  # entity -> block id it is in; None between exit and enter/drop; ("batch", id) inside a batch
+    inside = defaultdict(int)  # batch entity -> members inside it
     ended = set()
     level = defaultdict(int)
     holder = {}  # (pool, unit) -> entity
@@ -35,7 +38,7 @@ def _check_rep(rep, rs, cap, size):
     created = destroyed = dropped = 0
     last_t = -math.inf
     for i, r in enumerate(rs):
-        _, seq, t, kind, e, b, _, res, unit = r[:9]
+        _, seq, t, kind, e, b, _, res, unit, data = r
         key = (res, unit)
         if res is not None and unit is not None and not 0 <= unit < size.get(res, 0):
             fail(f"pool {res} has no unit {unit}", r)
@@ -44,6 +47,8 @@ def _check_rep(rep, rs, cap, size):
         if t < last_t:
             fail("time went backwards", r)
         last_t = t
+        if isinstance(where.get(e), tuple) and kind != "unbatch":
+            fail(f"{kind} for an entity inside a batch", r)
         if kind == "create":
             if e in where or e in ended:
                 fail("entity created twice", r)
@@ -63,6 +68,20 @@ def _check_rep(rep, rs, cap, size):
                 fail("exit not immediately followed by enter or drop", r)
             where[e] = None
             level[b] -= 1
+        elif kind == "batch":
+            if where.get(e) != b:
+                fail(f"batch in {b}, but entity is not in it", r)
+            into = json.loads(data)["into"]
+            where[e] = ("batch", into)
+            inside[into] += 1
+            level[b] -= 1
+        elif kind == "unbatch":
+            frm = json.loads(data)["from"]
+            if where.get(e) != ("batch", frm) or where.get(frm) != b:
+                fail(f"unbatch in {b} of an entity that is not a member of a batch there", r)
+            where[e] = b
+            inside[frm] -= 1
+            level[b] += 1
         elif kind == "destroy":
             if where.get(e) != b:
                 fail(f"destroy in {b}, but entity is not in it", r)
@@ -104,13 +123,17 @@ def _check_rep(rep, rs, cap, size):
                 fail(f"{kind} for an entity not in {b}", r)
         if kind in ("destroy", "drop") and holding[e]:
             fail(f"{kind} of an entity still holding units", r)
-        if b is not None and kind in ("create", "enter", "exit", "destroy"):
+        if kind in ("destroy", "drop") and inside[e]:
+            fail(f"{kind} of a batch entity with members inside", r)
+        if b is not None and kind in ("create", "enter", "exit", "destroy", "unbatch"):
             if level[b] < 0:
                 fail(f"{b} contents went negative", r)
             if level[b] > cap.get(b, math.inf):
                 fail(f"{b} over capacity", r)
+    batched = sum(isinstance(w, tuple) for w in where.values())
     if created != destroyed + dropped + len(where):
         raise InvariantError(f"rep {rep}: conservation broken: created {created} != destroyed {destroyed}"
-                             f" + dropped {dropped} + in system {len(where)}")
-    if sum(level.values()) != len(where):
-        raise InvariantError(f"rep {rep}: block contents {sum(level.values())} != entities in system {len(where)}")
+                             f" + dropped {dropped} + in system {len(where)} ({batched} inside batches)")
+    if sum(level.values()) != len(where) - batched:
+        raise InvariantError(f"rep {rep}: block contents {sum(level.values())} != entities in blocks"
+                             f" {len(where) - batched}")

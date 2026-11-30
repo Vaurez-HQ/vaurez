@@ -70,6 +70,9 @@ def lose(entity, src, at_block, at_port, data, sblock=None, exit_data=None):
     model = sblock.model
     if entity.held:
         raise SimError(f"{at_block.id}: dropped {entity!r} while it holds {entity.held}")
+    if getattr(entity, "members", None):
+        # ponytail: a dropped batch would orphan its members; drop them with it if a model needs that
+        raise SimError(f"{at_block.id}: dropped batch {entity!r} with members inside; unbatch first")
     model.record("exit", entity, sblock, src, data=exit_data)
     sblock._remove(entity)
     entity.block = None
