@@ -16,7 +16,7 @@ An open simulation platform that competes with AnyLogic, built on SimPy. Phase 1
 
 ## Roadmap (each phase gets its own spec)
 
-1. **Core + CLI** (this spec): headless library, trace, stats, CLI, static HTML report.
+1. **Core + CLI** (this spec): headless library, trace, stats, CLI, static HTML report. Delivered in four plans: (1) kernel, (2) resources, (3) flow blocks and policies, (4) CLI tools, oracle, property tests.
 2. **Replay UI**: local web app (FastAPI + React) that replays a trace file: play, pause, speed, scrub backward. Flowchart animation (entities as dots on edges) plus dashboards.
 3. **Visual canvas**: drag and drop editor that reads and writes the same model the Python API builds.
 4. **Live streaming**: engine steps in real time, parameters change mid-run.
@@ -110,7 +110,7 @@ One row per event:
 | rep | int | replication index |
 | seq | int | order within a replication; breaks ties at equal `t` |
 | t | float | sim time |
-| kind | enum | create, enter, exit, block, unblock, seize, release, preempt, fail, repair, capacity, drop, destroy, attr, custom |
+| kind | enum | create, enter, exit, block, unblock, seize, release, preempt, fail, repair, capacity, batch, unbatch, gate, drop, destroy, attr, custom |
 | entity | int, nullable | entity id |
 | block | str | block id |
 | port | str, nullable | port name |
@@ -122,7 +122,7 @@ File header (Parquet metadata): model graph (blocks, ports, connections, params)
 
 Formats: Parquet via `pyarrow` (default), JSONL (debug).
 
-User code can emit `custom` events via `model.emit(kind="custom", ...)`.
+User code can emit `custom` events via `model.emit(data, entity=None, block=None)`.
 
 ## Stats
 
@@ -166,6 +166,89 @@ Tooling: Python 3.12+, `uv`, `pytest`, `hypothesis`, `pyarrow`, `rich`, `plotly`
 ## References in `ref/`
 
 Read for semantics, never vendored: simpy, ciw (oracle), salabim (feature checklist, animation ideas), desmod (lifecycle phases), jaamsim (block semantics checklist), factorysimpy, manpy, simprocesd (vertical references), simpylens (debug UI ideas), simulean (3D and agent-programmable competitor).
+
+## Flow blocks and policies (Plan 3)
+
+Decisions made for freedom first; each default can be overridden by a callable or a subclass.
+
+### Port policy changes
+
+- **`on_full`** becomes `"block" | "drop" | InPort | callable(entity, block) -> one of those`. Returning an `InPort` reroutes: the entity is offered to that port instead, which may itself accept, block, drop, or reroute. A reroute cycle (the same port twice in one offer) raises `SimError`. The `enter` event of a rerouted entity carries `data={"rerouted_from": block_id}`. No new trace kind.
+- **`accept=callable(entity, block) -> bool`** on every block, checked together with capacity. A refused entity goes through `on_full`. This is how balking is modeled.
+- **Send result:** the event returned by `send()` succeeds with `True` (accepted) or `False` (dropped, or removed while blocked). Senders must not assume `True`.
+
+### `block.remove(entity, to=None)`
+
+Pulls an entity out of any block at any time, including while it is blocked on an offer or inside a timer or a resource wait.
+- The block's `_removing(entity)` hook cancels its internal work first: Delay and Custom interrupt the entity's process; Queue un-picks it; Seize and Service cancel a pending request; Service releases the units it holds for the entity. A pending blocked offer is withdrawn and its event succeeds with `False`.
+- `to=None`: the entity is lost (`exit` then `drop`, `data={"reason": "removed"}`). It must not hold units (`SimError` otherwise; release first).
+- `to=InPort`: the entity is moved there (`exit` then `enter`). If the target refuses it, its `on_full` applies, except that `"block"` raises `SimError`, since a removal has nothing to wait in.
+- Jockeying is `remove(e, to=other_queue.inp)` from a hook or a Custom process.
+
+### Hooks
+
+On every block: `on_enter(entity, block)` and `on_exit(entity, block)` (Plan 1), plus `on_blocked(entity, block, target_block)`, called when an offer from this block blocks. On Queue: `on_at_head(entity, queue)`, called each time the entity picked to leave next changes.
+
+### Queue additions
+
+- `timeout=` (number, Dist, or callable(entity, t)) per entity. A timed-out entity leaves through a second output port `timeout_out`, which must then be connected. This models reneging. Its `exit` carries `data={"reason": "timeout"}`.
+
+### SelectOutput additions
+
+`policy=` as an alternative to `probs` or `choose`:
+- `"round_robin"`: outputs in turn.
+- `"shortest_queue"`: the target block with the fewest `contents` plus waiting offers; lowest index on ties.
+- `"first_free"`: the first output whose target can accept now; `out0` if none can.
+
+Exactly one of `probs`, `choose`, or `policy`.
+
+### Batch / Unbatch
+
+- `Batch(id, size=None, *, close=None, timeout=None, permanent=False, entity=Entity, on_batch=None)`. The batch closes when `size` members are present, or when `close(members, block) -> bool` (checked on each arrival) returns true, or when `timeout` has elapsed since its first member (a partial batch is released). At least one of `size`, `close`, or `timeout` is required.
+- On close, a new batch entity is created at the Batch block (`create`, `data={"type", "attrs", "members": [ids]}`). Each member is absorbed: `batch` event (`entity`=member, `block`=Batch, `data={"into": batch_id}`); it leaves the block's contents and lives in `batch_entity.members`. `on_batch(batch_entity, members)` may set attributes (sum of weights, max priority, ...). The batch entity then flows on like any entity.
+- `permanent=True`: members are destroyed instead (`destroy`, `data={"into": batch_id}`), and the batch entity has no members.
+- `Unbatch(id)`: each member reappears in the Unbatch block (`unbatch` event, `data={"from": batch_id}`, contents +1) in original order, and is sent out. The batch entity is destroyed at Unbatch. Nested batches unbatch one level.
+- An entity inside a batch is "in system, not in a block". Conservation: created = destroyed + dropped + in blocks + inside batches.
+
+### Split / Combine
+
+- `Split(id, copies=1, *, clone=None)`: for each entering entity (the original) creates `copies` clones (`create` at Split, `data={"type", "attrs", "clone_of": original_id}`). Clones copy the original's traced attributes unless `clone(original, i) -> Entity` is given. The original leaves through `out`, clones through `clones_out`. The original records its clones in `.clones`, and each clone records `.clone_of`.
+- `Combine(id, *, need=None)`: holds the original and its clones as they arrive. By default it releases the original once every clone still alive has arrived (a clone that was destroyed or dropped elsewhere no longer counts). `need(original, arrived_clones) -> bool` overrides this. On release, the arrived clones are destroyed (`destroy`, `data={"combined_into": original_id}`) and the original leaves. An entity that is neither an original with clones nor a clone passes straight through.
+
+### Hold / Wait
+
+- `Hold(id, open=True)`: a gate that entities pass in zero time. While it is closed, `can_accept` is false, so upstream blocks (its `on_full` is fixed to `"block"`). `hold.open()`, `hold.close()`, and `hold.toggle()` record a `gate` event (`data={"open": bool}`). `Hold(..., condition=callable(block) -> bool)` sets the gate state from the condition at every `model.signal()`.
+- `Wait(id, *, condition=None, timeout=None)`: entities enter and stay. They leave when `wait.free(entity)` or `wait.free_all()` is called; when `condition(entity, block)` is true on arrival or at any `model.signal()`; or when their timeout expires (through `timeout_out`, which must then be connected).
+- `model.signal()` re-evaluates every Hold and Wait condition. Conditions are never polled, so the user controls when state is re-checked.
+
+### Custom
+
+`Custom(id, process, *, inputs=1, outputs=1, start=None, **block_kw)`. Ports are `inp`, or `in0..`, and `out`, or `out0..`. For each entering entity, `process(block, entity, port)` runs as a SimPy generator with full freedom: `yield block.env.timeout(...)`, `yield block.send(entity, i)`, `yield block.request(entity, resources, priority=...)`, `block.release(entity, units)`, `block.model.emit(...)`, `block.remove(...)`. `start(block)` is an optional generator started once per replication for background behavior. Everything still moves through ports and the resource dispatcher, so it is traced and invariant-checked.
+
+### Invariants added
+
+- `batch` only for an entity in the Batch block; `unbatch` only for a member of the batch entity that is in the Unbatch block; nothing else may happen to an entity while it is inside a batch.
+- A clone's `create` names an original that exists.
+- A `gate` event only for a Hold block.
+
+### Stats added
+
+- System: `mean_in_batches` (time-average number of members inside batches).
+- Hold: `fraction_open`.
+- Time in system for members runs from their own `create` to their own `destroy` or `drop`, through any batching.
+
+### Correctness for Plan 3
+
+- Golden traces: Batch(3) with Unbatch; batch timeout with a partial batch; Split(2) with Combine as a deterministic fork and join (release at the max of the branch times); Hold closed then opened; Wait freed by a signal.
+- Analytical:
+  - M/M/1 with exponential patience (Queue timeout): abandonment probability and L against the birth and death chain, solved numerically and truncated.
+  - M/M/1/K via `accept` balking: against `mmck`.
+  - Batch arrivals: Source to Batch(b) to a single deterministic server; check throughput and conservation.
+- Property: random fork, join, and batch graphs keep all invariants (hypothesis, Plan 4).
+
+### Test acceptance level
+
+Analytical assertions use the 99% CI. There are about 30 checks, so 95% per check would miss by chance on most seed sets. Reports show 95%. A real bug shows up as a consistent bias across seeds: check suspect results on at least three seeds.
 
 ## Out of scope for Phase 1
 
