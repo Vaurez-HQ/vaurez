@@ -2,7 +2,7 @@
 import simpy
 
 from vz.core.block import Block
-from vz.core.entity import Entity
+from vz.core.entity import Entity, end
 from vz.core.errors import SimError
 from vz.dist import as_sampler
 
@@ -49,6 +49,7 @@ class Sink(Block):
         self.model.record("destroy", entity, self)
         self.contents.remove(entity)
         entity.block = None
+        end(entity)
 
 
 class Delay(Block):

@@ -52,6 +52,9 @@ def _check_rep(rep, rs, cap, size):
         if kind == "create":
             if e in where or e in ended:
                 fail("entity created twice", r)
+            orig = json.loads(data).get("clone_of") if data else None
+            if orig is not None and orig not in where:
+                fail(f"clone of {orig}, which is not in the system", r)
             where[e] = b
             level[b] += 1
             created += 1

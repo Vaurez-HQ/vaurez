@@ -27,6 +27,9 @@ class traced:
 
 
 class Entity:
+    clone_of = None  # the original entity, for a clone made by Split
+    clones = ()  # live clones of this original, set by Split
+
     def __init__(self, **attrs):
         self.id = None
         self.block = None
@@ -40,3 +43,12 @@ class Entity:
 
     def __repr__(self):
         return f"{type(self).__name__}#{self.id}"
+
+
+def end(entity):
+    """End of life (destroyed or dropped). A clone that ends tells the Combine waiting on its original."""
+    entity._ended = True
+    orig = entity.clone_of
+    comb = getattr(orig, "_combine", None) if orig is not None else None
+    if comb is not None:
+        comb._check(orig)

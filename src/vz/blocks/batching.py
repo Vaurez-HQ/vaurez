@@ -1,6 +1,6 @@
 """Batch / Unbatch: group entities into a batch entity and split it back."""
 from vz.core.block import Block
-from vz.core.entity import Entity
+from vz.core.entity import Entity, end
 from vz.core.errors import SimError
 from vz.dist import as_sampler
 
@@ -62,11 +62,12 @@ class Batch(Block):
                 if m.held:
                     raise SimError(f"{self.id}: {m!r} destroyed in a permanent batch while holding {m.held}")
                 model.record("destroy", m, self, data={"into": b.id})
-                m._ended = True
             else:
                 model.record("batch", m, self, data={"into": b.id})
             self.contents.remove(m)
             m.block = None
+            if self.permanent:
+                end(m)
         b.members = [] if self.permanent else members
         self.contents.append(b)
         model.record("create", b, self, data={"type": type(b).__name__, "attrs": b.traced_values(),
@@ -103,9 +104,115 @@ class Unbatch(Block):
         self.contents.remove(entity)
         entity.block = None
         entity.members = []
-        entity._ended = True
+        end(entity)
         for m in members:
             self.env.process(self._send(m))
+
+    def _send(self, entity):
+        yield self.out.send(entity)
+
+
+class Split(Block):
+    """Each entering entity (the original) gets `copies` clones, created here. Clones copy the
+    original's traced attributes, or come from `clone(original, i) -> Entity`. The original leaves
+    through `out`, the clones through `clones_out`."""
+
+    def __init__(self, id, copies=1, *, clone=None, **kw):
+        if not isinstance(copies, int) or copies < 1:
+            raise ValueError(f"{id}: copies must be an int >= 1")
+        super().__init__(id, **kw)
+        self.copies, self.clone = copies, clone
+        self.inp = self._in("inp")
+        self.out = self._out("out")
+        self.clones_out = self._out("clones_out")
+
+    def params(self):
+        return {**super().params(), "copies": self.copies, "clone": self.clone}
+
+    def _entered(self, entity, port):
+        model, new = self.model, []
+        for i in range(self.copies):
+            # ponytail: the default clone calls type(original)(**traced attrs); pass clone= for other constructors
+            make = (lambda i=i: self.clone(entity, i)) if self.clone else (
+                lambda: type(entity)(**entity.traced_values()))
+            c = model.new_entity(make, self)
+            c.clone_of = entity
+            self.contents.append(c)
+            model.record("create", c, self, data={"type": type(c).__name__, "attrs": c.traced_values(),
+                                                  "clone_of": entity.id})
+            new.append(c)
+        entity.clones = [*entity.clones, *new]
+        self.env.process(self._send(entity, self.out))
+        for c in new:
+            self.env.process(self._send(c, self.clones_out))
+
+    def _send(self, entity, port):
+        yield port.send(entity)
+
+
+class Combine(Block):
+    """Holds an original and its clones as they arrive. Releases the original once every clone
+    still alive has arrived (or when `need(original, arrived_clones)` is true); the arrived clones
+    are destroyed. Anything else passes straight through."""
+
+    def __init__(self, id, *, need=None, **kw):
+        super().__init__(id, **kw)
+        self.need = need
+        self.inp = self._in("inp")
+        self.out = self._out("out")
+
+    def params(self):
+        return {**super().params(), "need": self.need}
+
+    def _setup(self):
+        super()._setup()
+        self._waiting = {}  # original id -> [original or None, [arrived clones]]
+
+    def _entered(self, entity, port):
+        orig = entity.clone_of
+        if orig is not None and any(c is entity for c in orig.clones):
+            self._waiting.setdefault(orig.id, [None, []])[1].append(entity)
+            self._check(orig)
+        elif entity.clones:
+            self._waiting.setdefault(entity.id, [None, []])[0] = entity
+            entity._combine = self
+            self._check(entity)
+        else:
+            self.env.process(self._send(entity))
+
+    def _check(self, original):
+        entry = self._waiting.get(original.id)
+        if entry is None or entry[0] is None:
+            return
+        arrived = entry[1]
+        if self.need is not None:
+            go = self.need(original, list(arrived))
+        else:
+            go = all(getattr(c, "_ended", False) or any(c is a for a in arrived) for c in original.clones)
+        if not go:
+            return
+        del self._waiting[original.id]
+        original.clones, original._combine = [], None
+        for c in arrived:
+            if c.held:
+                raise SimError(f"{self.id}: {c!r} combined while holding {c.held}")
+            self.model.record("destroy", c, self, data={"combined_into": original.id})
+            self.contents.remove(c)
+            c.block = None
+            end(c)
+        self.env.process(self._send(original))
+        self._space_freed()
+
+    def _removing(self, entity):
+        orig = entity.clone_of
+        entry = self._waiting.get(entity.id) or (self._waiting.get(orig.id) if orig is not None else None)
+        if entry is None:
+            return
+        if entry[0] is entity:
+            entry[0] = None
+            entity._combine = None
+        else:
+            entry[1][:] = [c for c in entry[1] if c is not entity]
 
     def _send(self, entity):
         yield self.out.send(entity)

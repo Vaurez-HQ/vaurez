@@ -1,6 +1,7 @@
 """Ports and the offer/accept handshake. The ONLY place entities move between blocks."""
 from collections import deque
 
+from vz.core.entity import end
 from vz.core.errors import SimError
 
 
@@ -77,6 +78,7 @@ def lose(entity, src, at_block, at_port, data, sblock=None, exit_data=None):
     sblock._remove(entity)
     entity.block = None
     model.record("drop", entity, at_block, at_port, data=data)
+    end(entity)
     if sblock.on_exit:
         sblock.on_exit(entity, sblock)
     sblock._space_freed()
