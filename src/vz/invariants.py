@@ -14,24 +14,31 @@ class InvariantError(AssertionError):
 def check(table) -> None:
     m = meta(table)
     cap = {b["id"]: b.get("capacity") or math.inf for b in m["graph"]["blocks"]}
+    size = {p["id"]: p["size"] for p in m["graph"].get("pools", [])}
     by_rep = defaultdict(list)
     for r in rows(table):
         by_rep[r[0]].append(r)
     for rep, rs in by_rep.items():
-        _check_rep(rep, rs, cap)
+        _check_rep(rep, rs, cap, size)
 
 
-def _check_rep(rep, rs, cap):
+def _check_rep(rep, rs, cap, size):
     def fail(msg, r):
         raise InvariantError(f"rep {rep}: {msg} at {r}")
 
     where = {}  # entity -> block id it is in; None between exit and enter/drop
     ended = set()
     level = defaultdict(int)
+    holder = {}  # (pool, unit) -> entity
+    failed = set()
+    holding = defaultdict(int)  # entity -> units held
     created = destroyed = dropped = 0
     last_t = -math.inf
     for i, r in enumerate(rs):
-        _, seq, t, kind, e, b = r[:6]
+        _, seq, t, kind, e, b, _, res, unit = r[:9]
+        key = (res, unit)
+        if res is not None and unit is not None and not 0 <= unit < size.get(res, 0):
+            fail(f"pool {res} has no unit {unit}", r)
         if seq != i:
             fail(f"seq {seq} != expected {i}", r)
         if t < last_t:
@@ -69,9 +76,34 @@ def _check_rep(rep, rs, cap):
             del where[e]
             ended.add(e)
             dropped += 1
+        elif kind == "seize":
+            if key in holder:
+                fail("seized a unit that is already held", r)
+            if key in failed:
+                fail("seized a failed unit", r)
+            holder[key] = e
+            holding[e] += 1
+        elif kind in ("release", "preempt"):
+            if holder.get(key, _MISSING) != e:
+                fail(f"{kind} by an entity that does not hold the unit", r)
+            if kind == "release":
+                del holder[key]
+                holding[e] -= 1
+        elif kind == "fail":
+            if key in holder:
+                fail("failed a unit that is held", r)
+            if key in failed:
+                fail("failed a unit that is already failed", r)
+            failed.add(key)
+        elif kind == "repair":
+            if key not in failed:
+                fail("repaired a unit that is not failed", r)
+            failed.discard(key)
         elif kind in ("block", "unblock", "attr"):
             if e not in ended and where.get(e) != b:
                 fail(f"{kind} for an entity not in {b}", r)
+        if kind in ("destroy", "drop") and holding[e]:
+            fail(f"{kind} of an entity still holding units", r)
         if b is not None and kind in ("create", "enter", "exit", "destroy"):
             if level[b] < 0:
                 fail(f"{b} contents went negative", r)
