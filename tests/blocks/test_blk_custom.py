@@ -1,0 +1,166 @@
+"""Custom on its own: ports, the per-entity process and its port argument, send results,
+request/release, start processes, emit, remove() mid-process, errors, params, reset."""
+import pytest
+
+from helpers import at, chain, rows
+from vz import Model, SimError
+from vz.blocks import Custom, Delay, Sink, Source
+from vz.resources import ResourcePool
+
+
+def pass_on(block, e, port):
+    yield block.send(e)
+
+
+def test_validation_and_port_names():
+    with pytest.raises(ValueError, match="must be >= 0"):
+        Custom("c", pass_on, inputs=-1)
+    c = Custom("c", pass_on)
+    assert ([p.name for p in c.inputs], [p.name for p in c.outputs]) == (["inp"], ["out"])
+    c = Custom("c", pass_on, inputs=2, outputs=3)
+    assert ([p.name for p in c.inputs], [p.name for p in c.outputs]) == (["in0", "in1"], ["out0", "out1", "out2"])
+    c = Custom("c", None, inputs=0, outputs=0)
+    assert (c.inputs, c.outputs) == ([], [])
+
+
+def test_process_gets_block_entity_and_entry_port_and_can_wait():
+    seen = []
+
+    def proc(block, e, port):
+        seen.append((e.id, port.name, block.now))
+        yield block.env.timeout(2.0)
+        yield block.send(e, 0 if port.name == "in0" else 1)
+
+    m = Model()
+    c = m.add(Custom("c", proc, inputs=2, outputs=2))
+    a, b = m.add(Source("a", 1.0, limit=1)), m.add(Source("b", 1.5, limit=1))
+    m.connect(a.out, c.in0)
+    m.connect(b.out, c.in1)
+    m.connect(c.out0, m.add(Sink("k0")).inp)
+    m.connect(c.out1, m.add(Sink("k1")).inp)
+    r = m.run(until=10)
+    assert seen == [(0, "in0", 1.0), (1, "in1", 1.5)]
+    assert [(t, e, p) for t, k, e, blk, p, d in rows(r, ("exit",)) if blk == "c"] == [(3.0, 0, "out0"), (3.5, 1, "out1")]
+
+
+def test_send_event_value_is_true_or_false_on_drop():
+    results = []
+
+    def proc(block, e, port):
+        ok = yield block.send(e)
+        results.append(ok)
+
+    m = Model()
+    chain(m, Source("src", 1.0, limit=2), Custom("c", proc),
+          Delay("d", 5.0, capacity=1, on_full="drop"), Sink("k"))
+    m.run(until=10)
+    assert results == [True, False]
+
+
+def test_request_and_release_go_through_the_dispatcher():
+    def proc(block, e, port):
+        units = yield block.request(e, block.model.pools["p"])
+        assert [u.pool.id for u in units] == ["p"]
+        yield block.env.timeout(2.0)
+        block.release(e)
+        yield block.send(e)
+
+    m = Model()
+    m.add(ResourcePool("p", 1))
+    chain(m, Source("src", 1.0, limit=2), Custom("c", proc), Sink("k"))
+    r = m.run(until=10)
+    assert [(t, k, e) for t, k, e, *_ in rows(r, ("seize", "release"))] == [
+        (1.0, "seize", 0), (3.0, "release", 0), (3.0, "seize", 1), (5.0, "release", 1)]
+
+
+def test_request_two_pools_with_priority_and_partial_release():
+    def proc(block, e, port):
+        a, b = block.model.pools["a"], block.model.pools["b"]
+        units = yield block.request(e, [a, b], priority=1)
+        block.release(e, [u for u in units if u.pool is a])
+        assert [u.pool.id for u in e.held] == ["b"]
+        block.release(e)
+        yield block.send(e)
+
+    m = Model()
+    m.add(ResourcePool("a", 1)), m.add(ResourcePool("b", 1))
+    chain(m, Source("src", 1.0, limit=1), Custom("c", proc), Sink("k"))
+    assert len(rows(m.run(until=5), ("release",))) == 2
+
+
+def test_request_of_a_pool_not_in_the_model_raises():
+    def proc(block, e, port):
+        yield block.request(e, ResourcePool("ghost", 1))
+
+    m = Model()
+    chain(m, Source("src", 1.0, limit=1), Custom("c", proc), Sink("k"))
+    with pytest.raises(SimError, match="was not added"):
+        m.run(until=5)
+
+
+def test_start_runs_once_per_replication_and_emit_records_custom_rows():
+    starts = []
+
+    def start(block):
+        starts.append(block.model.rep)
+        yield block.env.timeout(1.0)
+        block.model.emit({"tick": 1}, block=block)
+
+    m = Model()
+    m.add(Custom("clock", None, inputs=0, outputs=0, start=start))
+    r = m.run(until=5, replications=2)
+    assert starts == [0, 1]
+    assert rows(r, ("custom",)) == [(1.0, "custom", None, "clock", None, '{"tick": 1}')]
+
+
+def test_remove_mid_process_interrupts_it_and_cancels_its_request():
+    log = []
+
+    def proc(block, e, port):
+        try:
+            yield block.request(e, block.model.pools["p"])
+            yield block.env.timeout(5.0)
+            log.append(("done", e.id))
+            block.release(e)
+            yield block.send(e)
+        finally:
+            log.append(("finally", e.id))
+
+    m = Model()
+    m.add(ResourcePool("p", 1))
+    c = Custom("c", proc)
+    chain(m, Source("src", 1.0, limit=2), c, Sink("k"))
+    at(m, 2.5, lambda: c.remove(next(e for e in c.contents if e.id == 1)))  # waiting for the unit
+    r = m.run(until=20)
+    assert ("done", 1) not in log and ("finally", 1) in log
+    assert [e for t, k, e, *_ in rows(r, ("seize",))] == [0]
+
+
+def test_a_process_error_propagates():
+    def proc(block, e, port):
+        yield block.env.timeout(1.0)
+        raise RuntimeError("model bug")
+
+    m = Model()
+    chain(m, Source("src", 1.0, limit=1), Custom("c", proc), Sink("k"))
+    with pytest.raises(RuntimeError, match="model bug"):
+        m.run(until=5)
+
+
+def test_an_entity_never_sent_stays_inside():
+    def keep(block, e, port):
+        yield block.env.timeout(0)
+
+    m = Model()
+    chain(m, Source("src", 1.0, limit=2), Custom("c", keep), Sink("k"))
+    st = m.run(until=5).stats
+    assert st[("block", "c", "mean_contents")].mean == pytest.approx((4 + 3) / 5)
+
+
+def test_params_and_reset():
+    m = Model()
+    chain(m, Source("src", 1.0, limit=2), Custom("c", pass_on), Sink("k"))
+    r = m.run(until=5, replications=2)
+    c = next(b for b in r.meta["graph"]["blocks"] if b["id"] == "c")
+    assert (c["inputs"], c["outputs"], c["process"].endswith("pass_on")) == (1, 1, True)
+    assert rows(r, rep=0) == rows(r, rep=1)
