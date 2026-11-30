@@ -110,7 +110,7 @@ One row per event:
 | rep | int | replication index |
 | seq | int | order within a replication; breaks ties at equal `t` |
 | t | float | sim time |
-| kind | enum | create, enter, exit, block, unblock, seize, release, preempt, fail, repair, drop, destroy, attr, custom |
+| kind | enum | create, enter, exit, block, unblock, seize, release, preempt, fail, repair, capacity, drop, destroy, attr, custom |
 | entity | int, nullable | entity id |
 | block | str | block id |
 | port | str, nullable | port name |
