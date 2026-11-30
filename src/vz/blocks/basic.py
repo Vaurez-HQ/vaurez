@@ -1,6 +1,7 @@
 """Source, Sink, Delay."""
 from vz.core.block import Block
 from vz.core.entity import Entity
+from vz.core.errors import SimError
 from vz.dist import as_sampler
 
 
@@ -41,6 +42,8 @@ class Sink(Block):
         self.inp = self._in("inp")
 
     def _entered(self, entity, port):
+        if entity.held:
+            raise SimError(f"{self.id}: {entity!r} reached the sink still holding {entity.held}")
         self.model.record("destroy", entity, self)
         self.contents.remove(entity)
         entity.block = None

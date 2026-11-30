@@ -1,6 +1,8 @@
 """Ports and the offer/accept handshake. The ONLY place entities move between blocks."""
 from collections import deque
 
+from vz.core.errors import SimError
+
 
 class InPort:
     def __init__(self, block, name):
@@ -29,17 +31,25 @@ def offer(entity, src):
         transfer(entity, src, dst)
         return ev.succeed(True)
     if dblock.full_policy(entity) == "drop":
-        model.record("exit", entity, sblock, src)
-        sblock._remove(entity)
-        entity.block = None
-        model.record("drop", entity, dblock, dst, data={"from": sblock.id})
-        if sblock.on_exit:
-            sblock.on_exit(entity, sblock)
-        sblock._space_freed()
+        lose(entity, src, dblock, dst, {"from": sblock.id})
         return ev.succeed(False)
     model.record("block", entity, sblock, src, data={"to": dblock.id})
     dst.waiting.append((entity, src, ev))
     return ev
+
+
+def lose(entity, src, at_block, at_port, data):
+    """Entity leaves `src.block` and the system as lost: exit then drop (recorded at `at_block`)."""
+    sblock, model = src.block, src.block.model
+    if entity.held:
+        raise SimError(f"{at_block.id}: dropped {entity!r} while it holds {entity.held}")
+    model.record("exit", entity, sblock, src)
+    sblock._remove(entity)
+    entity.block = None
+    model.record("drop", entity, at_block, at_port, data=data)
+    if sblock.on_exit:
+        sblock.on_exit(entity, sblock)
+    sblock._space_freed()
 
 
 def transfer(entity, src, dst):

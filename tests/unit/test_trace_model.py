@@ -35,7 +35,7 @@ def test_empty_model_runs():
     assert r.trace.num_rows == 0
     m = r.meta
     assert (m["seed"], m["until"], m["replications"], m["warmup"]) == (3, 10, 2, 0.0)
-    assert m["graph"] == {"blocks": [], "connections": []}
+    assert m["graph"] == {"blocks": [], "connections": [], "pools": []}
 
 
 def test_run_validates_arguments():

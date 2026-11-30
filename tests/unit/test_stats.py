@@ -58,3 +58,30 @@ def test_replications_give_ci():
 def test_levels():
     assert levels(golden_model().run(until=10).trace, "d") == [
         (0.0, 0), (1.0, 1), (3.5, 0), (3.5, 1), (6.0, 0), (6.0, 1), (8.5, 0)]
+
+
+def test_pool_stats():
+    from vz import Model
+    from vz.blocks import Delay, Release, Seize, Sink, Source
+    from vz.resources import ResourcePool
+    m = Model()
+    pool = m.add(ResourcePool("pool", 2))
+    src = m.add(Source("src", 1.0, limit=3))
+    sz = m.add(Seize("seize", pool))
+    d = m.add(Delay("d", 2.5))
+    rel = m.add(Release("release"))
+    k = m.add(Sink("sink"))
+    for a, b in [(src, sz), (sz, d), (d, rel), (rel, k)]:
+        m.connect(a.out, b.inp)
+    st = m.run(until=10).stats
+    # three seizes of 2.5 each: busy area 7.5 over 10; capacity area 20
+    assert st[("pool", "pool", "mean_busy")].mean == pytest.approx(0.75)
+    assert st[("pool", "pool", "mean_capacity")].mean == pytest.approx(2.0)
+    assert st[("pool", "pool", "utilization")].mean == pytest.approx(0.375)
+    assert st[("pool", "pool", "seizes")].mean == 3
+    assert st[("pool", "pool", "failures")].mean == 0
+
+
+def test_estimate_with_nan_is_nan():
+    e = estimate([1.0, math.nan, 2.0])
+    assert math.isnan(e.mean) and math.isnan(e.half) and e.n == 3

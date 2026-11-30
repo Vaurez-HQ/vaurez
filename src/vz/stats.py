@@ -1,4 +1,5 @@
 """Statistics, derived only from the trace."""
+import json
 import math
 import statistics
 from collections import defaultdict
@@ -42,7 +43,7 @@ class Estimate:
 def estimate(values) -> Estimate:
     n = len(values)
     mean = math.fsum(values) / n
-    if n < 2:
+    if n < 2 or math.isnan(mean):
         return Estimate(mean, NAN, n)
     return Estimate(mean, t_quantile(0.975, n - 1) * statistics.stdev(values) / math.sqrt(n), n)
 
@@ -57,7 +58,52 @@ def per_rep(table) -> list:
     for r in rows(table):
         by_rep[r[0]].append(r)
     blocks = [b["id"] for b in m["graph"]["blocks"]]
-    return [_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]) for rep in range(m["replications"])]
+    pools = [p["id"] for p in m["graph"].get("pools", [])]
+    return [{**_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]),
+             **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"])} for rep in range(m["replications"])]
+
+
+class _Step:
+    """Time integral of a step function, clipped to [warm, until]."""
+
+    def __init__(self, warm):
+        self.warm, self.level, self.last, self.area = warm, 0, 0.0, 0.0
+
+    def set(self, t, level):
+        self.area += self.level * (max(t, self.warm) - max(self.last, self.warm))
+        self.last, self.level = t, level
+
+
+def _pools_rep(rs, pools, until, warm):
+    span = until - warm
+    busy = {p: _Step(warm) for p in pools}
+    cap = {p: _Step(warm) for p in pools}
+    down = {p: _Step(warm) for p in pools}
+    seizes, failures = defaultdict(int), defaultdict(int)
+    for _, _, t, kind, e, b, _, res, unit, data in rs:
+        if kind == "seize":
+            busy[res].set(t, busy[res].level + 1)
+            seizes[res] += t >= warm
+        elif kind == "release":
+            busy[res].set(t, busy[res].level - 1)
+        elif kind == "capacity":
+            cap[res].set(t, json.loads(data)["capacity"])
+        elif kind == "fail":
+            down[res].set(t, down[res].level + 1)
+            failures[res] += t >= warm
+        elif kind == "repair":
+            down[res].set(t, down[res].level - 1)
+    out = {}
+    for p in pools:
+        for s in (busy[p], cap[p], down[p]):
+            s.set(until, s.level)
+        out[("pool", p, "mean_busy")] = busy[p].area / span
+        out[("pool", p, "mean_capacity")] = cap[p].area / span
+        out[("pool", p, "utilization")] = busy[p].area / cap[p].area if cap[p].area else NAN
+        out[("pool", p, "mean_failed")] = down[p].area / span
+        out[("pool", p, "seizes")] = seizes[p]
+        out[("pool", p, "failures")] = failures[p]
+    return out
 
 
 def _one_rep(rs, blocks, until, warm):
