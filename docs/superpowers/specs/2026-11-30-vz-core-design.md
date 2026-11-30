@@ -348,6 +348,18 @@ Plan 4 finishes Phase 1. Its job is to make "is the engine correct" answerable b
   - Preemptive resume W low, theory 3.571: 3.606 ± 0.078, 3.629 ± 0.085, 3.577 ± 0.081. Bias +0.40, PASS. The default-horizon runs sat below theory (about 3.49); deep runs sit above it. The sign flip rules out a systematic bias. W high: bias -0.02, PASS.
   - No kernel change.
 
+### Implementation decisions (Plan 4)
+
+- **Check count.** Before the move there were 26 analytical checks (25 closed-form CI checks plus Little's law). All 26 are `Check`s now; the `mean_in_batches > 0` smoke assert stays a plain test.
+- **Tolerance checks.** `Check` has an optional `tol` (relative tolerance). A check with `tol` uses theory ± tol × |theory| instead of the CI in both the tests and `verdict`. Only Little's law uses it (`L / (lambda W)` per replication, theory 1, tol 0.03), since it holds up to edge effects and its CI is too narrow to cover them.
+- **Case seed.** `Case` has a `seed` field, the seed the test suite uses (11, or 21 for the resource cases, as before the move).
+- **Estimates.** `Estimate` gains `df` (None means n - 1) and `half99`, so a Welch estimate converts its half-width with its own degrees of freedom. `verdict` treats a seed as covering when |z| <= 1 + 1e-9, so the 95% to 99% rescale cannot flip an edge case.
+- **Per-class sojourn** counts only Sink destroys (no data), matching `mean_time_in_system`.
+- **`vz trace --entity`** links rows through the data keys `into`, `from`, `clone_of`, `combined_into`, `by` (preemption), and `members` (a batch's `create`).
+- **Ciw time in system** is per individual: first `arrival_date` to last `exit_date` over the records of individuals in the exit node, excluding baulks and rejections. Ciw records are per node visit, so the per-record difference would be per node, not per system.
+- **Property tests** compare entries minus exits with the live contents of the last replication (live block state belongs to the last replication), not replication 0. Drop-capable stages (Queue `on_full="drop"`, Service `on_preempted="drop"`) are not generated inside Batch or Seize pairs, since dropping a batch with members or an entity holding units is a `SimError` by design.
+- **Results.** `vz validate` (seeds 11, 13, 17): 24 PASS, 2 NOISE (mm1_impatience L, mm1k_balking L; one seed each just outside, bias -0.06 and +0.38), 0 FAIL. The Ciw oracle agrees on all five networks; the tandem difference (z about 0.8) was rechecked on three other seed sets at 60 replications (+0.012, +0.008, -0.010). Hypothesis found no bug in 200 examples.
+
 ## Out of scope for Phase 1
 
 Any web UI, canvas, live mode, spatial or 3D views, agent-based and system dynamics paradigms, optimization experiments, verticals, desktop packaging.
