@@ -6,6 +6,38 @@ Ledger for Part A of `docs/superpowers/plans/2026-11-30-testing-phase.md`. One r
 - Area: blocks, resources, dist, stats, trace, cli, report, errors, api.
 - Status: `open` | `fixed-inline <sha>` | `wontfix <reason>`.
 
+## Synthesis (A6)
+
+Five models, all built with the public API only, run through `vz run`, `vz trace`, and `vz report`. Every back-of-envelope expectation was met or explained (factory arrivals: source blocking; call center night service level: tiny staff groups; warehouse dock wait: night pick backlog). No engine result was wrong. The one engine bug is F12 (orphan clones). 30 findings: 1 bug, 14 missing, 7 friction, 7 tooling, 2 docs (F07 and F24 are docs).
+
+Score = models hit x severity weight (bug 3, missing 2, friction 1.5, tooling 1, docs 1).
+
+| rank | id | score | finding |
+|---|---|---|---|
+| 1 | F05 | 7.5 | Callables get no rng; every model closed over the module-level `model.rng`. |
+| 2 | F13 | 4 | No patience while waiting for resources in Service/Seize (LWBS, abandonment needed an `on_enter` timer plus `remove`). |
+| 3 | F27 | 4 | `model.emit` values are not summarized anywhere (trucks, stock, cost needed scripts). |
+| 4 | F06 | 4 | No time-varying arrivals (shift windows and thinning hand-written). |
+| 5 | F12 | 3 | Bug: an original that ends while its clone lives leaves the clone stuck in Combine forever, silently. |
+| 6 | F18 | 3 | Losses through a Sink (LWBS, abandonment) never count as losses; `loss_fraction` reads 0. |
+| 7 | F15 | 3 | System metrics count Split clones and batches as entities (warehouse: 67 min reported vs 311 min real lead time). |
+| 8 | F08 | 3 | Counts print as `1.314e+04`, times with 16 digits. |
+| 9 | F14 | 2 | No per-class stats (by entity attribute). |
+| 10 | F02 | 2 | A machine cannot stay seized while its part is blocked downstream, so utilization reads low and "blocked" is invisible. |
+
+Next after the top 10: F19 (unit selection by attribute), F21 (wait-for-resource metric and time-of-day bins), F28 (model variables), F25/F26 (performance, already Part B).
+
+### Themes
+
+1. **Metrics you need a script for** (F03, F14, F16, F21, F27, F28): four of five models needed a pyarrow script over the trace for the numbers the problem actually asked for (per acuity, per hour, per truck, stock and cost). The trace has the data; the summaries don't reach it. Biggest lever: group-by attribute, time bins, `emit` and model-variable summaries.
+2. **Callables are second-class** (F05, F17, F29): no rng or model passed, three priority conventions, side effects hidden in conditions.
+3. **Waiting for resources** (F02, F13, F22, F19): patience, held-while-blocked, re-checks on resource events, and unit choice by skill all sit at the boundary between blocks and the dispatcher.
+4. **Time-varying inputs** (F04, F06): arrival rates by time of day and failures on operating time.
+5. **Clones and loss accounting** (F01, F12, F15, F18, F23): Split/Combine lifecycle, variable clone counts, and what counts as lost or as an entity in system metrics.
+6. **Tool polish and speed** (F08, F09, F10, F11, F20, F24, F25, F26): number formatting, a journey view, a readable report, consistent flags; dispatcher and report speed go to Part B.
+
+## Ledger
+
 | id | model | severity | area | what happened | snippet or command | suggested fix | status |
 |---|---|---|---|---|---|---|---|
 | F01 | factory_line | friction | blocks | A blocked Source pauses its arrival clock, so offered demand silently drops: 436 blanks/day expected, 389 created (both shifts about 0.405/min vs 0.4545). Nothing in `vz run` shows the lost arrivals; it took a trace query to explain. | `Source("blanks", ...)` feeding `Queue(capacity=4)` | Count suppressed or blocked arrivals per Source (a `blocked_time` or `lost` metric), and document that `on_full="drop"` on the first buffer is the way to keep the Poisson process. | open |
@@ -25,7 +57,7 @@ Ledger for Part A of `docs/superpowers/plans/2026-11-30-testing-phase.md`. One r
 | F15 | hospital_ed, warehouse | friction | stats | System metrics count Split clones as entities: `created` 4980 vs 4039 patients, and `mean_time_in_system` mixes lab clones with patients. Warehouse: `created` 53k for 6.5k orders, and `mean_time_in_system` 67 min while the real order lead time is 311 min (lines and waves dominate). | `vz run` system table | Report root entities and clones separately, or exclude clones from system metrics by default. | open |
 | F16 | hospital_ed | tooling | stats | Preemption is recorded per unit (doctor and nurse rows for one event), so counting `preempt` rows doubles it, and `vz run` shows no preemption count at all. | `vz trace --kind preempt --summary` gives 1262 rows for about 631 events | A per-block `preemptions` metric counted per event (group rows by seq run or by (t, entity, by)). | open |
 | F17 | hospital_ed | friction | blocks | Three priority conventions: Queue `priority` reads an `entity.priority` attribute, Service and Seize take a number or `callable(entity)`, and both are higher-first while clinical acuity is lower-first. Using a priority Queue for the waiting room would need a `priority` property on the entity class just for Queue. | `priority=lambda p: 6 - p.acuity` | Accept `callable(entity)` for Queue priority too (keep the attribute as default). | open |
-| F18 | hospital_ed | friction | stats | Leaving through a Sink is never a loss: 7.7% of patients LWBS yet `dropped` and `loss_fraction` are 0. Reneging via Queue `timeout_out` to a Sink has the same blind spot. | `Sink("lwbs")` | `Sink(lost=True)` (or a `reason`) so `loss_fraction` and drops per reason include it. | open |
+| F18 | hospital_ed, call_center | friction | stats | Leaving through a Sink is never a loss: 7.7% of patients LWBS yet `dropped` and `loss_fraction` are 0. Reneging via Queue `timeout_out` to a Sink has the same blind spot. | `Sink("lwbs")` | `Sink(lost=True)` (or a `reason`) so `loss_fraction` and drops per reason include it. | open |
 | F19 | call_center | missing | resources | Units cannot be chosen by attribute. `unit_attrs` sets skills on units, but a request cannot filter on them (the dispatcher takes the lowest-index free unit). Skill routing had to become 3 separate pools plus `alternatives`, which grows combinatorially with skills x languages. | `Service(alternatives=[tech_en, bilingual])` | A unit filter on requests, `where=callable(unit, entity) -> bool`, plus an optional unit choice policy (least busy, longest idle). | open |
 | F20 | call_center, warehouse | tooling | stats | One replication with zero visits to a block makes its mean time `nan` for the whole estimate (callbacks: 2.3 ± 1.2 entries, mean time `nan`). | `vz run`, block table | Average over replications that have data and show how many did; keep `nan` only when none do. | open |
 | F21 | call_center | missing | stats | No waiting-for-resource metric per Service (average speed of answer) and no time-of-day breakdown; service level by hour needed a script over the trace (`/tmp/cc_hourly.py`). | n/a | A `mean_wait` (enter to first seize) metric per Service and Seize, and `summarize(..., period=1440, bin=60)` / `vz run --period --bin`. | open |
