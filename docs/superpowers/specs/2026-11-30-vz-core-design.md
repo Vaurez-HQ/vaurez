@@ -250,6 +250,20 @@ Exactly one of `probs`, `choose`, or `policy`.
 
 Analytical assertions use the 99% CI. There are about 30 checks, so 95% per check would miss by chance on most seed sets. Reports show 95%. A real bug shows up as a consistent bias across seeds: check suspect results on at least three seeds.
 
+### Implementation decisions (Plan 3)
+
+Choices made where this section was silent or would not hold as written. Each is normative from here on.
+
+- **System departures.** `throughput`, `destroyed`, and `mean_time_in_system` count only `destroy` events without data (Sink destroys). Destroys with data are internal: absorbed into a permanent batch (`into`), combined (`combined_into`), or a batch entity destroyed at Unbatch (`unbatched`). As a result, members of a permanent batch do not contribute to time in system. `created` still counts every create (clones and batch entities included), so conservation holds.
+- **Batch event order.** On close, each member's `batch` event is recorded before the batch entity's `create`, so the Batch block never exceeds its capacity for one event.
+- **Unbatch destroy data.** The batch entity's `destroy` at Unbatch carries `data={"unbatched": n}`.
+- **Batches with members cannot end whole.** Dropping a batch entity that still has members, or sending it into a Sink, raises `SimError` ("unbatch first"). Upgrade path: drop or destroy the members with it.
+- **Unbatch pass-through.** An entity without members passes straight through Unbatch.
+- **Late clones.** Once Combine releases an original (for example early, via `need`), its remaining clones no longer count as its clones and pass straight through any Combine.
+- **`model.signal()`** calls `_signal()` on every block; there is no listener registry.
+- **Hold gate events.** Hold records `gate` at t=0 and afterwards only when its state changes.
+- **Custom requests** are checked against the model's pools at request time (`SimError` if the pool was not added).
+
 ## Out of scope for Phase 1
 
 Any web UI, canvas, live mode, spatial or 3D views, agent-based and system dynamics paradigms, optimization experiments, verticals, desktop packaging.
