@@ -7,7 +7,8 @@ Problem statement (written before the model):
     needs one operator from a shared crew for the whole operation. Process times (triangular
     low/mode/high, min): cut 1.0/1.4/2.0, mill 1.2/1.5/2.1, drill 0.8/1.1/1.6, weld 1.2/1.6/2.0,
     inspect 0.6/0.9/1.2.
-    Every machine breaks down: time to failure exponential mean 240 min, repair exponential mean 15.
+    Every machine breaks down: time to failure exponential mean 240 min of operating time (the
+    clock runs only while the machine works), repair exponential mean 15.
     Operators: 5 on the day shift (06:00 to 14:00), 4 on the evening shift, none at night.
     Before each station there is a buffer of 4 parts; a full buffer blocks the upstream station.
     Inspection: 90% good, 8% go back to the mill buffer for rework, 2% are scrapped.
@@ -23,7 +24,8 @@ EXPECTED (back of envelope, before running):
     Rework loop: rate into mill..inspect = 0.4545 / (1 - 0.08) = 0.494/min during shifts.
     Good fraction per blank = 0.90 / (0.90 + 0.02) = 0.978, so about 427 parts shipped per day,
     scrap about 9 per day.
-    Machine availability = 240 / 255 = 0.94. Busy fraction during shifts: cut 0.4545*1.467 = 0.67,
+    Machine availability while working = 240 / 255 = 0.94 (failures per day are about the busy
+    minutes per day / 241, so about 3 at mill and weld; on calendar time it was 5.5). Busy fraction during shifts: cut 0.4545*1.467 = 0.67,
     mill 0.494*1.6 = 0.79, drill 0.494*1.167 = 0.58, weld 0.494*1.6 = 0.79, inspect 0.494*0.9 = 0.44.
     Over the whole day (machines exist 24h, work 16h): multiply by 960/1440 = 0.667, so
     mill and weld about 0.53, cut 0.45, drill 0.39, inspect 0.30.
@@ -49,7 +51,7 @@ STATIONS = [("cut", (1.0, 1.4, 2.0)), ("mill", (1.2, 1.5, 2.1)), ("drill", (0.8,
 source = model.add(Source("blanks", dist.rate_schedule([(0, 1 / 2.2), (SHIFT_END, 0)], period=DAY)))
 prev, buffers = source.out, {}
 for name, (lo, mode, hi) in STATIONS:
-    machine = model.add(ResourcePool(f"{name}_m", 1, failures=(dist.expo(240.0), dist.expo(15.0))))
+    machine = model.add(ResourcePool(f"{name}_m", 1, failures=(dist.expo(240.0), dist.expo(15.0)), clock="busy"))
     buf = model.add(Queue(f"{name}_buf", capacity=4))
     st = model.add(Service(name, [machine, crew], dist.tri(lo, mode, hi), capacity=1))
     model.connect(prev, buf.inp)

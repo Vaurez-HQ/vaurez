@@ -136,6 +136,7 @@ class Dispatcher:
             u.holder, u.holder_block = req.entity, req.block
             u.hold_priority, u.preemptible, u.seized_at = req.priority, req.preemptible, now
             self.model.record("seize", req.entity, req.block, resource=u.pool.id, unit=u.index)
+            u.pool._held_changed(u)
         req.entity.held.extend(units)
         req.ev.succeed(units)
 
@@ -149,6 +150,7 @@ def release(entity, units, block):
         u.holder = u.holder_block = None
         u.preemptible = False
         entity.held.remove(u)
+        u.pool._held_changed(u)
         if u.fail_pending is not None:
             ev, u.fail_pending = u.fail_pending, None
             u.pool._fail(u)

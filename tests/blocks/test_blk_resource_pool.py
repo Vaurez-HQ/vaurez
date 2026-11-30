@@ -161,3 +161,27 @@ def test_repair_sampler_gets_the_unit_and_params_list_failures():
     r = busy_line(p, n=0, until=6)
     assert [(t, k, u) for t, k, u in rows(r, ("repair",), cols=("t", "kind", "unit"))] == [(4.0, "repair", 0), (5.0, "repair", 1)]
     assert "failures" in r.meta["graph"]["pools"][0]
+
+
+# failure clock (F04)
+
+def test_clock_validation_and_params():
+    with pytest.raises(ValueError, match="clock must be"):
+        ResourcePool("p", 1, failures=(1.0, 1.0), clock="wall")
+    with pytest.raises(ValueError, match="clock needs failures"):
+        ResourcePool("p", 1, clock="busy")
+    r = busy_line(ResourcePool("p", 1, failures=(5.0, 1.0), clock="busy"), n=0, until=5)
+    assert r.meta["graph"]["pools"][0]["clock"] == "busy"
+
+
+def test_busy_clock_counts_only_held_time():
+    # jobs [2,3], [4,5], ... (busy half the time); 9.5 busy minutes to failure fall due mid job at
+    # 20.5, so the unit fails at its release at 21, is repaired at 21.5, and the clock restarts
+    r = busy_line(ResourcePool("p", 1, failures=(9.5, 0.5), clock="busy"), n=30, ia=2.0, job=1.0, until=45)
+    assert [(t, k) for t, k, *_ in rows(r, ("fail", "repair"))] == [
+        (21.0, "fail"), (21.5, "repair"), (41.0, "fail"), (41.5, "repair")]
+
+
+def test_busy_clock_idle_unit_never_fails():
+    r = busy_line(ResourcePool("p", 1, failures=(1.0, 1.0), clock="busy"), n=0, until=50)
+    assert not rows(r, ("fail",))

@@ -168,6 +168,22 @@ def failing_machine(seed):
     return m
 
 
+def busy_clock_machine(seed):
+    m = Model(seed=seed)
+    machine = m.add(ResourcePool("machine", 1, failures=(dist.expo(20.0), dist.expo(1.0)), clock="busy"))
+    src = m.add(Source("src", dist.expo(2.0)))
+    svc = m.add(Service("svc", machine, dist.expo(1.0)))
+    m.connect(src.out, svc.inp)
+    m.connect(svc.out, m.add(Sink("sink")).inp)
+    return m
+
+
+def failures_per_busy_time(r):
+    span = meta(r.trace)["until"] - meta(r.trace)["warmup"]
+    return estimate([x[("pool", "machine", "failures")] / (x[("pool", "machine", "mean_busy")] * span)
+                     for x in per_rep(r.trace)])
+
+
 def impatient(lam, mu, theta):
     def build(seed):
         m = Model(seed=seed)
@@ -264,6 +280,12 @@ CASES = [
     ], seed=21),
     Case("failures", "One machine, exponential up 9 and repair 1", failing_machine, [
         Check("unavailability", stat("pool", "machine", "mean_failed"), 0.1),
+    ], seed=21),
+    # Each cycle is 20 busy minutes of clock (mean) plus the rest of the job in progress (mean 1,
+    # memoryless), after which the machine fails at release: one failure per 21 busy minutes.
+    Case("failures_busy_clock", "One machine busy half the time, busy-clock up 20, repair 1",
+         busy_clock_machine, [
+        Check("failures per busy minute", failures_per_busy_time, 1 / 21),
     ], seed=21),
     Case("mm1_impatience", "M/M/1+M, lambda 0.8, mu 1, patience rate 0.5 (Queue timeout)",
          impatient(0.8, 1.0, 0.5), [

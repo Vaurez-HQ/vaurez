@@ -17,6 +17,7 @@ class Unit:
         self.on_shift = True
         self.failed = False
         self.fail_pending = None  # event: unit fails as soon as it is released
+        self.wake = None  # event: the busy failure clock waits for a grant or a release
 
     @property
     def available(self) -> bool:
@@ -26,14 +27,24 @@ class Unit:
         return f"{self.pool.id}[{self.index}]"
 
 
+CLOCKS = ("calendar", "busy")
+
+
 class ResourcePool:
     """`capacity` units, or a step `schedule=[(t, k), ...]` (first t = 0) repeating every `period`.
     `failures=(time_to_failure, time_to_repair)`: number, Dist, or callable(unit, t), per unit.
+    `clock`: "calendar" (time to failure runs all the time) or "busy" (only while the unit is held).
+    A unit whose failure falls due while it is held fails when it is released.
     `unit_attrs`: callable(index) -> dict of attributes set on each unit."""
 
-    def __init__(self, id, capacity=1, *, schedule=None, period=None, failures=None, unit_attrs=None):
+    def __init__(self, id, capacity=1, *, schedule=None, period=None, failures=None, clock="calendar",
+                 unit_attrs=None):
         if not isinstance(id, str) or not id:
             raise ValueError("pool id must be a non-empty string")
+        if clock not in CLOCKS:
+            raise ValueError(f"{id}: clock must be one of {CLOCKS}")
+        if clock != "calendar" and not failures:
+            raise ValueError(f"{id}: a busy clock needs failures")
         if schedule is not None:
             schedule = [(float(t), int(k)) for t, k in schedule]
             ts = [t for t, _ in schedule]
@@ -55,6 +66,7 @@ class ResourcePool:
         self.schedule = schedule
         self.period = period
         self.failures = failures
+        self.clock = clock
         self._ttf, self._ttr = (as_sampler(failures[0]), as_sampler(failures[1])) if failures else (None, None)
         self.unit_attrs = unit_attrs
         self.model = None
@@ -62,7 +74,7 @@ class ResourcePool:
 
     def params(self) -> dict:
         return {"capacity": self.capacity, "size": self.size, "schedule": self.schedule,
-                "period": self.period, "failures": self.failures}
+                "period": self.period, "failures": self.failures, "clock": self.clock}
 
     @property
     def env(self):
@@ -104,9 +116,33 @@ class ResourcePool:
         u.failed = True
         self.model.record("fail", resource=self.id, unit=u.index)
 
+    def _held_changed(self, u):
+        """`u` was granted or released: wake its busy failure clock."""
+        if u.wake is not None:
+            ev, u.wake = u.wake, None
+            ev.succeed()
+
+    def _busy_time(self, u, left):
+        """Wait until `u` has been held for `left` time units in total."""
+        while True:
+            u.wake = self.env.event()
+            if u.holder is None:
+                yield u.wake
+                continue
+            start = self.env.now
+            yield self.env.timeout(left) | u.wake
+            if u.wake is not None:  # still held: the time is up
+                u.wake = None
+                return
+            left -= self.env.now - start
+
     def _breakdowns(self, u):
         while True:
-            yield self.env.timeout(self._ttf(self.model, u))
+            ttf = self._ttf(self.model, u)
+            if self.clock == "busy":
+                yield from self._busy_time(u, ttf)
+            else:
+                yield self.env.timeout(ttf)
             if u.holder is None:
                 self._fail(u)
             else:
