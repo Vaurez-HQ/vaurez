@@ -50,7 +50,7 @@ m = Model(seed=1)
 doctors = m.add(ResourcePool("doctors", capacity=3))
 src  = m.add(Source("arrivals", interarrival=dist.expo(mean=2.0), entity=Patient))
 q    = m.add(Queue("waiting", capacity=10, discipline="fifo", on_full="block"))
-svc  = m.add(Service("treat", resources=[doctors], delay=lambda e, t: dist.tri(1, 2, 4)()))
+svc  = m.add(Service("treat", resources=[doctors], delay=dist.tri(1, 2, 4)))
 sink = m.add(Sink("discharged"))
 m.connect(src.out, q.inp); m.connect(q.out, svc.inp); m.connect(svc.out, sink.inp)
 
@@ -107,7 +107,8 @@ One row per event:
 
 | col | type | meaning |
 |---|---|---|
-| seq | int | global order; breaks ties at equal `t` |
+| rep | int | replication index |
+| seq | int | order within a replication; breaks ties at equal `t` |
 | t | float | sim time |
 | kind | enum | create, enter, exit, block, unblock, seize, release, preempt, fail, repair, drop, destroy, attr, custom |
 | entity | int, nullable | entity id |
