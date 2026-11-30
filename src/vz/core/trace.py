@@ -55,12 +55,38 @@ def meta(table: pa.Table) -> dict:
     return json.loads(table.schema.metadata[b"vz"])
 
 
+def _format(path) -> str:
+    suffix = str(path).rsplit(".", 1)[-1].lower() if "." in str(path) else ""
+    if suffix not in ("parquet", "jsonl"):
+        raise ValueError(f"{path}: trace files end in .parquet or .jsonl")
+    return suffix
+
+
+def _write_jsonl(table: pa.Table, path) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(dumps({"vz_meta": meta(table)}) + "\n")
+        for r in rows(table):
+            f.write(dumps(dict(zip(SCHEMA.names, r))) + "\n")
+
+
+def _read_jsonl(path) -> pa.Table:
+    with open(path, encoding="utf-8") as f:
+        head = json.loads(f.readline())["vz_meta"]
+        recs = [json.loads(line) for line in f if line.strip()]
+    arrays = [pa.array([r[n] for r in recs], type=fld.type) for n, fld in zip(SCHEMA.names, SCHEMA)]
+    return pa.Table.from_arrays(arrays, schema=SCHEMA.with_metadata({"vz": dumps(head)}))
+
+
 def write(table: pa.Table, path) -> None:
-    pq.write_table(table, path)
+    """Write by suffix: .parquet (default format) or .jsonl (debug; line 1 is {"vz_meta": ...})."""
+    if _format(path) == "jsonl":
+        _write_jsonl(table, path)
+    else:
+        pq.write_table(table, path)
 
 
 def read(path) -> pa.Table:
-    return pq.read_table(path)
+    return _read_jsonl(path) if _format(path) == "jsonl" else pq.read_table(path)
 
 
 def rows(table: pa.Table):

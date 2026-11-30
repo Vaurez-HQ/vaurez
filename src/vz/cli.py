@@ -79,7 +79,7 @@ def main(argv=None):
     r.add_argument("--reps", type=int, default=1)
     r.add_argument("--warmup", type=float, default=0.0)
     r.add_argument("--seed", type=int)
-    r.add_argument("--out", help="write the trace to this parquet file")
+    r.add_argument("--out", help="write the trace here (.parquet or .jsonl)")
     args = p.parse_args(argv)
     console = Console(width=160)
     if args.cmd == "run":
