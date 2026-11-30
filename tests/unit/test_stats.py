@@ -1,0 +1,60 @@
+import math
+
+import pytest
+
+from helpers import golden_model
+from vz.stats import Estimate, estimate, levels, t_quantile
+
+
+def test_t_quantile():
+    assert t_quantile(0.975, 19) == pytest.approx(2.093, abs=1e-3)
+    assert t_quantile(0.975, 3) == pytest.approx(3.182, abs=0.03)
+
+
+def test_estimate():
+    e = estimate([1.0, 2.0, 3.0, 4.0])
+    assert e.mean == 2.5 and e.n == 4
+    assert e.half == pytest.approx(3.182 * 1.2910 / 2, rel=0.02)
+    assert e.covers(2.5) and not e.covers(10)
+    assert math.isnan(estimate([5.0]).half)
+
+
+def test_golden_stats():
+    st = golden_model().run(until=10).stats
+    v = lambda *k: st[k].mean
+    assert v("block", "d", "mean_contents") == pytest.approx(0.75)
+    assert v("block", "src", "mean_contents") == pytest.approx(0.3)
+    assert v("block", "d", "mean_time") == pytest.approx(2.5)
+    assert v("block", "src", "mean_time") == pytest.approx(1.0)
+    assert v("block", "d", "max_contents") == 1
+    assert v("block", "sink", "entries") == 3
+    assert v("system", "", "mean_time_in_system") == pytest.approx(3.5)
+    assert v("system", "", "throughput") == pytest.approx(0.3)
+    assert v("system", "", "created") == 3 and v("system", "", "dropped") == 0
+    # Little's law holds exactly here: L = 1.05 = 0.3 * 3.5
+    assert v("system", "", "mean_in_system") == pytest.approx(0.3 * 3.5)
+
+
+def test_warmup():
+    st = golden_model().run(until=10, warmup=5).stats
+    assert st[("block", "d", "mean_contents")].mean == pytest.approx(0.7)
+    assert st[("block", "d", "mean_time")].mean == pytest.approx(2.5)
+    assert st[("system", "", "throughput")].mean == pytest.approx(0.4)
+    assert math.isnan(st[("system", "", "mean_time_in_system")].mean)
+
+
+def test_drops_and_loss():
+    st = golden_model(on_full="drop").run(until=10).stats
+    assert st[("block", "d", "drops")].mean == 2
+    assert st[("system", "", "loss_fraction")].mean == pytest.approx(2 / 3)
+
+
+def test_replications_give_ci():
+    st = golden_model().run(until=10, replications=3).stats
+    e = st[("system", "", "throughput")]
+    assert isinstance(e, Estimate) and e.n == 3 and e.half == 0.0
+
+
+def test_levels():
+    assert levels(golden_model().run(until=10).trace, "d") == [
+        (0.0, 0), (1.0, 1), (3.5, 0), (3.5, 1), (6.0, 0), (6.0, 1), (8.5, 0)]

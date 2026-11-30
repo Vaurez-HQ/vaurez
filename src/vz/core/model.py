@@ -1,0 +1,122 @@
+"""Model: holds blocks and connections, runs replications, produces a trace."""
+import random
+from functools import cached_property
+from importlib.metadata import version
+
+import simpy
+
+from vz.core import trace
+from vz.core.entity import Entity
+from vz.core.errors import SimError
+from vz.core.ports import InPort, OutPort
+
+
+class Model:
+    def __init__(self, seed=0):
+        self.seed = seed
+        self.blocks = {}
+        self.env = None
+        self.rng = None
+        self.rep = 0
+
+    def add(self, block):
+        if block.id in self.blocks:
+            raise ValueError(f"duplicate block id {block.id!r}")
+        if block.model is not None:
+            raise ValueError(f"block {block.id!r} already belongs to a model")
+        block.model = self
+        self.blocks[block.id] = block
+        return block
+
+    def connect(self, out, inp):
+        if not isinstance(out, OutPort) or not isinstance(inp, InPort):
+            raise TypeError("connect(out_port, in_port)")
+        for p in (out, inp):
+            if self.blocks.get(p.block.id) is not p.block:
+                raise ValueError(f"block {p.block.id!r} was not added to this model")
+        if out.target is not None:
+            raise ValueError(f"{out.block.id}.{out.name} is already connected")
+        out.target = inp
+
+    @property
+    def now(self):
+        return self.env.now
+
+    def record(self, kind, entity=None, block=None, port=None, resource=None, unit=None, data=None):
+        self._seq += 1
+        self._rec.add(self.rep, self._seq, self.env.now, kind,
+                      None if entity is None else entity.id,
+                      None if block is None else block.id,
+                      None if port is None else port.name,
+                      resource, unit, data)
+
+    def emit(self, data, entity=None, block=None):
+        """Record a user-defined event (kind='custom')."""
+        if block is None and entity is not None:
+            block = entity.block
+        self.record("custom", entity, block, data=data)
+
+    def new_entity(self, factory, block):
+        e = factory()
+        if not isinstance(e, Entity):
+            raise SimError(f"{block.id}: entity factory returned {type(e).__name__}, not an Entity")
+        e.id = self._next_id
+        self._next_id += 1
+        e.block = block
+        e.created_at = self.env.now
+        e._model = self
+        return e
+
+    def graph(self) -> dict:
+        return {
+            "blocks": [{"id": b.id, "type": type(b).__name__, **b.params()} for b in self.blocks.values()],
+            "connections": [
+                {"from": b.id, "out": p.name, "to": p.target.block.id, "in": p.target.name}
+                for b in self.blocks.values() for p in b.outputs
+            ],
+        }
+
+    def _elaborate(self):
+        for b in self.blocks.values():
+            for p in b.outputs:
+                if p.target is None:
+                    raise SimError(f"{b.id}.{p.name} is not connected")
+
+    def run(self, until, replications=1, warmup=0.0) -> "RunResult":
+        if not 0 <= warmup < until:
+            raise ValueError("need 0 <= warmup < until")
+        if replications < 1:
+            raise ValueError("replications must be >= 1")
+        self._elaborate()
+        self._rec = trace.Recorder()
+        for rep in range(replications):
+            self.rep = rep
+            self.env = simpy.Environment()
+            self.rng = random.Random(f"{self.seed}:{rep}")
+            self._seq = -1
+            self._next_id = 0
+            for b in self.blocks.values():
+                b._setup()
+            for b in self.blocks.values():
+                b._start()
+            self.env.run(until=until)
+        meta = {"version": version("vz"), "seed": self.seed, "until": until, "warmup": float(warmup),
+                "replications": replications, "graph": self.graph()}
+        return RunResult(self._rec.table(meta))
+
+
+class RunResult:
+    def __init__(self, table):
+        self.trace = table
+
+    @property
+    def meta(self) -> dict:
+        return trace.meta(self.trace)
+
+    @cached_property
+    def stats(self) -> dict:
+        from vz.stats import summarize
+        return summarize(self.trace)
+
+    def write(self, path) -> None:
+        trace.write(self.trace, path)

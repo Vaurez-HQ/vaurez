@@ -1,0 +1,67 @@
+"""Source, Sink, Delay."""
+from vz.core.block import Block
+from vz.core.entity import Entity
+from vz.dist import as_sampler
+
+
+class Source(Block):
+    """Creates entities. `interarrival`: number, Dist, or callable(None, t).
+    While downstream blocks, the source holds the entity and arrivals pause."""
+
+    def __init__(self, id, interarrival, *, entity=Entity, limit=None, **kw):
+        super().__init__(id, **kw)
+        self.interarrival = interarrival
+        self._ia = as_sampler(interarrival)
+        self.entity = entity
+        self.limit = limit
+        self.out = self._out("out")
+
+    def params(self):
+        return {**super().params(), "interarrival": self.interarrival, "entity": self.entity, "limit": self.limit}
+
+    def _start(self):
+        self.env.process(self._run())
+
+    def _run(self):
+        n = 0
+        while self.limit is None or n < self.limit:
+            yield self.env.timeout(self._ia(self.model, None))
+            e = self.model.new_entity(self.entity, self)
+            self.contents.append(e)
+            self.model.record("create", e, self, data={"type": type(e).__name__, "attrs": e.traced_values()})
+            n += 1
+            yield self.out.send(e)
+
+
+class Sink(Block):
+    """Destroys entities."""
+
+    def __init__(self, id, **kw):
+        super().__init__(id, **kw)
+        self.inp = self._in("inp")
+
+    def _entered(self, entity, port):
+        self.model.record("destroy", entity, self)
+        self.contents.remove(entity)
+        entity.block = None
+
+
+class Delay(Block):
+    """Holds each entity for `delay` (number, Dist, or callable(entity, t)), then sends it on."""
+
+    def __init__(self, id, delay, **kw):
+        super().__init__(id, **kw)
+        self.delay = delay
+        self._d = as_sampler(delay)
+        self.inp = self._in("inp")
+        self.out = self._out("out")
+
+    def params(self):
+        return {**super().params(), "delay": self.delay}
+
+    def _entered(self, entity, port):
+        self.env.process(self._hold(entity))
+
+    def _hold(self, entity):
+        yield self.env.timeout(self._d(self.model, entity))
+        yield self.out.send(entity)

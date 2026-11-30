@@ -1,0 +1,127 @@
+"""Statistics, derived only from the trace."""
+import math
+import statistics
+from collections import defaultdict
+from dataclasses import dataclass
+from statistics import NormalDist
+
+from vz.core.trace import meta, rows
+
+DELTA = {"create": 1, "enter": 1, "exit": -1, "destroy": -1}
+NAN = math.nan
+
+
+def t_quantile(p, df):
+    """Student t quantile via Cornish-Fisher expansion (error < 0.03 for df >= 3)."""
+    z = NormalDist().inv_cdf(p)
+    return (z + (z**3 + z) / (4 * df) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * df**2)
+            + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * df**3))
+
+
+@dataclass(frozen=True)
+class Estimate:
+    mean: float
+    half: float  # 95% CI half-width; NaN with one replication
+    n: int
+
+    @property
+    def lo(self):
+        return self.mean - self.half
+
+    @property
+    def hi(self):
+        return self.mean + self.half
+
+    def covers(self, x) -> bool:
+        return self.lo <= x <= self.hi
+
+    def __str__(self):
+        return f"{self.mean:.4g}" if math.isnan(self.half) else f"{self.mean:.4g} ± {self.half:.2g}"
+
+
+def estimate(values) -> Estimate:
+    n = len(values)
+    mean = math.fsum(values) / n
+    if n < 2:
+        return Estimate(mean, NAN, n)
+    return Estimate(mean, t_quantile(0.975, n - 1) * statistics.stdev(values) / math.sqrt(n), n)
+
+
+def _mean(xs):
+    return math.fsum(xs) / len(xs) if xs else NAN
+
+
+def per_rep(table) -> list:
+    m = meta(table)
+    by_rep = defaultdict(list)
+    for r in rows(table):
+        by_rep[r[0]].append(r)
+    blocks = [b["id"] for b in m["graph"]["blocks"]]
+    return [_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]) for rep in range(m["replications"])]
+
+
+def _one_rep(rs, blocks, until, warm):
+    span = until - warm
+    level, last, area, peak = defaultdict(int), defaultdict(float), defaultdict(float), defaultdict(int)
+    entries, exits, drops, times = defaultdict(int), defaultdict(int), defaultdict(int), defaultdict(list)
+    since, born, sys_times = {}, {}, []
+    created = destroyed = dropped = 0
+    for _, _, t, kind, e, b, *_ in rs:
+        d = DELTA.get(kind)
+        if d:
+            area[b] += level[b] * (max(t, warm) - max(last[b], warm))
+            last[b] = t
+            level[b] += d
+            peak[b] = max(peak[b], level[b])
+        if kind in ("create", "enter"):
+            since[(e, b)] = t
+            entries[b] += t >= warm
+        elif kind in ("exit", "destroy"):
+            t0 = since.pop((e, b))
+            if t0 >= warm:
+                times[b].append(t - t0)
+            exits[b] += t >= warm
+        if kind == "create":
+            born[e] = t
+            created += t >= warm
+        elif kind == "destroy":
+            t0 = born.pop(e)
+            if t0 >= warm:
+                sys_times.append(t - t0)
+            destroyed += t >= warm
+        elif kind == "drop":
+            born.pop(e)
+            dropped += t >= warm
+            drops[b] += t >= warm
+    out = {}
+    for b in blocks:
+        area[b] += level[b] * (until - max(last[b], warm))
+        out[("block", b, "entries")] = entries[b]
+        out[("block", b, "exits")] = exits[b]
+        out[("block", b, "drops")] = drops[b]
+        out[("block", b, "mean_contents")] = area[b] / span
+        out[("block", b, "max_contents")] = peak[b]
+        out[("block", b, "mean_time")] = _mean(times[b])
+    out[("system", "", "created")] = created
+    out[("system", "", "destroyed")] = destroyed
+    out[("system", "", "dropped")] = dropped
+    out[("system", "", "loss_fraction")] = dropped / created if created else NAN
+    out[("system", "", "mean_time_in_system")] = _mean(sys_times)
+    out[("system", "", "throughput")] = destroyed / span
+    out[("system", "", "mean_in_system")] = math.fsum(area[b] for b in blocks) / span
+    return out
+
+
+def summarize(table) -> dict:
+    reps = per_rep(table)
+    return {k: estimate([r[k] for r in reps]) for k in reps[0]}
+
+
+def levels(table, block, rep=0) -> list:
+    """Contents of `block` over time as a step series [(t, level), ...]."""
+    out, lvl = [(0.0, 0)], 0
+    for r in rows(table):
+        if r[0] == rep and r[5] == block and r[3] in DELTA:
+            lvl += DELTA[r[3]]
+            out.append((r[2], lvl))
+    return out
