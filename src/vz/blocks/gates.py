@@ -1,5 +1,6 @@
 """Hold and Wait: gates driven by explicit calls or by conditions re-checked at model.signal()."""
 from vz.core.block import Block
+from vz.core.callables import call
 from vz.core.ports import drain, offer
 from vz.dist import as_sampler
 
@@ -25,7 +26,7 @@ class Hold(Block):
 
     def _setup(self):
         super()._setup()
-        self.is_open = self.initially_open if self.condition is None else bool(self.condition(self))
+        self.is_open = self.initially_open if self.condition is None else bool(call(self.condition, 1, self, rng=self.model.rng))
 
     def _start(self):
         self.model.record("gate", block=self, data={"open": self.is_open})
@@ -55,7 +56,7 @@ class Hold(Block):
 
     def _signal(self):
         if self.condition is not None:
-            self._set(bool(self.condition(self)))
+            self._set(bool(call(self.condition, 1, self, rng=self.model.rng)))
 
 
 class Wait(Block):
@@ -83,7 +84,7 @@ class Wait(Block):
         self._visit[entity] = token = object()
         if self._patience is not None:
             self.env.process(self._expire(entity, token))
-        if self.condition is not None and self.condition(entity, self):
+        if self.condition is not None and call(self.condition, 2, entity, self, rng=self.model.rng):
             self.free(entity)
 
     def free(self, entity):
@@ -97,7 +98,7 @@ class Wait(Block):
     def _signal(self):
         if self.condition is not None:
             for e in [e for e in self.contents if e in self._visit]:
-                if self.condition(e, self):
+                if call(self.condition, 2, e, self, rng=self.model.rng):
                     self.free(e)
 
     def _expire(self, entity, token):

@@ -55,7 +55,7 @@ def review(block):
 
 
 def deliver(block, q):
-    yield block.env.timeout(model.rng.uniform(2, 4))
+    yield block.env.timeout(block.model.rng.uniform(2, 4))
     inv["on_order"] -= q
     inv["on_hand"] += q
     log_stock(block)
@@ -92,7 +92,7 @@ def fill(c, block):
     return False
 
 
-customers = model.add(Source("customers", dist.expo(1 / 5), entity=lambda: Customer(qty=model.rng.randint(1, 3))))
+customers = model.add(Source("customers", dist.expo(1 / 5), entity=lambda rng: Customer(qty=rng.randint(1, 3))))
 store = model.add(Custom("store", serve, outputs=2, start=reset))
 backorders = model.add(Wait("backorders", condition=fill))
 served = model.add(Sink("served"))

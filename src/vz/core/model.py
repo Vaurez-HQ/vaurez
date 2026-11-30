@@ -6,6 +6,7 @@ from importlib.metadata import version
 import simpy
 
 from vz.core import trace
+from vz.core.callables import call
 from vz.core.entity import Entity
 from vz.core.errors import SimError
 from vz.core.ports import InPort, OutPort
@@ -66,7 +67,7 @@ class Model:
             b._signal()
 
     def new_entity(self, factory, block):
-        e = factory()
+        e = call(factory, 0, rng=self.rng)
         if not isinstance(e, Entity):
             raise SimError(f"{block.id}: entity factory returned {type(e).__name__}, not an Entity")
         e.id = self._next_id

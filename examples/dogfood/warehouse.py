@@ -44,8 +44,8 @@ class Line(Entity):
     index = traced(0)
 
 
-def new_order():
-    return Order(lines=model.rng.randint(1, MAX_LINES))
+def new_order(rng):
+    return Order(lines=rng.randint(1, MAX_LINES))
 
 
 pickers = model.add(ResourcePool("pickers", schedule=[(0, 6), (360, 12), (1320, 6)], period=DAY))

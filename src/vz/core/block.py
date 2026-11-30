@@ -1,6 +1,7 @@
 """Block base class. Subclass it for new behavior; movement still goes through ports."""
 import math
 
+from vz.core.callables import call
 from vz.core.errors import SimError
 from vz.core.ports import InPort, OutPort, drain, lose, offer, withdraw
 
@@ -56,7 +57,7 @@ class Block:
 
     def full_policy(self, entity):
         """"block", "drop", or an InPort to reroute to."""
-        p = self.on_full(entity, self) if callable(self.on_full) else self.on_full
+        p = call(self.on_full, 2, entity, self, rng=self.model.rng) if callable(self.on_full) else self.on_full
         if not _policy_ok(p):
             raise SimError(f"{self.id}: on_full returned {p!r}, expected one of {ON_FULL} or an InPort")
         return p

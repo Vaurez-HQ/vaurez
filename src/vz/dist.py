@@ -1,6 +1,8 @@
 """Distributions. A Dist samples with an explicit rng so runs are reproducible."""
 import numbers
 
+from vz.core.callables import takes_rng
+
 
 class Dist:
     def __init__(self, name, fn, *args):
@@ -55,12 +57,14 @@ def empirical(values):
 
 
 def as_sampler(spec):
-    """number | Dist | callable(entity, t) -> sampler(model, entity) -> float."""
+    """number | Dist | callable(entity, t) or callable(entity, t, rng) -> sampler(model, entity) -> float."""
     if isinstance(spec, numbers.Real):
         v = float(spec)
         return lambda model, entity: v
     if isinstance(spec, Dist):
         return lambda model, entity: spec.sample(model.rng)
     if callable(spec):
+        if takes_rng(spec, 2):
+            return lambda model, entity: spec(entity, model.now, model.rng)
         return lambda model, entity: spec(entity, model.now)
     raise TypeError(f"expected a number, Dist, or callable(entity, t), got {spec!r}")

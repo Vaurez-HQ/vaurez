@@ -56,13 +56,13 @@ class Patient(Entity):
 model = Model(seed=202)
 
 
-def new_patient():
-    r, acc = model.rng.random(), 0.0
+def new_patient(rng):
+    r, acc = rng.random(), 0.0
     for a, p in enumerate(ACUITY_P, start=1):
         acc += p
         if r < acc:
             break
-    return Patient(acuity=a, labs=a in (2, 3) and model.rng.random() < 0.5)
+    return Patient(acuity=a, labs=a in (2, 3) and rng.random() < 0.5)
 
 
 doctors = model.add(ResourcePool("doctors", schedule=[(0, 3), (480, 5), (960, 4)], period=DAY))
@@ -92,7 +92,7 @@ def lwbs_watch(p, block):
     block.env.process(watch())
 
 
-treat = model.add(Service("treat", [doctors, nurses], lambda p, t: TREAT[p.acuity].sample(model.rng),
+treat = model.add(Service("treat", [doctors, nurses], lambda p, t, rng: TREAT[p.acuity].sample(rng),
                           priority=lambda p: 6 - p.acuity, on_preempted="resume", on_enter=lwbs_watch))
 lwbs = model.add(Sink("lwbs", lost=True))
 join = model.add(Combine("await_labs"))

@@ -42,9 +42,9 @@ DAY, SHIFT_END = 1440, 960
 model = Model(seed=101)
 
 
-def blanks(_, t):
+def blanks(_, t, rng):
     """Exponential interarrival, but nothing arrives at night: push into the next morning."""
-    dt = model.rng.expovariate(1 / 2.2)
+    dt = rng.expovariate(1 / 2.2)
     tod = (t + dt) % DAY
     if tod >= SHIFT_END:
         dt += DAY - tod

@@ -1,5 +1,8 @@
 """Batch / Unbatch: group entities into a batch entity and split it back."""
+import functools
+
 from vz.core.block import Block
+from vz.core.callables import call
 from vz.core.entity import Entity, end
 from vz.core.errors import SimError
 from vz.dist import as_sampler
@@ -40,7 +43,7 @@ class Batch(Block):
             self._timer = token = object()
             self.env.process(self._expire(token, self._t(self.model, entity)))
         if (self.size is not None and len(self._members) >= self.size) or (
-                self.close is not None and self.close(list(self._members), self)):
+                self.close is not None and call(self.close, 2, list(self._members), self, rng=self.model.rng)):
             self._close()
 
     def _expire(self, token, dt):
@@ -133,7 +136,7 @@ class Split(Block):
         model, new = self.model, []
         for i in range(self.copies):
             # ponytail: the default clone calls type(original)(**traced attrs); pass clone= for other constructors
-            make = (lambda i=i: self.clone(entity, i)) if self.clone else (
+            make = functools.partial(call, self.clone, 2, entity, i, rng=model.rng) if self.clone else (
                 lambda: type(entity)(**entity.traced_values()))
             c = model.new_entity(make, self)
             c.clone_of = entity
@@ -189,7 +192,7 @@ class Combine(Block):
             return
         arrived = entry[1]
         if self.need is not None:
-            go = self.need(original, list(arrived))
+            go = call(self.need, 2, original, list(arrived), rng=self.model.rng)
         else:
             go = all(getattr(c, "_ended", False) or any(c is a for a in arrived) for c in original.clones)
         if not go:

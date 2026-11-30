@@ -50,12 +50,12 @@ def rate(t):
     return [r for s, r in RATES if s <= tod][-1]
 
 
-def interarrival(_, t):
+def interarrival(_, t, rng):
     """Nonhomogeneous Poisson by thinning (vz has no built-in)."""
     s = t
     while True:
-        s += model.rng.expovariate(LMAX)
-        if model.rng.random() < rate(s) / LMAX:
+        s += rng.expovariate(LMAX)
+        if rng.random() < rate(s) / LMAX:
             return s - t
 
 
@@ -65,8 +65,8 @@ class Call(Entity):
     callback = traced(False)
 
 
-def new_call():
-    return Call(topic="billing" if model.rng.random() < 0.6 else "tech", spanish=model.rng.random() < 0.15)
+def new_call(rng):
+    return Call(topic="billing" if rng.random() < 0.6 else "tech", spanish=rng.random() < 0.15)
 
 
 def staff(*ks):
@@ -105,17 +105,17 @@ def agent_free(c, block):
 
 
 calls = model.add(Source("calls", interarrival, entity=new_call))
-svcs = {g: model.add(Service(f"answer_{g}", alternatives=pools, delay=lambda c, t: HANDLE[c.topic].sample(model.rng),
+svcs = {g: model.add(Service(f"answer_{g}", alternatives=pools, delay=lambda c, t, rng: HANDLE[c.topic].sample(rng),
                              priority=lambda c: -1 if c.callback else 0, on_enter=abandon_watch,
                              on_exit=lambda c, b: model.signal()))
         for g, pools in GROUPS.items()}
 names = list(svcs)
 
 
-def route(c, block):
+def route(c, block, rng):
     """0..2: straight to a group; 3: offered a callback and accepted."""
     i = names.index(group(c))
-    if not c.callback and waiting(svcs[names[i]]) >= 5 and model.rng.random() < 0.5:
+    if not c.callback and waiting(svcs[names[i]]) >= 5 and rng.random() < 0.5:
         return 3
     return i
 

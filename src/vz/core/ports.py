@@ -1,6 +1,7 @@
 """Ports and the offer/accept handshake. The ONLY place entities move between blocks."""
 from collections import deque
 
+from vz.core.callables import call
 from vz.core.entity import end
 from vz.core.errors import SimError
 
@@ -31,7 +32,7 @@ class OutPort:
 
 
 def admits(block, entity) -> bool:
-    return block.can_accept(entity) and (block.accept is None or bool(block.accept(entity, block)))
+    return block.can_accept(entity) and (block.accept is None or bool(call(block.accept, 2, entity, block, rng=block.model.rng)))
 
 
 def offer(entity, src, dst=None, _seen=None, enter_data=None, sblock=None, exit_data=None):

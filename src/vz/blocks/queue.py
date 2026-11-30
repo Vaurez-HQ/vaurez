@@ -1,5 +1,6 @@
 """Queue: holds entities until downstream accepts."""
 from vz.core.block import Block
+from vz.core.callables import call
 from vz.core.errors import SimError
 from vz.core.ports import offer, withdraw
 from vz.dist import as_sampler
@@ -83,7 +84,7 @@ class Queue(Block):
             return max(c, key=lambda e: getattr(e, "priority", 0))
         if d == "random":
             return self.model.rng.choice(c)
-        e = d(list(c), self)
+        e = call(d, 2, list(c), self, rng=self.model.rng)
         if not any(x is e for x in c):
             raise SimError(f"{self.id}: discipline returned {e!r}, which is not in the queue")
         return e

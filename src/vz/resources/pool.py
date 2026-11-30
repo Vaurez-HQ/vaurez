@@ -1,4 +1,5 @@
 """Resource pools and their units."""
+from vz.core.callables import call
 from vz.dist import as_sampler
 
 
@@ -71,7 +72,7 @@ class ResourcePool:
         self.units = [Unit(self, i) for i in range(self.size)]
         for u in self.units:
             u.on_shift = u.index < self.capacity
-            for k, v in (self.unit_attrs(u.index) if self.unit_attrs else {}).items():
+            for k, v in (call(self.unit_attrs, 1, u.index, rng=self.model.rng) if self.unit_attrs else {}).items():
                 setattr(u, k, v)
 
     def _start(self):
