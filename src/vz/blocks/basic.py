@@ -46,6 +46,8 @@ class Sink(Block):
     def _entered(self, entity, port):
         if entity.held:
             raise SimError(f"{self.id}: {entity!r} reached the sink still holding {entity.held}")
+        if getattr(entity, "members", None):
+            raise SimError(f"{self.id}: batch {entity!r} reached the sink with members inside; unbatch first")
         self.model.record("destroy", entity, self)
         self.contents.remove(entity)
         entity.block = None

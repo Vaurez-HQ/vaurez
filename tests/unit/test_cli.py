@@ -62,3 +62,10 @@ def test_run_prints_pool_table(tmp_path, capsys):
     main(["run", str(path), "--until", "200", "--reps", "2"])
     text = capsys.readouterr().out
     assert "resource pools" in text and "doctors" in text and "utilization" in text
+
+
+def test_assembly_example_runs_with_open_column(capsys):
+    main(["run", "examples/assembly.py", "--until", "1500", "--reps", "2"])
+    text = capsys.readouterr().out
+    for word in ("open", "qa_gate", "mean_in_batches", "cancelled"):
+        assert word in text

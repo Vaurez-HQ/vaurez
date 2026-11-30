@@ -114,3 +114,9 @@ def test_invariants_accept_members_inside_batches():
 def test_invariants_catch_batch_violations(extra, msg):
     with pytest.raises(InvariantError, match=msg):
         check(table(BATCHED + extra))
+
+
+def test_batch_with_members_at_sink_raises():
+    from vz import SimError
+    with pytest.raises(SimError, match="unbatch first"):
+        line(Batch("b", 2), n=2).run(until=10)

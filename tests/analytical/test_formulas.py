@@ -21,3 +21,15 @@ def test_mmck_erlang_loss_and_limit():
 
 def test_md1():
     assert md1(0.5, 1.0)["L"] == pytest.approx(0.75)
+
+
+def test_mm1_impatience_limits():
+    from formulas import mm1_impatience
+    # no impatience: plain M/M/1
+    assert mm1_impatience(0.5, 1.0, 1e-12)["L"] == pytest.approx(1.0, rel=1e-6)
+    # mu = theta: the chain is M/M/inf, Poisson(lam/mu)
+    r = mm1_impatience(0.8, 1.0, 1.0)
+    assert r["L"] == pytest.approx(0.8)
+    # flow balance: arrivals = served + abandoned
+    r = mm1_impatience(0.8, 1.0, 0.5)
+    assert 0.8 * (1 - r["P_abandon"]) == pytest.approx(1.0 * (1 - r["P0"]))
