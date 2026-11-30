@@ -2,6 +2,7 @@
 import argparse
 import json
 import runpy
+import webbrowser
 from collections import Counter
 
 import pyarrow as pa
@@ -9,6 +10,8 @@ import pyarrow.compute as pc
 
 from rich.console import Console
 from rich.table import Table
+
+from pathlib import Path
 
 from vz.core import trace
 from vz.core.model import Model
@@ -162,6 +165,15 @@ def cmd_trace(args, console):
     console.print(t)
 
 
+def cmd_report(args, console):
+    from vz.report import build_report
+    out = Path(args.output or Path(args.trace).with_suffix(".html"))
+    out.write_text(build_report(trace.read(args.trace)), encoding="utf-8")
+    console.print(f"report written to {out}")
+    if not args.no_open:
+        webbrowser.open(out.resolve().as_uri())
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="vz")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -189,6 +201,10 @@ def main(argv=None):
     t.add_argument("--limit", type=int)
     t.add_argument("--format", choices=("table", "jsonl"), default="table")
     t.add_argument("--summary", action="store_true", help="counts per kind and per block instead of rows")
+    rp = sub.add_parser("report", help="write a self-contained HTML report from a trace")
+    rp.add_argument("trace", help=".parquet or .jsonl trace")
+    rp.add_argument("-o", "--output", help="HTML file (default: the trace path with .html)")
+    rp.add_argument("--no-open", action="store_true", help="do not open the report in a browser")
     args = p.parse_args(argv)
     console = Console(width=160)
-    {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace}[args.cmd](args, console)
+    {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report}[args.cmd](args, console)

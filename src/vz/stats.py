@@ -192,3 +192,19 @@ def levels(table, block, rep=0) -> list:
             lvl += DELTA[r[3]]
             out.append((r[2], lvl))
     return out
+
+
+def pool_levels(table, pool, rep=0) -> dict:
+    """Busy, capacity, and failed units of `pool` over time, each a step series [(t, level), ...]."""
+    out = {"busy": [(0.0, 0)], "capacity": [(0.0, 0)], "failed": [(0.0, 0)]}
+    for r in rows(table):
+        if r[0] != rep or r[7] != pool:
+            continue
+        kind, t = r[3], r[2]
+        if kind in ("seize", "release"):
+            out["busy"].append((t, out["busy"][-1][1] + (1 if kind == "seize" else -1)))
+        elif kind in ("fail", "repair"):
+            out["failed"].append((t, out["failed"][-1][1] + (1 if kind == "fail" else -1)))
+        elif kind == "capacity":
+            out["capacity"].append((t, json.loads(r[9])["capacity"]))
+    return out
