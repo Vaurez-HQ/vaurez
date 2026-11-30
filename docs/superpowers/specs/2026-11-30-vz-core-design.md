@@ -131,9 +131,7 @@ Computed only from the trace, never tracked separately, so the UI and tests can 
 ## CLI
 
 - `vz run model.py [--seed N] [--reps R] [--until T] [--out trace.parquet]`: runs and prints a `rich` summary (tables, CIs, sparklines).
-- `vz validate`: runs the analytical suite, prints theory vs simulation with pass or fail.
-- `vz report trace.parquet`: writes one static HTML file with Plotly charts, opens it.
-- `vz trace trace.parquet [--entity ID] [--block ID] [--kind K]`: filtered event history.
+- `vz validate`, `vz report`, `vz trace`: see "Tools and verification (Plan 4)".
 
 ## Correctness strategy
 
@@ -263,6 +261,88 @@ Choices made where this section was silent or would not hold as written. Each is
 - **`model.signal()`** calls `_signal()` on every block; there is no listener registry.
 - **Hold gate events.** Hold records `gate` at t=0 and afterwards only when its state changes.
 - **Custom requests** are checked against the model's pools at request time (`SimError` if the pool was not added).
+
+## Tools and verification (Plan 4)
+
+Plan 4 finishes Phase 1. Its job is to make "is the engine correct" answerable by anyone with one command, and to make traces inspectable without writing code.
+
+### Validation cases ship in the package
+
+- Analytical cases move from `tests/analytical/` to `src/vz/validation/`:
+  - `formulas.py`: `mmc`, `mmck`, `md1`, `mm1_impatience`, plus priority-queue helpers.
+  - `cases.py`: a list of `Case` objects. A `Case` has `name`, `description`, `build(seed) -> Model`, a `run` config (until, warmup, replications), and `checks: list[Check]`. A `Check` has `name`, `metric(result) -> Estimate`, and `theory: float`.
+- Every analytical check that exists in tests today becomes a case check. The count must not drop. The tests become a thin parametrization over `CASES` at one seed, so the CLI and the tests cannot disagree.
+- `vz validate [--case NAME ...] [--seeds N] [--deep] [--list]`:
+  - Runs each case on N seeds (default 3; seeds are fixed and listed in the output).
+  - Prints one row per check: theory, the simulated mean and 99% CI per seed, a bias score (mean over seeds of (sim - theory) / CI half-width), and a verdict:
+    - `PASS`: theory inside the CI on every seed.
+    - `NOISE`: a minority of seeds miss and the bias is under 1.
+    - `FAIL`: a majority of seeds miss, or the absolute bias is 1 or more.
+  - Exit code is 1 if any check is `FAIL`.
+  - `--deep` runs 4x replications and 2x horizon and warmup, for chasing small biases.
+
+### `vz report`
+
+- `vz report TRACE [-o FILE] [--no-open]` writes one self-contained offline HTML file (Plotly JS inlined) from the trace alone. The Python model is not needed. The default output is `TRACE` with an `.html` suffix.
+- Contents:
+  - Header with run config and seed.
+  - Model graph as a table of blocks, pools, and connections.
+  - The same summary tables as `vz run`.
+  - Contents of each block over time (replication 0, step lines).
+  - Busy vs capacity of each pool over time, with failed units shaded.
+  - Histogram of time in system.
+  - Per-replication values of the system metrics, so the spread behind each CI is visible.
+- Plotly is an optional extra, `pip install vz[report]`. Without it, `vz report` exits with an install hint. It is in the dev group so tests always run it.
+
+### `vz trace`
+
+- `vz trace TRACE [--rep R] [--entity ID] [--block ID] [--kind K ...] [--from T] [--to T] [--limit N] [--format table|jsonl] [--summary]`.
+- Filters compose with AND. `--kind` repeats.
+- `--summary` prints counts per kind and per block instead of rows.
+- `--entity` follows one entity across blocks, batches, and clones: it also shows `batch`/`unbatch` rows whose data names it, and the `create` of its clones.
+
+### JSONL traces
+
+- `trace.write` and `trace.read` pick the format by suffix: `.parquet` (default) or `.jsonl`.
+- In JSONL, the first line is `{"vz_meta": {...}}` and each further line is one event object with the schema's column names.
+- A Parquet trace converted to JSONL and back must be equal, schema metadata included. `vz run --out x.jsonl` works.
+
+### Ciw oracle
+
+- `tests/oracle/` builds the same network in vz and in Ciw 3.x (`ciw` is a dev dependency) and compares per-replication means with a Welch interval at 99% (`stats.welch(a, b) -> Estimate` of the difference). The interval must cover 0.
+- Networks, chosen for what closed forms cannot check:
+  - Tandem with finite buffers and Type I blocking. Our blocked entity stays in its Delay holding capacity, which is Ciw's Type I. External arrivals that find the first buffer full are lost in Ciw, so the vz model uses `on_full="drop"` there.
+  - Three-node network with probabilistic routing and feedback.
+  - Two priority classes, preemptive resume.
+  - Reneging with deterministic patience.
+  - Baulking by queue length.
+- Mapping notes live in the test module docstring. A mismatch is investigated as a bug in either tool before anything is changed.
+
+### Property-based tests
+
+- `tests/property/` uses hypothesis to generate model recipes. A recipe is a list of stage specs, each one of:
+  - `Queue` (capacity, discipline, `on_full`)
+  - `Delay` (capacity, dist)
+  - `Service` (pool size, preemption policy)
+  - `SelectOutput` (policy) with branches that merge again
+  - `Batch` and `Unbatch` pair
+  - `Split` and `Combine` pair
+  - `Hold` toggled by a `start` process
+  - `Seize` and `Release` pair
+  - an optional feedback edge
+  - an optional `Custom` start process that calls `remove()` on random entities
+- The recipe is the hypothesis value, so a failing example shrinks to a readable model and is printed.
+- Properties:
+  - Every invariant holds (via the conftest hook).
+  - The same recipe and seed give an identical trace.
+  - Stats are consistent with the trace (entries minus exits equals final contents per block).
+  - No `SimError` from a valid recipe.
+- 200 examples, no deadline.
+
+### Watch list
+
+- Two results sat consistently but slightly off theory, though inside the CI: M/D/1 L (about 0.763 against 0.75) and preemptive-resume low-priority W (about 3.49 against 3.571).
+- Plan 4 runs both under `--deep`. If the bias persists, it is debugged to a root cause (warmup transient, statistic definition, or a kernel bug) and the finding is recorded here.
 
 ## Out of scope for Phase 1
 
