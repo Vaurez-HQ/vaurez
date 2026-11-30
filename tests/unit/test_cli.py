@@ -135,3 +135,35 @@ def test_run_prints_the_stations_table(tmp_path, capsys):
     text = capsys.readouterr().out
     for word in ("stations", "preemptions", "starved", "blocked"):
         assert word in text
+
+
+def test_counts_are_integers_with_separators_and_zero_visit_reps_are_skipped(tmp_path, capsys):
+    path = tmp_path / "m.py"
+    path.write_text("""
+from vz import Model
+from vz.blocks import Custom, SelectOutput, Sink, Source
+model = Model()
+src = model.add(Source("src", 0.001))
+sel = model.add(SelectOutput("sel", choose=lambda e, b: 1 if b.model.rep == 1 and e.id == 0 else 0, n=2))
+model.connect(src.out, sel.inp)
+model.connect(sel.outs[0], model.add(Sink("k")).inp)
+model.connect(sel.outs[1], model.add(Sink("rare")).inp)
+model.add(Custom("clock", None, inputs=0, outputs=0))
+""")
+    main(["run", str(path), "--until", "12.3456", "--reps", "2"])
+    text = capsys.readouterr().out
+    assert "12,345" in text and "e+04" not in text
+    assert "(1/2)" in text  # rare: visited in one replication of two
+    assert "clock" not in text.split("resource pools")[0].split("system")[0]
+
+
+def test_report_accepts_out(tmp_path, monkeypatch):
+    from vz import Model
+    from vz.blocks import Sink, Source
+    m = Model()
+    m.connect(m.add(Source("src", 1.0, limit=2)).out, m.add(Sink("k")).inp)
+    t = tmp_path / "t.parquet"
+    m.run(until=5).write(t)
+    monkeypatch.setattr("webbrowser.open", lambda *a: None)
+    main(["report", str(t), "--out", str(tmp_path / "r.html"), "--no-open"])
+    assert (tmp_path / "r.html").exists()

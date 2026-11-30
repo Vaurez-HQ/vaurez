@@ -44,7 +44,12 @@ class Estimate:
         return self.half * t_quantile(0.995, df) / t_quantile(0.975, df) if df > 0 else NAN
 
     def __str__(self):
-        return f"{self.mean:.4g}" if math.isnan(self.half) else f"{self.mean:.4g} ± {self.half:.2g}"
+        return _num(self.mean, 4) if math.isnan(self.half) else f"{_num(self.mean, 4)} ± {_num(self.half, 2)}"
+
+
+def _num(x, sig) -> str:
+    """`sig` significant digits, but whole numbers with separators instead of e+NN."""
+    return f"{x:,.0f}" if abs(x) >= 10**sig else f"{x:.{sig}g}"
 
 
 def estimate(values) -> Estimate:
@@ -118,7 +123,8 @@ def _stations_rep(rs, services, size, until, warm):
     blocked = {b: set() for b in services}
     level = defaultdict(int)
     failed = defaultdict(int)
-    steps = {b: {st: _Step(warm) for st in STATES} for b in services}
+    time = {b: dict.fromkeys(STATES, 0.0) for b in services}
+    cur = {b: ("starved", 0.0) for b in services}  # state and since when
     watch = defaultdict(list)  # pool -> Services that use it
     for b, opts in services.items():
         for p in dict.fromkeys(p for o in opts for p in o):
@@ -126,7 +132,7 @@ def _stations_rep(rs, services, size, until, warm):
     preempts = {b: set() for b in services}
 
     def update(b, t):
-        if any(n > 0 and e not in blocked[b] for e, n in held[b].items()):
+        if any(e not in blocked[b] for e in held[b]):  # held only has current holders
             state = "busy"
         elif blocked[b]:
             state = "blocked"
@@ -134,11 +140,11 @@ def _stations_rep(rs, services, size, until, warm):
             state = "down"
         else:
             state = "waiting" if level[b] else "starved"
-        for st, step in steps[b].items():
-            step.set(t, int(st == state))
+        old, since = cur[b]
+        if state != old:
+            time[b][old] += max(t, warm) - max(since, warm)
+            cur[b] = (state, t)
 
-    for b in services:
-        update(b, 0.0)
     for _, _, t, kind, e, b, _, res, _, _ in rs:
         if kind in ("fail", "repair"):
             failed[res] += 1 if kind == "fail" else -1
@@ -151,6 +157,8 @@ def _stations_rep(rs, services, size, until, warm):
             level[b] += DELTA[kind]
         elif kind in ("seize", "release"):
             held[b][e] += 1 if kind == "seize" else -1
+            if not held[b][e]:
+                del held[b][e]
         elif kind == "block":
             blocked[b].add(e)
         elif kind == "unblock":
@@ -164,9 +172,10 @@ def _stations_rep(rs, services, size, until, warm):
         update(b, t)
     out = {}
     for b in services:
-        for st, step in steps[b].items():
-            step.set(until, step.level)
-            out[("block", b, f"share_{st}")] = step.area / span
+        old, since = cur[b]
+        time[b][old] += until - max(since, warm)
+        for st in STATES:
+            out[("block", b, f"share_{st}")] = time[b][st] / span
         out[("block", b, "preemptions")] = len(preempts[b])
     return out
 
@@ -447,15 +456,20 @@ def _by_rep(rs, attr, waits_at, until, warm):
 
 
 COUNTS = ("created", "arrivals", "count", "sum")  # 0 in a replication without that group or field
+INTEGER = {"entries", "exits", "drops", "max_contents", "created", "destroyed", "dropped", "clones_created",
+           "batches_created", "seizes", "failures", "preemptions", "arrivals", "count"}
 
 
 def _combine(per) -> dict:
     """Estimates over replications; a key missing from some replication counts 0 if it is a
-    count, and is otherwise averaged over the replications that have it."""
+    count, and is otherwise averaged over the replications that have it. NaN (no data in that
+    replication, like the mean time of a block nobody visited) is skipped too; `Estimate.n`
+    tells how many replications had data."""
     out = {}
     for k in dict.fromkeys(k for g in per for k in g):
         vals = [g.get(k, 0 if k[2] in COUNTS else None) for g in per]
-        out[k] = estimate([v for v in vals if v is not None])
+        vals = [v for v in vals if v is not None and not (isinstance(v, float) and math.isnan(v))]
+        out[k] = estimate(vals) if vals else Estimate(NAN, NAN, 0)
     return out
 
 

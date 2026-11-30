@@ -1,6 +1,7 @@
 """vz command line."""
 import argparse
 import json
+import math
 import runpy
 import webbrowser
 from collections import Counter
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from vz.core import trace
 from vz.core.model import Model
-from vz.stats import STATES, levels, summarize
+from vz.stats import INTEGER, STATES, levels, summarize
 from vz.validation import cases, run_case
 from vz.validation.verdict import verdict
 
@@ -45,7 +46,20 @@ def load_model(path) -> Model:
     return model
 
 
-def scoped_table(st, scope, title=None, label=None) -> Table | None:
+def fmt(st, key, reps) -> str:
+    """A cell: counts as integers with separators, and `(n/N)` when only n of N replications
+    had data for this metric."""
+    if key not in st:
+        return ""
+    e = st[key]
+    if key[2] in INTEGER and not math.isnan(e.mean):
+        text = f"{e.mean:,.0f}" + ("" if math.isnan(e.half) else f" ± {e.half:,.2g}" if e.half < 100 else f" ± {e.half:,.0f}")
+    else:
+        text = str(e)
+    return text + (f" ({e.n}/{reps})" if 0 < e.n < reps else "")
+
+
+def scoped_table(st, scope, title=None, label=None, reps=1) -> Table | None:
     """One row per id of `scope`, one column per metric; None if the scope has no metrics."""
     ids = list(dict.fromkeys(k[1] for k in st if k[0] == scope))
     if not ids:
@@ -57,7 +71,7 @@ def scoped_table(st, scope, title=None, label=None) -> Table | None:
     for col in (label or (scope.split(" ")[-1] if scope.startswith("by ") else "pool"), *metrics):
         table.add_column(col)
     for i in ids:
-        table.add_row(i, *(str(st[(scope, i, m)]) if (scope, i, m) in st else "" for m in metrics))
+        table.add_row(i, *(fmt(st, (scope, i, m), reps) for m in metrics))
     return table
 
 
@@ -75,8 +89,11 @@ def cmd_run(args, console):
     for col in ("block", "entries", "exits", "drops", "mean contents", "max", "mean time",
                 *(("mean blocked",) if blocking else ()), *(("open",) if gates else ()), "contents (rep 0)"):
         table.add_column(col)
-    for b in model.blocks:
-        cell = lambda m: str(st[("block", b, m)]) if ("block", b, m) in st else ""
+    n = args.reps
+    for b, blk in model.blocks.items():
+        if not blk.inputs and not blk.outputs:
+            continue  # clocks and other port-less Customs: nothing flows through them
+        cell = lambda m: fmt(st, ("block", b, m), n)
         table.add_row(b, cell("entries"), cell("exits"), cell("drops"), cell("mean_contents"),
                       cell("max_contents"), cell("mean_time"), *((cell("mean_blocked"),) if blocking else ()),
                       *((cell("fraction_open"),) if gates else ()),
@@ -89,14 +106,14 @@ def cmd_run(args, console):
         for col in ("block", *(c.removeprefix("share_") for c in station_cols)):
             t.add_column(col)
         for b in stations:
-            t.add_row(b, *(str(st[("block", b, c)]) if ("block", b, c) in st else "" for c in station_cols))
+            t.add_row(b, *(fmt(st, ("block", b, c), n) for c in station_cols))
         console.print(t)
     if model.pools:
         pools = Table(title="resource pools")
         for col in ("pool", "mean busy", "mean capacity", "utilization", "mean failed", "seizes", "failures"):
             pools.add_column(col)
         for pid in model.pools:
-            cell = lambda m: str(st[("pool", pid, m)])
+            cell = lambda m: fmt(st, ("pool", pid, m), n)
             pools.add_row(pid, cell("mean_busy"), cell("mean_capacity"), cell("utilization"),
                           cell("mean_failed"), cell("seizes"), cell("failures"))
         console.print(pools)
@@ -105,21 +122,21 @@ def cmd_run(args, console):
     system.add_column("value (mean ± 95% CI)")
     for (scope, _, metric), est in st.items():
         if scope == "system":
-            system.add_row(metric, str(est))
+            system.add_row(metric, fmt(st, (scope, "", metric), n))
     console.print(system)
     for scope, title, label in (("var", "vars (mean, min, max over the window; final at the end)", "var"),
                                 ("custom", "custom row fields (emit)", "block field")):
-        t = scoped_table(st, scope, title, label)
+        t = scoped_table(st, scope, title, label, n)
         if t is not None:
             console.print(t)
     for attr in args.by or ():
         for scope in (f"by {attr}", f"pool by {attr}"):
-            t = scoped_table(st, scope)
+            t = scoped_table(st, scope, reps=n)
             if t is not None:
                 console.print(t)
     if args.period is not None:
         console.print(scoped_table(st, "bin", f"by time of day (period {args.period:g}, bin {args.bin:g}, by creation time)",
-                                   label="bin start"))
+                                   label="bin start", reps=n))
     if args.out:
         result.write(args.out)
         console.print(f"trace written to {args.out}")
@@ -183,8 +200,44 @@ def filter_trace(tbl, args):
     return tbl.filter(mask)
 
 
+def journey(tbl, eid) -> list:
+    """One row per block visit of entity `eid`: rep, block, in, out, duration, waited (enter to
+    first grant there), outcome (exit port, or what ended or absorbed it there)."""
+    visits = []
+    for rep, _, t, kind, e, b, port, _, _, data in trace.rows(tbl):
+        if e != eid:
+            continue
+        if kind in ("create", "enter", "unbatch"):
+            visits.append({"rep": rep, "block": b, "in": t, "out": None, "waited": None, "outcome": ""})
+            continue
+        v = visits[-1] if visits else None
+        if v is None:
+            continue
+        if kind == "seize" and v["waited"] is None and b == v["block"]:
+            v["waited"] = t - v["in"]
+        elif kind == "exit":
+            v["out"], v["outcome"] = t, port
+        elif kind in ("destroy", "batch", "drop"):
+            if kind != "drop":
+                v["out"] = t
+            v["outcome"] = {"destroy": "destroyed", "batch": "batched", "drop": "dropped"}[kind] + (f" {data}" if data else "")
+    return visits
+
+
 def cmd_trace(args, console):
     tbl = filter_trace(trace.read(args.trace), args)
+    if args.journey:
+        if args.entity is None:
+            raise SystemExit("--journey needs --entity")
+        t = Table(title=f"{args.trace}  journey of entity {args.entity}")
+        for col in ("rep", "block", "in", "out", "duration", "waited", "outcome"):
+            t.add_column(col)
+        f4 = lambda x: "" if x is None else f"{x:.4f}"
+        for v in journey(tbl, args.entity):
+            t.add_row(str(v["rep"]), v["block"], f4(v["in"]), f4(v["out"]),
+                      f4(None if v["out"] is None else v["out"] - v["in"]), f4(v["waited"]), v["outcome"])
+        console.print(t)
+        return
     if args.summary:
         for title, col in (("per kind", "kind"), ("per block", "block")):
             t = Table(title=title)
@@ -203,7 +256,7 @@ def cmd_trace(args, console):
     for name in trace.SCHEMA.names:
         t.add_column(name)
     for r in trace.rows(shown):
-        t.add_row(*("" if v is None else str(v) for v in r))
+        t.add_row(*("" if v is None else f"{v:.4f}" if isinstance(v, float) else str(v) for v in r))
     console.print(t)
 
 
@@ -242,15 +295,17 @@ def main(argv=None):
     t.add_argument("--rep", type=int)
     t.add_argument("--entity", type=int, help="follow one entity, including batch, unbatch, and clone rows naming it")
     t.add_argument("--block")
-    t.add_argument("--kind", action="append", choices=sorted(trace.KINDS))
+    t.add_argument("--kind", action="extend", nargs="+", choices=sorted(trace.KINDS),
+                   help="one or more kinds (repeatable)")
     t.add_argument("--from", dest="t_from", type=float)
     t.add_argument("--to", dest="t_to", type=float)
     t.add_argument("--limit", type=int)
     t.add_argument("--format", choices=("table", "jsonl"), default="table")
     t.add_argument("--summary", action="store_true", help="counts per kind and per block instead of rows")
+    t.add_argument("--journey", action="store_true", help="with --entity: one row per block visit")
     rp = sub.add_parser("report", help="write a self-contained HTML report from a trace")
     rp.add_argument("trace", help=".parquet or .jsonl trace")
-    rp.add_argument("-o", "--output", help="HTML file (default: the trace path with .html)")
+    rp.add_argument("-o", "--out", "--output", dest="output", help="HTML file (default: the trace path with .html)")
     rp.add_argument("--no-open", action="store_true", help="do not open the report in a browser")
     rp.add_argument("--by", action="append", metavar="ATTR", help="add grouped tables, as in `vz run --by`")
     args = p.parse_args(argv)

@@ -67,3 +67,49 @@ def test_limit(tmp_path, capsys):
     assert len(jsonl(capsys, path, "--limit", "5")) == 5
     main(["trace", path, "--limit", "3"])
     assert "rows 3 of 22" in capsys.readouterr().out
+
+
+# polish (F08, F11, F09)
+
+def test_kind_takes_several_values_and_t_shows_four_decimals(tmp_path, capsys):
+    from vz import Model, dist
+    from vz.blocks import Sink, Source
+    m = Model(seed=1)
+    m.connect(m.add(Source("src", dist.expo(1.0), limit=2)).out, m.add(Sink("k")).inp)
+    path = saved(tmp_path, m.run(until=10))
+    assert len(jsonl(capsys, path, "--kind", "create", "destroy")) == 4
+    main(["trace", path, "--kind", "create"])
+    out = capsys.readouterr().out
+    t0 = next(r for r in m.run(until=10).trace.to_pylist() if r["kind"] == "create")["t"]
+    assert f"{t0:.4f}" in out and repr(t0) not in out
+
+
+def journey(capsys, *argv):
+    main(["trace", *argv, "--journey"])
+    return capsys.readouterr().out
+
+
+def test_journey_one_row_per_visit(tmp_path, capsys):
+    from helpers import chain
+    from vz import Model
+    from vz.blocks import Service, Sink, Source
+    from vz.resources import ResourcePool
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    chain(m, Source("src", 1.0, limit=2), Service("svc", p, 2.0), Delay("d", 1.0), Sink("k"))
+    path = saved(tmp_path, m.run(until=10))
+    out = journey(capsys, path, "--entity", "1")
+    # entity 1: created 2, waits 2..3 for the unit, served to 5, delay 5..6, destroyed at 6
+    lines = [l for l in out.splitlines() if "│" in l and ("src" in l or "svc" in l or " d " in l or " k " in l)]
+    assert len(lines) == 4
+    svc = next(l for l in lines if "svc" in l)
+    for cell in ("2.0000", "5.0000", "3.0000", "1.0000", "out"):
+        assert cell in svc
+    assert "destroyed" in next(l for l in lines if " k " in l)
+
+
+def test_journey_needs_an_entity(tmp_path, capsys):
+    import pytest
+    path = saved(tmp_path, golden_model().run(until=10))
+    with pytest.raises(SystemExit, match="--journey needs --entity"):
+        main(["trace", path, "--journey"])
