@@ -33,24 +33,27 @@ def admits(block, entity) -> bool:
     return block.can_accept(entity) and (block.accept is None or bool(block.accept(entity, block)))
 
 
-def offer(entity, src, dst=None, _seen=None, enter_data=None):
+def offer(entity, src, dst=None, _seen=None, enter_data=None, sblock=None):
     """Offer `entity` from `src` to `dst` (default: src.target). A refusal runs the receiving
-    block's on_full: block (wait in dst.waiting), drop, or reroute to another InPort."""
-    sblock = src.block
+    block's on_full: block (wait in dst.waiting), drop, or reroute to another InPort.
+    `src=None` with `sblock` is a removal: it has nothing to wait in, so "block" is an error."""
+    sblock = sblock or src.block
     dst = dst or src.target
     dblock, model = dst.block, sblock.model
     if not dst.waiting and admits(dblock, entity):
-        transfer(entity, src, dst, enter_data=enter_data)
+        transfer(entity, src, dst, enter_data=enter_data, sblock=sblock)
         return model.env.event().succeed(True)
     p = dblock.full_policy(entity)
     if isinstance(p, InPort):
         seen = (_seen or set()) | {dst}
         if p in seen:
             raise SimError(f"{dblock.id}: reroute cycle via {p!r}")
-        return offer(entity, src, p, seen, {"rerouted_from": dblock.id})
+        return offer(entity, src, p, seen, {"rerouted_from": dblock.id}, sblock)
     if p == "drop":
-        lose(entity, src, dblock, dst, {"from": sblock.id})
+        lose(entity, src, dblock, dst, {"from": sblock.id}, sblock=sblock)
         return model.env.event().succeed(False)
+    if src is None:
+        raise SimError(f"{sblock.id}: cannot move {entity!r} to {dst!r}: it refuses and on_full is 'block'")
     ev = model.env.event()
     model.record("block", entity, sblock, src, data={"to": dblock.id})
     dst.waiting.append((entity, src, ev, enter_data))
@@ -60,9 +63,11 @@ def offer(entity, src, dst=None, _seen=None, enter_data=None):
     return ev
 
 
-def lose(entity, src, at_block, at_port, data):
-    """Entity leaves `src.block` and the system as lost: exit then drop (recorded at `at_block`)."""
-    sblock, model = src.block, src.block.model
+def lose(entity, src, at_block, at_port, data, sblock=None):
+    """Entity leaves `src.block` (or `sblock` when src is None) and the system as lost:
+    exit then drop (recorded at `at_block`)."""
+    sblock = sblock or src.block
+    model = sblock.model
     if entity.held:
         raise SimError(f"{at_block.id}: dropped {entity!r} while it holds {entity.held}")
     model.record("exit", entity, sblock, src)
@@ -74,9 +79,10 @@ def lose(entity, src, at_block, at_port, data):
     sblock._space_freed()
 
 
-def transfer(entity, src, dst, enter_data=None, exit_data=None):
+def transfer(entity, src, dst, enter_data=None, exit_data=None, sblock=None):
     """Move entity across a connection. Records exit then enter back to back; hooks run after."""
-    sblock, dblock, model = src.block, dst.block, src.block.model
+    sblock = sblock or src.block
+    dblock, model = dst.block, sblock.model
     model.record("exit", entity, sblock, src, data=exit_data)
     sblock._remove(entity)
     dblock.contents.append(entity)
@@ -104,14 +110,15 @@ def drain(block):
             ev.succeed(True)
 
 
-def withdraw(entity, src, resolve=False):
-    """Cancel `entity`'s blocked offer from `src`. Returns False if there is none (already accepted).
-    With `resolve`, the offer's event succeeds with False."""
+def withdraw(entity, src=None, resolve=False):
+    """Cancel `entity`'s blocked offer (from `src`, or from any port if None). Returns False if
+    there is none (already accepted). With `resolve`, the offer's event succeeds with False."""
     dst = getattr(entity, "_waiting_at", None)
     if dst is None:
         return False
     for i, (e, s, ev, _) in enumerate(dst.waiting):
-        if e is entity and s is src:
+        if e is entity and (src is None or s is src):
+            src = s
             del dst.waiting[i]
             entity._waiting_at = None
             src.block.model.record("unblock", entity, src.block, src,

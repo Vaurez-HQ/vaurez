@@ -1,4 +1,6 @@
 """Source, Sink, Delay."""
+import simpy
+
 from vz.core.block import Block
 from vz.core.entity import Entity
 from vz.core.errors import SimError
@@ -62,9 +64,21 @@ class Delay(Block):
     def params(self):
         return {**super().params(), "delay": self.delay}
 
+    def _setup(self):
+        super()._setup()
+        self._procs = {}
+
     def _entered(self, entity, port):
-        self.env.process(self._hold(entity))
+        self._procs[entity] = self.env.process(self._hold(entity))
 
     def _hold(self, entity):
-        yield self.env.timeout(self._d(self.model, entity))
-        yield self.out.send(entity)
+        try:
+            yield self.env.timeout(self._d(self.model, entity))
+            yield self.out.send(entity)
+        except simpy.Interrupt:
+            return
+        finally:
+            self._procs.pop(entity, None)
+
+    def _removing(self, entity):
+        self._procs.pop(entity).interrupt()

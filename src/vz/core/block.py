@@ -2,7 +2,7 @@
 import math
 
 from vz.core.errors import SimError
-from vz.core.ports import InPort, OutPort, drain
+from vz.core.ports import InPort, OutPort, drain, lose, offer, withdraw
 
 ON_FULL = ("block", "drop")
 
@@ -79,6 +79,21 @@ class Block:
 
     def _entered(self, entity, port):
         """An entity just entered through `port`."""
+
+    def remove(self, entity, to=None):
+        """Pull `entity` out of this block now. `to=None`: it is lost (exit, drop). `to=InPort`:
+        it moves there (exit, enter); a refusal runs the target's on_full, where "block" is an error."""
+        if entity.block is not self or not any(x is entity for x in self.contents):
+            raise SimError(f"{self.id}: cannot remove {entity!r}, it is not in this block")
+        withdraw(entity, resolve=True)
+        self._removing(entity)
+        if to is None:
+            lose(entity, None, self, None, {"reason": "removed"}, sblock=self)
+        else:
+            offer(entity, None, to, sblock=self)
+
+    def _removing(self, entity):
+        """`entity` is about to be removed: cancel this block's work on it (timers, requests)."""
 
     def _remove(self, entity):
         self.contents.remove(entity)

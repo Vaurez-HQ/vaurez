@@ -31,6 +31,12 @@ class Queue(Block):
         self.env.process(self._pump())
 
     def _entered(self, entity, port):
+        self._poke()
+
+    def _removing(self, entity):
+        self._poke()
+
+    def _poke(self):
         if self._wake is not None and not self._wake.triggered:
             self._wake.succeed()
 
