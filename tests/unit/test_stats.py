@@ -80,3 +80,8 @@ def test_pool_stats():
     assert st[("pool", "pool", "utilization")].mean == pytest.approx(0.375)
     assert st[("pool", "pool", "seizes")].mean == 3
     assert st[("pool", "pool", "failures")].mean == 0
+
+
+def test_estimate_with_nan_is_nan():
+    e = estimate([1.0, math.nan, 2.0])
+    assert math.isnan(e.mean) and math.isnan(e.half) and e.n == 3

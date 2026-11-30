@@ -43,7 +43,7 @@ class Estimate:
 def estimate(values) -> Estimate:
     n = len(values)
     mean = math.fsum(values) / n
-    if n < 2:
+    if n < 2 or math.isnan(mean):
         return Estimate(mean, NAN, n)
     return Estimate(mean, t_quantile(0.975, n - 1) * statistics.stdev(values) / math.sqrt(n), n)
 

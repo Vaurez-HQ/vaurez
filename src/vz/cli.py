@@ -46,6 +46,15 @@ def cmd_run(args, console):
         table.add_row(b, cell("entries"), cell("exits"), cell("drops"), cell("mean_contents"),
                       cell("max_contents"), cell("mean_time"), sparkline(levels(result.trace, b), args.until))
     console.print(table)
+    if model.pools:
+        pools = Table(title="resource pools")
+        for col in ("pool", "mean busy", "mean capacity", "utilization", "mean failed", "seizes", "failures"):
+            pools.add_column(col)
+        for pid in model.pools:
+            cell = lambda m: str(st[("pool", pid, m)])
+            pools.add_row(pid, cell("mean_busy"), cell("mean_capacity"), cell("utilization"),
+                          cell("mean_failed"), cell("seizes"), cell("failures"))
+        console.print(pools)
     system = Table(title="system")
     system.add_column("metric")
     system.add_column("value (mean ± 95% CI)")

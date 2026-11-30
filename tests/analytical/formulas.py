@@ -23,3 +23,12 @@ def md1(lam, d):
     rho = lam * d
     lq = rho**2 / (2 * (1 - rho))  # Pollaczek-Khinchine with zero service variance
     return {"Lq": lq, "L": lq + rho, "W": (lq + rho) / lam}
+
+
+def assert_covers(est, theory, what):
+    """Assert theory lies in the 99% CI. The suite makes ~25 such checks, so 95% per check would
+    miss by chance on most seed sets; bugs show up as bias across seeds instead."""
+    from vz.stats import t_quantile
+    half = est.half * t_quantile(0.995, est.n - 1) / t_quantile(0.975, est.n - 1)
+    assert est.mean - half <= theory <= est.mean + half, (
+        f"{what}: theory {theory:.4f} outside 99% CI [{est.mean - half:.4f}, {est.mean + half:.4f}] (95%: {est})")

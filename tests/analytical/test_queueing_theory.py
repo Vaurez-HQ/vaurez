@@ -1,10 +1,10 @@
-"""Simulation must agree with queueing theory: closed form inside the 95% CI.
+"""Simulation must agree with queueing theory: closed form inside the 99% CI (see formulas.assert_covers).
 Fixed seeds. If one fails, rerun with two other seeds before concluding; never tune the seed."""
 import math
 
 import pytest
 
-from formulas import md1, mmc, mmck
+from formulas import assert_covers, md1, mmc, mmck
 from vz import Model, dist
 from vz.blocks import Delay, Queue, SelectOutput, Sink, Source
 
@@ -22,9 +22,6 @@ def station(lam, service, c, qcap=math.inf, on_full="block", seed=11):
     m.connect(s.out, k.inp)
     return m
 
-
-def assert_covers(est, theory, what):
-    assert est.covers(theory), f"{what}: theory {theory:.4f} outside CI [{est.lo:.4f}, {est.hi:.4f}]"
 
 
 def test_mm1():

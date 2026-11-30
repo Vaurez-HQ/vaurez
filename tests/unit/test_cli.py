@@ -39,3 +39,26 @@ def test_run_requires_model_variable(tmp_path):
     path.write_text("x = 1\n")
     with pytest.raises(SystemExit):
         main(["run", str(path)])
+
+
+POOL_MODEL = """
+from vz import Model, dist
+from vz.blocks import Service, Sink, Source
+from vz.resources import ResourcePool
+
+model = Model(seed=1)
+docs = model.add(ResourcePool("doctors", 2))
+src = model.add(Source("src", dist.expo(1.0)))
+svc = model.add(Service("treat", docs, dist.expo(1.5)))
+k = model.add(Sink("sink"))
+model.connect(src.out, svc.inp)
+model.connect(svc.out, k.inp)
+"""
+
+
+def test_run_prints_pool_table(tmp_path, capsys):
+    path = tmp_path / "m.py"
+    path.write_text(POOL_MODEL)
+    main(["run", str(path), "--until", "200", "--reps", "2"])
+    text = capsys.readouterr().out
+    assert "resource pools" in text and "doctors" in text and "utilization" in text
