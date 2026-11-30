@@ -75,6 +75,7 @@ class Queue(Block):
         del self._visit[entity]
         withdraw(entity, self.out)  # if it is the pick; the pump re-picks
         self._leaving.add(entity)
+        self._poke()  # its renege offer may block: the next pick must be offered now, not when it leaves
         yield offer(entity, self.timeout_out, exit_data={"reason": "timeout"})
 
     def _candidates(self):

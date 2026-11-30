@@ -102,11 +102,11 @@ BATCHED = [(1, "create", 0, "a", None), (1, "batch", 0, "a", {"into": 1}), (1, "
 
 def test_invariants_accept_members_inside_batches():
     check(table(BATCHED))
+    check(table(BATCHED + [(2, "attr", 0, None, None)]))  # attr changes are not movement (F31)
 
 
 @pytest.mark.parametrize("extra, msg", [
     ([(2, "exit", 0, "a", None)], "inside a batch"),
-    ([(2, "attr", 0, None, None)], "inside a batch"),
     ([(2, "unbatch", 0, "b", {"from": 1})], "unbatch"),
     ([(2, "exit", 1, "a", None), (2, "enter", 1, "b", None), (2, "destroy", 1, "b", None)], "members"),
     ([(2, "batch", 1, "b", {"into": 0})], "batch"),

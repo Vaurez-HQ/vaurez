@@ -224,3 +224,18 @@ def test_no_state_is_left_behind():
     at(m, 2.5, lambda: q.remove(next(e for e in q.contents if e.id == 1)))
     m.run(until=50)
     assert (q._visit, q._leaving) == ({}, set())
+
+
+def test_next_entity_is_offered_while_a_reneging_head_waits_on_timeout_out():
+    """Head entity 2 reneges at 4.5 but its timeout_out target is busy until 7.5. The server frees
+    at 6.0 and entity 3 must enter it then, not when entity 2 finally leaves."""
+    m = Model()
+    q = m.add(Queue("q", timeout=lambda e, t: 100.0 if e.id == 3 else 1.5))
+    chain(m, Source("src", 1.0, limit=4), q, Delay("d", 5.0, capacity=1), Sink("k"))
+    rd = m.add(Delay("rd", 4.0, capacity=1))
+    m.connect(q.timeout_out, rd.inp)
+    m.connect(rd.out, m.add(Sink("gone")).inp)
+    r = m.run(until=30)
+    assert (4.5, "block", 2, "q", "timeout_out", '{"to": "rd"}') in rows(r)
+    assert (6.0, "enter", 3, "d", "inp", None) in rows(r)
+    assert not any(x[2] == 2 and x[1] == "exit" and x[3] == "q" and x[4] == "out" for x in rows(r))
