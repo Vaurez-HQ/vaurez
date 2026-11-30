@@ -122,6 +122,9 @@ def _pools_rep(rs, pools, until, warm):
     return out
 
 
+LOST = '{"lost": true}'
+
+
 def _one_rep(rs, blocks, until, warm):
     span = until - warm
     level, last, area, peak = defaultdict(int), defaultdict(float), defaultdict(float), defaultdict(int)
@@ -129,6 +132,7 @@ def _one_rep(rs, blocks, until, warm):
     since, born, sys_times = {}, {}, []
     created = destroyed = dropped = 0
     batched = _Step(warm)
+    blocked = defaultdict(lambda: _Step(warm))  # block -> number of its entities with a blocked offer
     gate = {}  # Hold block -> step of open (1) / closed (0)
     for _, _, t, kind, e, b, _, _, _, data in rs:
         d = DELTA.get(kind)
@@ -145,6 +149,10 @@ def _one_rep(rs, blocks, until, warm):
             if t0 >= warm:
                 times[b].append(t - t0)
             exits[b] += t >= warm
+        if kind == "block":
+            blocked[b].set(t, blocked[b].level + 1)
+        elif kind == "unblock":
+            blocked[b].set(t, blocked[b].level - 1)
         if kind == "gate":
             gate.setdefault(b, _Step(warm)).set(t, int(json.loads(data)["open"]))
         if kind == "batch":
@@ -162,6 +170,9 @@ def _one_rep(rs, blocks, until, warm):
                 if t0 >= warm:
                     sys_times.append(t - t0)
                 destroyed += t >= warm
+            elif data == LOST:  # a lost Sink: left unserved
+                dropped += t >= warm
+                drops[b] += t >= warm
         elif kind == "drop":
             born.pop(e)
             dropped += t >= warm
@@ -175,6 +186,8 @@ def _one_rep(rs, blocks, until, warm):
         out[("block", b, "mean_contents")] = area[b] / span
         out[("block", b, "max_contents")] = peak[b]
         out[("block", b, "mean_time")] = _mean(times[b])
+        blocked[b].set(until, blocked[b].level)
+        out[("block", b, "mean_blocked")] = blocked[b].area / span
     for b, g in gate.items():
         g.set(until, g.level)
         out[("block", b, "fraction_open")] = g.area / span

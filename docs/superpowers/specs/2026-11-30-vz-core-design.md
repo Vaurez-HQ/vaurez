@@ -371,6 +371,8 @@ Plan 4 finishes Phase 1. Its job is to make "is the engine correct" answerable b
 Plan: `docs/superpowers/plans/2026-11-30-fixes-a.md`. Finding ids refer to `docs/dogfood/findings.md`.
 
 - **Orphan clones (F12).** When an original ends (destroyed or dropped) while clones are still attached to it, those clones can never be combined. A clone waiting in a Combine is destroyed at once, and an attached clone that reaches a Combine later is destroyed on arrival: `destroy`, `data={"reason": "orphan", "clone_of": original_id}`. Attached clones elsewhere keep flowing (their work may be real, like a running lab test). Clones detached by an earlier `need` release still pass straight through.
+- **Lost sinks (F18).** `Sink(id, *, lost=False)`. A lost Sink's destroy row carries `data={"lost": true}`, and stats count it as a drop (system `dropped`, `loss_fraction`, and the Sink's `drops`), not as a departure. Use it for reneging, balking, and LWBS exits.
+- **Blocked time (F01).** New per-block metric `mean_blocked`: the time average of this block's entities with a blocked offer, from `block` and `unblock` rows. For a Source it is the share of time its arrival clock is paused, which is the demand a blocked Source silently loses. `vz run` shows the column when any block has blocking.
 
 ## Out of scope for Phase 1
 

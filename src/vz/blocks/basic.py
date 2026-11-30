@@ -37,18 +37,23 @@ class Source(Block):
 
 
 class Sink(Block):
-    """Destroys entities."""
+    """Destroys entities. `lost=True`: they left unserved (reneged, balked, gave up), so stats
+    count them as drops and in loss_fraction; the destroy row carries `data={"lost": true}`."""
 
-    def __init__(self, id, **kw):
+    def __init__(self, id, *, lost=False, **kw):
         super().__init__(id, **kw)
+        self.lost = bool(lost)
         self.inp = self._in("inp")
+
+    def params(self):
+        return {**super().params(), "lost": self.lost}
 
     def _entered(self, entity, port):
         if entity.held:
             raise SimError(f"{self.id}: {entity!r} reached the sink still holding {entity.held}")
         if getattr(entity, "members", None):
             raise SimError(f"{self.id}: batch {entity!r} reached the sink with members inside; unbatch first")
-        self.model.record("destroy", entity, self)
+        self.model.record("destroy", entity, self, data={"lost": True} if self.lost else None)
         self.contents.remove(entity)
         entity.block = None
         end(entity)

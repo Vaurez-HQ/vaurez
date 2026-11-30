@@ -53,13 +53,15 @@ def cmd_run(args, console):
     st = result.stats
     table = Table(title=f"{args.model}  until={args.until} reps={args.reps} warmup={args.warmup} seed={model.seed}")
     gates = any(k[2] == "fraction_open" for k in st)
+    blocking = any(k[2] == "mean_blocked" and st[k].mean > 0 for k in st)
     for col in ("block", "entries", "exits", "drops", "mean contents", "max", "mean time",
-                *(("open",) if gates else ()), "contents (rep 0)"):
+                *(("mean blocked",) if blocking else ()), *(("open",) if gates else ()), "contents (rep 0)"):
         table.add_column(col)
     for b in model.blocks:
         cell = lambda m: str(st[("block", b, m)]) if ("block", b, m) in st else ""
         table.add_row(b, cell("entries"), cell("exits"), cell("drops"), cell("mean_contents"),
-                      cell("max_contents"), cell("mean_time"), *((cell("fraction_open"),) if gates else ()),
+                      cell("max_contents"), cell("mean_time"), *((cell("mean_blocked"),) if blocking else ()),
+                      *((cell("fraction_open"),) if gates else ()),
                       sparkline(levels(result.trace, b), args.until))
     console.print(table)
     if model.pools:

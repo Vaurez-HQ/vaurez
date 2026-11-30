@@ -130,7 +130,7 @@ def mark_callback(block, c, port):
 
 
 take_cb = model.add(Custom("take_callback", mark_callback))
-abandoned = model.add(Sink("abandoned"))
+abandoned = model.add(Sink("abandoned", lost=True))
 done = model.add(Sink("done"))
 
 model.connect(calls.out, router.inp)

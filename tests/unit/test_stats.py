@@ -97,3 +97,25 @@ def test_welch_known_samples():
     assert w.half == pytest.approx(t_quantile(0.975, df) * se)
     assert w.half99 == pytest.approx(t_quantile(0.995, df) * se)
     assert w.covers(0) and not welch([10, 11, 12], [0, 1, 2]).covers(0)
+
+
+def test_mean_blocked_is_time_average_of_blocked_offers():
+    st = golden_model().run(until=10).stats
+    # src is blocked 2.0 to 3.5 and 4.5 to 6.0: its arrival clock is paused 3.0 of 10
+    assert st[("block", "src", "mean_blocked")].mean == pytest.approx(0.3)
+    assert st[("block", "d", "mean_blocked")].mean == 0
+
+
+def test_lost_sink_counts_as_loss():
+    from vz import Model
+    from vz.blocks import Sink, Source
+    m = Model()
+    src = m.add(Source("src", 1.0, limit=4))
+    sel_lost = m.add(Sink("gave_up", lost=True))
+    m.connect(src.out, sel_lost.inp)
+    st = m.run(until=10).stats
+    assert st[("system", "", "dropped")].mean == 4
+    assert st[("system", "", "destroyed")].mean == 0
+    assert st[("system", "", "loss_fraction")].mean == 1
+    assert st[("block", "gave_up", "drops")].mean == 4
+    assert st[("block", "gave_up", "entries")].mean == 4

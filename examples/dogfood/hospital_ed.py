@@ -94,7 +94,7 @@ def lwbs_watch(p, block):
 
 treat = model.add(Service("treat", [doctors, nurses], lambda p, t: TREAT[p.acuity].sample(model.rng),
                           priority=lambda p: 6 - p.acuity, on_preempted="resume", on_enter=lwbs_watch))
-lwbs = model.add(Sink("lwbs"))
+lwbs = model.add(Sink("lwbs", lost=True))
 join = model.add(Combine("await_labs"))
 home = model.add(Sink("discharged"))
 
