@@ -183,3 +183,20 @@ def test_params_and_replication_reset():
     assert (s["options"], s["delay"], s["priority"], s["preempt"], s["on_preempted"]) == (
         [{"p": 1}], 2.5, 2, True, "restart")
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+# mutation-testing kills (phase 1.5.4)
+
+def test_defaults_zero_delay_and_no_preemption():
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    chain(m, Source("src", 1.0, limit=1), Service("svc", p), Sink("k"))
+    assert ends(m.run(until=5)) == {0: 1.0}
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    svc = m.add(Service("svc", p, lambda e, t: e.job, priority=lambda e: e.prio, on_preempted="resume"))
+    m.connect(svc.out, m.add(Sink("k")).inp)
+    for name, at_t, prio, job in (("lo", 1.0, 0, 10.0), ("hi", 3.0, 1, 5.0)):
+        s = m.add(Source(name, at_t, limit=1, entity=lambda prio=prio, job=job: Entity(prio=prio, job=job)))
+        m.connect(s.out, svc.inp)
+    assert not rows(m.run(until=30), ("preempt",))  # preempt defaults to False

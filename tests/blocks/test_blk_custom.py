@@ -236,3 +236,21 @@ def test_params_include_start():
     m.add(Custom("c", None, inputs=0, outputs=0, start=None))
     g = m.run(until=1).meta["graph"]["blocks"][0]
     assert set(g) >= {"process", "start", "inputs", "outputs"}
+
+
+def test_default_request_does_not_preempt_and_finished_processes_are_forgotten():
+    from vz.blocks import Service
+
+    def ask(block, e, port):
+        yield block.request(e, block.model.pools["p"], priority=9)
+        block.release(e)
+        yield block.send(e)
+
+    m = Model()
+    m.add(ResourcePool("p", 1))
+    chain(m, Source("lo", 1.0, limit=1), Service("svc", m.pools["p"], 10.0, on_preempted="resume"), Sink("k0"))
+    c = Custom("c", ask)
+    chain(m, Source("hi", 2.0, limit=1), c, Sink("k1"))
+    r = m.run(until=30)
+    assert not rows(r, ("preempt",))
+    assert c._procs == {}

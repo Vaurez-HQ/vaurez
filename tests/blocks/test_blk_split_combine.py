@@ -278,3 +278,11 @@ def test_no_combine_state_is_left_after_orphans_and_families():
     m.connect(cb2.out, m.add(Sink("k")).inp)
     m.run(until=10)
     assert cb2._waiting == {} and cb2.contents == []
+
+
+def test_split_default_is_one_clone():
+    m = Model()
+    sp = m.add(Split("split"))
+    chain(m, Source("src", 1.0, limit=1), sp, Sink("k"))
+    m.connect(sp.clones_out, m.add(Sink("ck")).inp)
+    assert len(rows(m.run(until=5), ("create",))) == 2

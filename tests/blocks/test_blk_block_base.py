@@ -444,3 +444,9 @@ def test_withdraw_of_an_entity_with_no_blocked_offer_returns_false():
     from vz import Entity
     from vz.core.ports import withdraw
     assert withdraw(Entity()) is False
+
+
+def test_single_output_blocks_name_it_out():
+    for b in _all_blocks():
+        if len(b.outputs) == 1 and type(b).__name__ != "SelectOutput":  # SelectOutput always numbers: out0
+            assert b.outputs[0].name == "out" and b.out is b.outputs[0], type(b)
