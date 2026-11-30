@@ -20,7 +20,8 @@ Problem statement (written before the model):
     Questions: service level (answered within 20 s) by hour, abandonment rate, average speed
     of answer, agent utilization per group, callbacks per day.
 
-    uv run vz run examples/dogfood/call_center.py --until 10080 --warmup 1440 --reps 10
+    uv run vz run examples/dogfood/call_center.py --until 10080 --warmup 1440 --reps 10 --by group \
+        --period 1440 --bin 60 --sl 0.3333
 
 EXPECTED (back of envelope, before running):
     Calls per day = 0.4*420 + 1.5*120 + 3*180 + 2.5*120 + 3*180 + 1.5*240 + 0.6*180 = 2196.

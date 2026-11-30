@@ -20,7 +20,7 @@ Problem statement (written before the model):
     Questions: door-to-discharge time per acuity, LWBS rate per acuity, doctor and nurse
     utilization, how often resus preempts a treatment.
 
-    uv run vz run examples/dogfood/hospital_ed.py --until 43200 --warmup 2880 --reps 10
+    uv run vz run examples/dogfood/hospital_ed.py --until 43200 --warmup 2880 --reps 10 --by acuity
 
 EXPECTED (back of envelope, before running):
     Arrival rate 0.1/min. Mean treatment (tri mean = sum/3): resus 70, a2 55, a3 36.7,
