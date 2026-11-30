@@ -69,3 +69,31 @@ def test_assembly_example_runs_with_open_column(capsys):
     text = capsys.readouterr().out
     for word in ("open", "qa_gate", "mean_in_batches", "cancelled"):
         assert word in text
+
+
+BY_MODEL = """
+from vz import Entity, Model, traced
+from vz.blocks import Service, Sink, Source
+from vz.resources import ResourcePool
+
+
+class Job(Entity):
+    kind = traced("a")
+
+
+model = Model(seed=1)
+p = model.add(ResourcePool("crew", 2, unit_attrs=lambda i: {"team": "red" if i else "blue"}))
+src = model.add(Source("src", 1.0, entity=lambda rng: Job(kind=rng.choice("ab"))))
+svc = model.add(Service("svc", p, 1.5))
+model.connect(src.out, svc.inp)
+model.connect(svc.out, model.add(Sink("k")).inp)
+"""
+
+
+def test_run_by_prints_grouped_tables(tmp_path, capsys):
+    path = tmp_path / "m.py"
+    path.write_text(BY_MODEL)
+    main(["run", str(path), "--until", "50", "--reps", "2", "--by", "kind", "--by", "team"])
+    text = capsys.readouterr().out
+    for word in ("by kind", "mean_wait svc", "pool by team", "crew red", "crew blue"):
+        assert word in text

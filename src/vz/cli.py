@@ -15,7 +15,7 @@ from pathlib import Path
 
 from vz.core import trace
 from vz.core.model import Model
-from vz.stats import levels
+from vz.stats import levels, summarize
 from vz.validation import cases, run_case
 from vz.validation.verdict import verdict
 
@@ -45,12 +45,28 @@ def load_model(path) -> Model:
     return model
 
 
+def scoped_table(st, scope, title=None) -> Table | None:
+    """One row per id of `scope`, one column per metric; None if the scope has no metrics."""
+    ids = list(dict.fromkeys(k[1] for k in st if k[0] == scope))
+    if not ids:
+        return None
+    if "by " in scope:
+        ids.sort()
+    metrics = list(dict.fromkeys(k[2] for k in st if k[0] == scope))
+    table = Table(title=title or scope)
+    for col in (scope.split(" ")[-1] if scope.startswith("by ") else "pool", *metrics):
+        table.add_column(col)
+    for i in ids:
+        table.add_row(i, *(str(st[(scope, i, m)]) if (scope, i, m) in st else "" for m in metrics))
+    return table
+
+
 def cmd_run(args, console):
     model = load_model(args.model)
     if args.seed is not None:
         model.seed = args.seed
     result = model.run(until=args.until, replications=args.reps, warmup=args.warmup)
-    st = result.stats
+    st = summarize(result.trace, by=args.by or ())
     table = Table(title=f"{args.model}  until={args.until} reps={args.reps} warmup={args.warmup} seed={model.seed}")
     gates = any(k[2] == "fraction_open" for k in st)
     blocking = any(k[2] == "mean_blocked" and st[k].mean > 0 for k in st)
@@ -80,6 +96,11 @@ def cmd_run(args, console):
         if scope == "system":
             system.add_row(metric, str(est))
     console.print(system)
+    for attr in args.by or ():
+        for scope in (f"by {attr}", f"pool by {attr}"):
+            t = scoped_table(st, scope)
+            if t is not None:
+                console.print(t)
     if args.out:
         result.write(args.out)
         console.print(f"trace written to {args.out}")
@@ -170,7 +191,7 @@ def cmd_trace(args, console):
 def cmd_report(args, console):
     from vz.report import build_report
     out = Path(args.output or Path(args.trace).with_suffix(".html"))
-    out.write_text(build_report(trace.read(args.trace)), encoding="utf-8")
+    out.write_text(build_report(trace.read(args.trace), by=args.by or ()), encoding="utf-8")
     console.print(f"report written to {out}")
     if not args.no_open:
         webbrowser.open(out.resolve().as_uri())
@@ -186,6 +207,8 @@ def main(argv=None):
     r.add_argument("--warmup", type=float, default=0.0)
     r.add_argument("--seed", type=int)
     r.add_argument("--out", help="write the trace here (.parquet or .jsonl)")
+    r.add_argument("--by", action="append", metavar="ATTR",
+                   help="also group by this entity attribute (from create rows) or unit attribute (repeatable)")
     v = sub.add_parser("validate", help="run the analytical validation cases against closed-form theory")
     v.add_argument("--case", action="append", help="case name (repeatable); default: all")
     v.add_argument("--seeds", type=int, default=3, choices=range(1, len(SEEDS) + 1), metavar="N",
@@ -207,6 +230,7 @@ def main(argv=None):
     rp.add_argument("trace", help=".parquet or .jsonl trace")
     rp.add_argument("-o", "--output", help="HTML file (default: the trace path with .html)")
     rp.add_argument("--no-open", action="store_true", help="do not open the report in a browser")
+    rp.add_argument("--by", action="append", metavar="ATTR", help="add grouped tables, as in `vz run --by`")
     args = p.parse_args(argv)
     console = Console(width=160)
     {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report}[args.cmd](args, console)

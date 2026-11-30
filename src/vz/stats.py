@@ -237,9 +237,93 @@ def _one_rep(rs, blocks, until, warm):
     return out
 
 
-def summarize(table) -> dict:
+_MISSING = object()
+
+
+def _by_rep(rs, attr, waits_at, until, warm):
+    """One replication's metrics grouped by `attr`: per value of the entity attribute (from its
+    create row) and per pool and value of the unit attribute (from the first capacity row)."""
+    span, scope = until - warm, f"by {attr}"
+    val, born = {}, {}
+    created, dropped, times = defaultdict(int), defaultdict(int), defaultdict(list)
+    enter, waits = {}, defaultdict(list)
+    units, busy, cap = {}, {}, {}  # pool -> unit values; (pool, value) -> _Step
+    for _, _, t, kind, e, b, _, res, unit, data in rs:
+        if kind == "create":
+            d = json.loads(data)
+            v = d["attrs"].get(attr, _MISSING)
+            if v is _MISSING:
+                continue
+            val[e] = v = str(v)
+            if "clone_of" not in d and not d.get("members"):
+                born[e] = t
+                created[v] += t >= warm
+        elif kind == "enter" and b in waits_at and e in val:
+            enter[(e, b)] = t
+        elif kind == "seize" and (e, b) in enter:
+            t0 = enter.pop((e, b))
+            if t0 >= warm:
+                waits[(val[e], b)].append(t - t0)
+        elif kind in ("destroy", "drop") and e in born:
+            t0, v = born.pop(e), val[e]
+            if kind == "drop" or data == LOST:
+                dropped[v] += t >= warm
+            elif data is None and t0 >= warm:
+                times[v].append(t - t0)
+        elif kind == "capacity":
+            d = json.loads(data)
+            if res not in units:
+                if "units" not in d or not any(attr in a for a in d["units"]):
+                    units[res] = None
+                    continue
+                units[res] = [str(a.get(attr, "")) for a in d["units"]]
+                for v in set(units[res]):
+                    busy[(res, v)], cap[(res, v)] = _Step(warm), _Step(warm)
+            if units[res] is not None:
+                k = d["capacity"]
+                for v in set(units[res]):
+                    cap[(res, v)].set(t, sum(1 for i, x in enumerate(units[res]) if x == v and i < k))
+        elif kind in ("seize", "release") and units.get(res):
+            s = busy[(res, units[res][unit])]
+            s.set(t, s.level + (1 if kind == "seize" else -1))
+    out = {}
+    for v in set(val.values()):
+        out[(scope, v, "created")] = created[v]
+        if created[v]:
+            out[(scope, v, "loss_fraction")] = dropped[v] / created[v]
+        if times[v]:
+            out[(scope, v, "mean_time_in_system")] = _mean(times[v])
+    for (v, b), ws in waits.items():
+        out[(scope, v, f"mean_wait {b}")] = _mean(ws)
+    for (res, v), s in busy.items():
+        c = cap[(res, v)]
+        s.set(until, s.level)
+        c.set(until, c.level)
+        pid = (f"pool {scope}", f"{res} {v}")
+        out[(*pid, "mean_busy")] = s.area / span
+        out[(*pid, "mean_capacity")] = c.area / span
+        out[(*pid, "utilization")] = s.area / c.area if c.area else NAN
+    return out
+
+
+def summarize(table, by=()) -> dict:
+    """Mean ± CI over replications of every per-replication metric. `by`: attribute names to
+    group by (see _by_rep). A grouped metric averages over the replications that have it, except
+    counts, which are 0 where missing."""
     reps = per_rep(table)
-    return {k: estimate([r[k] for r in reps]) for k in reps[0]}
+    out = {k: estimate([r[k] for r in reps]) for k in reps[0]}
+    if by:
+        m = meta(table)
+        waits_at = {b["id"] for b in m["graph"]["blocks"] if b["type"] in ("Service", "Seize")}
+        by_rep = defaultdict(list)
+        for r in rows(table):
+            by_rep[r[0]].append(r)
+        grouped = [{k: v for a in by for k, v in _by_rep(by_rep[i], a, waits_at, m["until"], m["warmup"]).items()}
+                   for i in range(m["replications"])]
+        for k in dict.fromkeys(k for g in grouped for k in g):
+            vals = [g.get(k, 0 if k[2] == "created" else None) for g in grouped]
+            out[k] = estimate([v for v in vals if v is not None])
+    return out
 
 
 def levels(table, block, rep=0) -> list:

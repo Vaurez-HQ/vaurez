@@ -84,13 +84,18 @@ class ResourcePool:
         self._waits = [b for b in self.model.blocks.values()
                        if any(p is self for p in getattr(b, "signal_on", None) or ())]
         self.units = [Unit(self, i) for i in range(self.size)]
+        self._attrs = []
         for u in self.units:
             u.on_shift = u.index < self.capacity
-            for k, v in (call(self.unit_attrs, 1, u.index, rng=self.model.rng) if self.unit_attrs else {}).items():
+            attrs = call(self.unit_attrs, 1, u.index, rng=self.model.rng) if self.unit_attrs else {}
+            self._attrs.append(attrs)
+            for k, v in attrs.items():
                 setattr(u, k, v)
 
     def _start(self):
-        self.model.record("capacity", resource=self.id, data={"capacity": self.capacity})
+        # the first capacity row also carries the unit attributes, so stats can group units by them
+        data = {"capacity": self.capacity, **({"units": self._attrs} if self.unit_attrs else {})}
+        self.model.record("capacity", resource=self.id, data=data)
         if self.schedule:
             self.env.process(self._shifts())
         if self.failures:

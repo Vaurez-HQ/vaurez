@@ -68,3 +68,17 @@ def test_pool_levels_golden():
     assert lv["busy"] == [(0.0, 0), (1.0, 1), (2.5, 0), (2.5, 1), (4.0, 0)]
     assert lv["capacity"] == [(0.0, 0), (0.0, 1)]
     assert lv["failed"] == [(0.0, 0)]
+
+
+def test_report_by_adds_grouped_tables(tmp_path):
+    from vz import Entity, Model, traced
+    from vz.blocks import Sink, Source
+    from vz.report import build_report
+
+    class Job(Entity):
+        kind = traced("a")
+
+    m = Model()
+    m.connect(m.add(Source("src", 1.0, limit=3, entity=lambda: Job(kind="z"))).out, m.add(Sink("k")).inp)
+    html = build_report(m.run(until=5).trace, by=["kind"])
+    assert "By kind" in html and "<td>z</td>" in html

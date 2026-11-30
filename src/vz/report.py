@@ -51,10 +51,11 @@ def graph(m) -> str:
     return _section("graph", "Model graph", f"<h3>Blocks</h3>{blocks}<h3>Pools</h3>{pools}<h3>Connections</h3>{conns}")
 
 
-def summary(st) -> str:
+def summary(st, by=()) -> str:
     """The same tables as `vz run`, mean ± 95% CI over replications."""
     parts = []
-    for scope, title in (("block", "Blocks"), ("pool", "Pools"), ("system", "System")):
+    grouped = [(s, s.capitalize()) for a in by for s in (f"by {a}", f"pool by {a}")]
+    for scope, title in (("block", "Blocks"), ("pool", "Pools"), ("system", "System"), *grouped):
         ids = list(dict.fromkeys(k[1] for k in st if k[0] == scope))
         metrics = list(dict.fromkeys(k[2] for k in st if k[0] == scope))
         if not metrics:
@@ -125,10 +126,10 @@ def replications(table) -> str:
     return _section("replications", "Per replication system metrics", "".join(figs))
 
 
-def build_report(table) -> str:
+def build_report(table, by=()) -> str:
     _, _, po = _plotly()
     m = meta(table)
-    body = "".join([header(m), graph(m), summary(summarize(table)), contents(table, m), pools(table, m),
+    body = "".join([header(m), graph(m), summary(summarize(table, by=by), by), contents(table, m), pools(table, m),
                     time_in_system(table, m), replications(table)])
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>vz report</title><style>{CSS}</style>"
             f"<script>{po.get_plotlyjs()}</script></head><body><h1>vz report</h1>{body}</body></html>")
