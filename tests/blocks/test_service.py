@@ -1,0 +1,185 @@
+"""Service on its own: seize, delay, release, send; waiting inside; priority; preemption with
+resume, restart, drop, and not preemptible; repeated preemption; remove() in every stage;
+delay forms; multi-pool and alternatives; validation; params; reset."""
+import pytest
+
+from helpers import at, chain, rows
+from vz import Entity, Model, dist
+from vz.blocks import Delay, Service, Sink, Source
+from vz.resources import ResourcePool
+
+
+def line(n=3, delay=2.5, cap=1, **skw):
+    m = Model()
+    p = m.add(ResourcePool("p", cap))
+    svc = Service("svc", p, delay, **skw)
+    chain(m, Source("src", 1.0, limit=n), svc, Sink("k"))
+    return m, svc
+
+
+def ends(r, kind="destroy"):
+    return {e: t for t, k, e, *_ in rows(r, (kind,))}
+
+
+def low_high(policy, hi_at=3.0, hi_prio=1, hi_preempt=True, extra_hi=None):
+    """Low (t=1, job 10, prio 0) then high (job 5) on a 1-unit pool, both through one Service."""
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    svc = m.add(Service("svc", p, lambda e, t: e.job, priority=lambda e: e.prio, preempt=hi_preempt,
+                        on_preempted=policy))
+    k = m.add(Sink("k"))
+    lo = m.add(Source("lo", 1.0, limit=1, entity=lambda: Entity(prio=0, job=10.0)))
+    hi = m.add(Source("hi", hi_at, limit=extra_hi or 1, entity=lambda: Entity(prio=hi_prio, job=5.0 if not extra_hi else 2.0)))
+    m.connect(lo.out, svc.inp)
+    m.connect(hi.out, svc.inp)
+    m.connect(svc.out, k.inp)
+    return m, svc
+
+
+# validation
+
+def test_on_preempted_validation():
+    with pytest.raises(ValueError, match="on_preempted must be one of"):
+        Service("s", ResourcePool("p", 1), 1.0, on_preempted="explode")
+
+
+# main path
+
+def test_rows_seize_delay_release_exit():
+    m, svc = line(n=1)
+    r = m.run(until=10)
+    assert [x for x in rows(r) if x[3] == "svc"] == [
+        (1.0, "enter", 0, "svc", "inp", None), (1.0, "seize", 0, "svc", None, None),
+        (3.5, "release", 0, "svc", None, None), (3.5, "exit", 0, "svc", "out", None)]
+
+
+def test_waiting_entities_are_inside_the_service():
+    m, svc = line()
+    r = m.run(until=20)
+    assert ends(r) == {0: 3.5, 1: 6.0, 2: 8.5}
+    st = r.stats
+    assert st[("block", "svc", "max_contents")].mean == 3  # at 3.0: one in service, two waiting
+    assert st[("block", "svc", "mean_time")].mean == pytest.approx((2.5 + 4.0 + 5.5) / 3)
+
+
+def test_capacity_one_keeps_waiting_entities_upstream():
+    m, svc = line(capacity=1)
+    r = m.run(until=20)
+    assert (2.0, "block", 1, "src", "out", '{"to": "svc"}') in rows(r)
+    assert ends(r) == {0: 3.5, 1: 6.0, 2: 8.5}
+
+
+def test_delay_forms():
+    a, _ = line(delay=dist.uniform(1, 2))
+    b, _ = line(delay=lambda e, t, rng: rng.uniform(1, 2))
+    assert rows(a.run(until=20)) == rows(b.run(until=20))
+    m, _ = line(n=2, delay=lambda e, t: 1.0 + e.id)
+    assert ends(m.run(until=20)) == {0: 2.0, 1: 4.0}
+
+
+def test_multi_pool_and_alternatives():
+    m = Model()
+    a, b = m.add(ResourcePool("a", 1)), m.add(ResourcePool("b", 1))
+    chain(m, Source("src", 1.0, limit=2), Service("svc", [a, b], 2.5), Sink("k"))
+    r = m.run(until=20)
+    assert [(t, res) for t, k, e, res in rows(r, ("seize",), cols=("t", "kind", "entity", "resource"))] == [
+        (1.0, "a"), (1.0, "b"), (3.5, "a"), (3.5, "b")]
+    m = Model()
+    a, b = m.add(ResourcePool("a", 1)), m.add(ResourcePool("b", 1))
+    chain(m, Source("src", 1.0, limit=2), Service("svc", alternatives=[a, b], delay=2.5), Sink("k"))
+    assert ends(m.run(until=20)) == {0: 3.5, 1: 4.5}
+
+
+def test_priority_orders_the_waiting_entities():
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    prio = iter([0, 0, 5])
+    chain(m, Source("src", 0.5, limit=3, entity=lambda: Entity(prio=next(prio))),
+          Service("svc", p, 10.0, priority=lambda e: e.prio), Sink("k"))
+    assert ends(m.run(until=50)) == {0: 10.5, 2: 20.5, 1: 30.5}
+
+
+# preemption
+
+def test_preempt_resume_restart_drop_and_not_preemptible():
+    r = low_high("resume")[0].run(until=50)
+    assert ends(r) == {1: 8.0, 0: 16.0}
+    assert (3.0, "preempt", 0, "svc", None, '{"by": 1}') in rows(r)
+    at3 = [x[1:3] for x in rows(r) if x[0] == 3.0]
+    assert at3.index(("preempt", 0)) + 1 == at3.index(("release", 0))  # preempt, then its release
+    assert ends(low_high("restart")[0].run(until=50)) == {1: 8.0, 0: 18.0}
+    r = low_high("drop")[0].run(until=50)
+    assert ends(r) == {1: 8.0} and ends(r, "drop") == {0: 3.0}
+    assert (3.0, "exit", 0, "svc", "out", None) in rows(r)
+    assert (3.0, "drop", 0, "svc", None, '{"reason": "preempted"}') in rows(r)
+    assert ends(low_high(None)[0].run(until=50)) == {0: 11.0, 1: 16.0}
+
+
+def test_no_preemption_without_preempt_or_with_equal_priority():
+    assert ends(low_high("resume", hi_preempt=False)[0].run(until=50)) == {0: 11.0, 1: 16.0}
+    assert ends(low_high("resume", hi_prio=0)[0].run(until=50)) == {0: 11.0, 1: 16.0}
+
+
+def test_resume_after_two_preemptions_keeps_the_remaining_time():
+    # high jobs of 2 arrive at 3 and 6. Low runs 1..3 (8 left), waits 3..5, runs 5..6 (7 left),
+    # waits 6..8, then runs 8..15
+    r = low_high("resume", extra_hi=2)[0].run(until=50)
+    assert ends(r) == {1: 5.0, 2: 8.0, 0: 15.0}
+    assert len(rows(r, ("preempt",))) == 2
+
+
+def test_restart_samples_a_fresh_duration():
+    calls = []
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    svc = m.add(Service("svc", p, lambda e, t: (calls.append(e.id), e.job)[1], priority=lambda e: e.prio,
+                        preempt=True, on_preempted="restart"))
+    chain(m, Source("lo", 1.0, limit=1, entity=lambda: Entity(prio=0, job=10.0)), svc, Sink("k"))
+    hi = m.add(Source("hi", 3.0, limit=1, entity=lambda: Entity(prio=1, job=5.0)))
+    m.connect(hi.out, svc.inp)
+    m.run(until=50)
+    assert calls == [0, 1, 0]
+
+
+# remove()
+
+def test_remove_waiting_in_service_and_blocked_after():
+    m, svc = line(n=3, delay=5.0)
+    at(m, 2.5, lambda: svc.remove(next(e for e in svc.contents if e.id == 1)))  # waiting
+    r = m.run(until=30)
+    assert (2.5, "drop", 1, "svc", None, '{"reason": "removed"}') in rows(r)
+    assert ends(r) == {0: 6.0, 2: 11.0}
+
+    m, svc = line(n=1, delay=5.0)
+    at(m, 2.0, lambda: svc.remove(svc.contents[0]))  # in service
+    r = m.run(until=30)
+    assert rows(r)[-3:] == [(2.0, "release", 0, "svc", None, None), (2.0, "exit", 0, "svc", None, None),
+                            (2.0, "drop", 0, "svc", None, '{"reason": "removed"}')]
+    assert r.stats[("pool", "p", "utilization")].mean == pytest.approx(1.0 / 30)
+
+    m = Model()
+    p = m.add(ResourcePool("p", 2))
+    svc = Service("svc", p, 1.0)
+    chain(m, Source("src", 1.0, limit=2), svc, Delay("d", 10.0, capacity=1), Sink("k"))
+    at(m, 5.0, lambda: svc.remove(svc.contents[0]))  # done at 3.0, units released, blocked on d
+    r = m.run(until=30)
+    assert rows(r, ("unblock", "drop")) == [(5.0, "unblock", 1, "svc", "out", '{"to": "d", "withdrawn": true}'),
+                                            (5.0, "drop", 1, "svc", None, '{"reason": "removed"}')]
+
+
+def test_remove_a_preempted_entity_waiting_to_resume():
+    m, svc = low_high("resume")
+    at(m, 4.0, lambda: svc.remove(next(e for e in svc.contents if e.id == 0)))
+    r = m.run(until=50)
+    assert ends(r) == {1: 8.0} and ends(r, "drop") == {0: 4.0}
+
+
+# params and reset
+
+def test_params_and_replication_reset():
+    m, svc = line(priority=2, preempt=True, on_preempted="restart")
+    r = m.run(until=20, replications=2)
+    s = next(b for b in r.meta["graph"]["blocks"] if b["id"] == "svc")
+    assert (s["options"], s["delay"], s["priority"], s["preempt"], s["on_preempted"]) == (
+        [{"p": 1}], 2.5, 2, True, "restart")
+    assert rows(r, rep=0) == rows(r, rep=1)
