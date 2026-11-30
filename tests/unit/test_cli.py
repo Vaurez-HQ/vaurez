@@ -108,3 +108,21 @@ def test_run_time_of_day_bins(tmp_path, capsys):
         assert word in text
     with pytest.raises(SystemExit, match="go together"):
         main(["run", str(path), "--until", "40", "--period", "20"])
+
+
+def test_run_prints_vars_and_custom_fields(tmp_path, capsys):
+    path = tmp_path / "m.py"
+    path.write_text("""
+from vz import Model
+from vz.blocks import Custom
+model = Model()
+stock = model.var("stock", 3)
+def tick(block):
+    yield block.env.timeout(1.0)
+    stock.add(2)
+    model.emit({"n": 7}, block=block)
+model.add(Custom("c", None, inputs=0, outputs=0, start=tick))
+""")
+    main(["run", str(path), "--until", "5"])
+    text = capsys.readouterr().out
+    assert "vars" in text and "stock" in text and "custom row fields" in text and "c n" in text

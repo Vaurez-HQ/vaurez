@@ -3,7 +3,7 @@ import html
 import math
 
 from vz.core.trace import meta, rows
-from vz.stats import levels, per_rep, pool_levels, summarize
+from vz.stats import levels, per_rep, pool_levels, summarize, var_levels
 
 CSS = """body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:1100px;color:#222}
 table{border-collapse:collapse;margin:.5rem 0 1.5rem}td,th{border:1px solid #ccc;padding:.25rem .6rem;text-align:left}
@@ -55,7 +55,8 @@ def summary(st, by=()) -> str:
     """The same tables as `vz run`, mean ± 95% CI over replications."""
     parts = []
     grouped = [(s, s.capitalize()) for a in by for s in (f"by {a}", f"pool by {a}")]
-    for scope, title in (("block", "Blocks"), ("pool", "Pools"), ("system", "System"), *grouped):
+    for scope, title in (("block", "Blocks"), ("pool", "Pools"), ("system", "System"), ("var", "Vars"),
+                         ("custom", "Custom row fields"), *grouped):
         ids = list(dict.fromkeys(k[1] for k in st if k[0] == scope))
         metrics = list(dict.fromkeys(k[2] for k in st if k[0] == scope))
         if not metrics:
@@ -91,6 +92,17 @@ def pools(table, m) -> str:
         fig.update_layout(title=f"Pool {p['id']} (replication 0)", xaxis_title="t", yaxis_title="units")
         figs.append(_fig(fig))
     return _section("pools", "Pools: busy vs capacity, failed shaded", "".join(figs) or "<p>No pools.</p>")
+
+
+def variables(table, m) -> str:
+    go, _, _ = _plotly()
+    figs = []
+    for v in m["graph"].get("vars", []):
+        s = var_levels(table, v["name"])
+        fig = go.Figure(_step(go, [*s, (m["until"], s[-1][1])], v["name"]))
+        fig.update_layout(title=f"Var {v['name']} (replication 0)", xaxis_title="t", yaxis_title="value", height=300)
+        figs.append(_fig(fig))
+    return _section("vars", "Vars over time", "".join(figs)) if figs else ""
 
 
 def sojourns(table, warmup) -> list:
@@ -129,7 +141,7 @@ def replications(table) -> str:
 def build_report(table, by=()) -> str:
     _, _, po = _plotly()
     m = meta(table)
-    body = "".join([header(m), graph(m), summary(summarize(table, by=by), by), contents(table, m), pools(table, m),
+    body = "".join([header(m), graph(m), summary(summarize(table, by=by), by), contents(table, m), pools(table, m), variables(table, m),
                     time_in_system(table, m), replications(table)])
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>vz report</title><style>{CSS}</style>"
             f"<script>{po.get_plotlyjs()}</script></head><body><h1>vz report</h1>{body}</body></html>")

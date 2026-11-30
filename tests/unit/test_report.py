@@ -82,3 +82,21 @@ def test_report_by_adds_grouped_tables(tmp_path):
     m.connect(m.add(Source("src", 1.0, limit=3, entity=lambda: Job(kind="z"))).out, m.add(Sink("k")).inp)
     html = build_report(m.run(until=5).trace, by=["kind"])
     assert "By kind" in html and "<td>z</td>" in html
+
+
+def test_report_has_a_chart_per_var_and_custom_fields():
+    from vz import Model
+    from vz.blocks import Custom
+    from vz.report import build_report
+    m = Model()
+    v = m.var("stock", 3)
+    c = m.add(Custom("c", None, inputs=0, outputs=0))
+
+    def tick(block):
+        yield block.env.timeout(1.0)
+        v.add(2)
+        block.model.emit({"n": 7}, block=block)
+
+    c.start = tick
+    html = build_report(m.run(until=5).trace)
+    assert "Var stock" in html and "Custom row fields" in html and "<td>c n</td>" in html

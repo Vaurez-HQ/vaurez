@@ -98,6 +98,11 @@ def cmd_run(args, console):
         if scope == "system":
             system.add_row(metric, str(est))
     console.print(system)
+    for scope, title, label in (("var", "vars (mean, min, max over the window; final at the end)", "var"),
+                                ("custom", "custom row fields (emit)", "block field")):
+        t = scoped_table(st, scope, title, label)
+        if t is not None:
+            console.print(t)
     for attr in args.by or ():
         for scope in (f"by {attr}", f"pool by {attr}"):
             t = scoped_table(st, scope)

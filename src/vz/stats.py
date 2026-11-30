@@ -79,7 +79,8 @@ def per_rep(table) -> list:
     return [{**_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]),
              **_waits_rep(by_rep[rep], waits_at, m["warmup"]),
              **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"]),
-             **_vars_rep(by_rep[rep], m["until"], m["warmup"])} for rep in range(m["replications"])]
+             **_vars_rep(by_rep[rep], m["until"], m["warmup"]),
+             **_custom_rep(by_rep[rep], m["warmup"])} for rep in range(m["replications"])]
 
 
 def _waits_at(m) -> list:
@@ -170,6 +171,25 @@ def _pools_rep(rs, pools, until, warm):
         out[("pool", p, "mean_failed")] = down[p].area / span
         out[("pool", p, "seizes")] = seizes[p]
         out[("pool", p, "failures")] = failures[p]
+    return out
+
+
+def _custom_rep(rs, warm):
+    """Per block (or "model") and numeric field of custom rows after warmup: count, sum, mean."""
+    vals = defaultdict(list)
+    for _, _, t, kind, e, b, *_, data in rs:
+        if kind != "custom" or t < warm:
+            continue
+        d = json.loads(data)
+        if isinstance(d, dict):
+            for f, v in d.items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    vals[f"{b or 'model'} {f}"].append(v)
+    out = {}
+    for k, vs in vals.items():
+        out[("custom", k, "count")] = len(vs)
+        out[("custom", k, "sum")] = math.fsum(vs)
+        out[("custom", k, "mean")] = _mean(vs)
     return out
 
 
@@ -356,7 +376,17 @@ def _by_rep(rs, attr, waits_at, until, warm):
     return out
 
 
-COUNTS = ("created", "arrivals")  # grouped counts: 0 in a replication without that group
+COUNTS = ("created", "arrivals", "count", "sum")  # 0 in a replication without that group or field
+
+
+def _combine(per) -> dict:
+    """Estimates over replications; a key missing from some replication counts 0 if it is a
+    count, and is otherwise averaged over the replications that have it."""
+    out = {}
+    for k in dict.fromkeys(k for g in per for k in g):
+        vals = [g.get(k, 0 if k[2] in COUNTS else None) for g in per]
+        out[k] = estimate([v for v in vals if v is not None])
+    return out
 
 
 def summarize(table, by=(), period=None, bin=None, sl=None) -> dict:
@@ -368,8 +398,7 @@ def summarize(table, by=(), period=None, bin=None, sl=None) -> dict:
         raise ValueError("give both period and bin")
     if period is not None and abs(period / bin - round(period / bin)) > 1e-9:
         raise ValueError("bin must divide period")
-    reps = per_rep(table)
-    out = {k: estimate([r[k] for r in reps]) for k in reps[0]}
+    out = _combine(per_rep(table))
     if by or period:
         m = meta(table)
         waits_at = set(_waits_at(m))
@@ -382,9 +411,7 @@ def summarize(table, by=(), period=None, bin=None, sl=None) -> dict:
             if period:
                 g.update(_bins_rep(by_rep[i], period, bin, sl, m["warmup"]))
             grouped.append(g)
-        for k in dict.fromkeys(k for g in grouped for k in g):
-            vals = [g.get(k, 0 if k[2] in COUNTS else None) for g in grouped]
-            out[k] = estimate([v for v in vals if v is not None])
+        out.update(_combine(grouped))
     return out
 
 
@@ -396,6 +423,12 @@ def levels(table, block, rep=0) -> list:
             lvl += DELTA[r[3]]
             out.append((r[2], lvl))
     return out
+
+
+def var_levels(table, name, rep=0) -> list:
+    """Values of var `name` over time as a step series [(t, value), ...]."""
+    return [(r[2], d["value"]) for r in rows(table)
+            if r[0] == rep and r[3] == "var" and (d := json.loads(r[9]))["name"] == name]
 
 
 def pool_levels(table, pool, rep=0) -> dict:
