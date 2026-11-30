@@ -4,7 +4,7 @@ import simpy
 from vz.core.block import Block
 from vz.core.ports import lose, offer
 from vz.dist import as_sampler
-from vz.resources.dispatch import describe, normalize, release
+from vz.resources.dispatch import check_where, describe, normalize, release
 from vz.resources.pool import ResourcePool
 
 
@@ -60,24 +60,29 @@ class _Patient(Block):
 class Seize(_Patient):
     """Acquire units (see Plan 2 request spec), then send on while holding them.
     `priority`: number or callable(entity); higher first. `preempt`: may take units from
-    lower-priority preemptible Service holders. `timeout`: see _Patient."""
+    lower-priority preemptible Service holders. `timeout`: see _Patient.
+    `where(unit, entity) -> bool`: only matching units are granted (lowest index first) or
+    preempted, in every pool of the request. A list gives one filter per alternative, so
+    `alternatives=[agents, agents], where=[dedicated, backup]` prefers dedicated units."""
 
-    def __init__(self, id, resources=None, *, alternatives=None, priority=0, preempt=False, timeout=None, **kw):
+    def __init__(self, id, resources=None, *, alternatives=None, priority=0, preempt=False, timeout=None,
+                 where=None, **kw):
         super().__init__(id, timeout, kw)
         self.options = normalize(resources, alternatives)
+        self.where = check_where(where, self.options, id)
         self.priority = priority
         self.preempt = preempt
 
     def params(self):
         return {**super().params(), "options": describe(self.options), "priority": self.priority,
-                "preempt": self.preempt, "timeout": self.timeout}
+                "preempt": self.preempt, "timeout": self.timeout, "where": self.where}
 
     def _entered(self, entity, port):
         self.env.process(self._run(entity))
 
     def _run(self, entity):
         yield self._request(entity, self.model._dispatch.request(
-            entity, self, self.options, _priority(self.priority, entity), self.preempt))
+            entity, self, self.options, _priority(self.priority, entity), self.preempt, where=self.where))
         self._patient.pop(entity, None)
         yield self.out.send(entity)
 
@@ -113,14 +118,14 @@ class Service(_Patient):
     """Seize, delay, release, send, in one block; waiting entities stay in its contents.
     `preempt`: this block's requests may take units from lower-priority preemptible holders.
     `on_preempted`: None (not preemptible), "resume" (remaining time), "restart" (fresh sample),
-    or "drop" (entity leaves as lost). `timeout`: see _Patient.
+    or "drop" (entity leaves as lost). `timeout`: see _Patient. `where`: see Seize.
     `release`: "before_send" (units are freed when the delay ends), "after_send" (units stay
     held, and not preemptible, until downstream accepts, so a blocked machine stays busy), or a
     list of pools whose units stay held that way while the others are freed when the delay ends
     (the machine waits with the blocked part, the operator walks away)."""
 
     def __init__(self, id, resources=None, delay=0.0, *, alternatives=None, priority=0, preempt=False,
-                 on_preempted=None, timeout=None, release="before_send", **kw):
+                 on_preempted=None, timeout=None, release="before_send", where=None, **kw):
         if on_preempted not in PREEMPTED:
             raise ValueError(f"{id}: on_preempted must be one of {PREEMPTED}")
         if isinstance(release, (list, tuple)):
@@ -136,11 +141,12 @@ class Service(_Patient):
         self.preempt = preempt
         self.on_preempted = on_preempted
         self.release = release
+        self.where = check_where(where, self.options, id)
 
     def params(self):
         return {**super().params(), "options": describe(self.options), "delay": self.delay,
                 "priority": self.priority, "preempt": self.preempt, "on_preempted": self.on_preempted,
-                "timeout": self.timeout,
+                "timeout": self.timeout, "where": self.where,
                 "release": [p.id for p in self.release] if isinstance(self.release, (list, tuple)) else self.release}
 
     def _setup(self):
@@ -158,7 +164,8 @@ class Service(_Patient):
             dur = start = None
             try:
                 ev = self.model._dispatch.request(
-                    e, self, self.options, _priority(self.priority, e), self.preempt, self.on_preempted is not None)
+                    e, self, self.options, _priority(self.priority, e), self.preempt, self.on_preempted is not None,
+                    self.where)
                 units = yield (self._request(e, ev) if first else ev)
                 first = False
                 self._patient.pop(e, None)

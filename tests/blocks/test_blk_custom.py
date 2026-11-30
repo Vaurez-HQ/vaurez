@@ -254,3 +254,16 @@ def test_default_request_does_not_preempt_and_finished_processes_are_forgotten()
     r = m.run(until=30)
     assert not rows(r, ("preempt",))
     assert c._procs == {}
+
+
+def test_request_where():
+    def proc(block, e, port):
+        units = yield block.request(e, block.model.pools["p"], where=lambda u, e: u.index == 1)
+        assert [u.index for u in units] == [1]
+        block.release(e)
+        yield block.send(e)
+
+    m = Model()
+    m.add(ResourcePool("p", 2))
+    chain(m, Source("src", 1.0, limit=1), Custom("c", proc), Sink("k"))
+    assert [u for _, u in rows(m.run(until=5), ("seize",), cols=("kind", "unit"))] == [1]

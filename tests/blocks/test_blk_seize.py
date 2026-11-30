@@ -261,3 +261,58 @@ def test_seize_timeout_leaves_through_timeout_out_and_a_grant_cancels_it():
     assert grants(r) == [(1.0, 0, "p", 0), (6.0, 2, "p", 0)]  # 2 would leave at 6: the grant wins
     assert sz._patient == {}
     assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "sz")["timeout"] == 3.0
+
+
+# where (F19)
+
+def skilled(m, n=3):
+    return m.add(ResourcePool("p", n, unit_attrs=lambda i: {"skill": "ab"[i % 2]}))
+
+
+def test_where_grants_only_matching_units_and_waits_while_only_others_are_free():
+    m = Model()
+    p = skilled(m)  # units 0:a 1:b 2:a
+    sz = Seize("sz", p, where=lambda u, e: u.skill == e.need)
+    chain(m, Source("src", 1.0, limit=3, entity=lambda: Entity(need="b")), sz, Delay("d", 2.5), Release("rel"), Sink("k"))
+    r = m.run(until=20)
+    assert grants(r) == [(1.0, 0, "p", 1), (3.5, 1, "p", 1), (6.0, 2, "p", 1)]
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "sz")["where"] is not None
+
+
+def test_where_may_take_the_rng_and_is_checked_per_pool():
+    seen = []
+    m = Model()
+    p, q = skilled(m), m.add(ResourcePool("q", 1))
+    sz = Seize("sz", [p, q], where=lambda u, e, rng: (seen.append(u.pool.id), u.pool is q or u.index == 2)[1])
+    chain(m, Source("src", 1.0, limit=1), sz, Release("rel"), Sink("k"))
+    r = m.run(until=5)
+    assert grants(r) == [(1.0, 0, "p", 2), (1.0, 0, "q", 0)]
+    assert set(seen) == {"p", "q"}
+
+
+def test_where_limits_preemption_victims():
+    from vz.blocks import Service
+    m = Model()
+    p = m.add(ResourcePool("p", 2, unit_attrs=lambda i: {"skill": "ab"[i]}))
+    svc = m.add(Service("svc", p, 10.0, on_preempted="resume"))
+    chain(m, Source("lo", 1.0, limit=2), svc, Sink("k0"))
+    hi = Seize("hi", p, priority=5, preempt=True, where=lambda u, e: u.skill == "b")
+    chain(m, Source("hs", 3.0, limit=1), hi, Release("rel"), Sink("k1"))
+    r = m.run(until=40)
+    assert [(t, u) for t, k, u in rows(r, ("preempt",), cols=("t", "kind", "unit"))] == [(3.0, 1)]
+
+
+def test_where_list_prefers_units_option_by_option():
+    with pytest.raises(ValueError, match="one callable per alternative"):
+        Seize("s", alternatives=[ResourcePool("p", 1)], where=[None, None])
+    with pytest.raises(ValueError, match="one callable per alternative"):
+        Seize("s", ResourcePool("p", 1), where="skill")
+    with pytest.raises(ValueError, match="one callable per alternative"):
+        Seize("s", ResourcePool("p", 1), where=["skill"])
+    m = Model()
+    p = m.add(ResourcePool("p", 3, unit_attrs=lambda i: {"backup": i == 0}))
+    sz = Seize("sz", alternatives=[p, p], where=[lambda u, e: not u.backup, lambda u, e: u.backup])
+    chain(m, Source("src", 1.0, limit=4), sz, Delay("d", 10.0), Release("rel"), Sink("k"))
+    r = m.run(until=20)
+    # dedicated units 1 and 2 first, then the backup unit 0, then wait
+    assert grants(r) == [(1.0, 0, "p", 1), (2.0, 1, "p", 2), (3.0, 2, "p", 0), (11.0, 3, "p", 1)]

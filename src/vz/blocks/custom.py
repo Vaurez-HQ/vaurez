@@ -4,7 +4,7 @@ import simpy
 
 from vz.core.block import Block
 from vz.core.errors import SimError
-from vz.resources.dispatch import normalize, release
+from vz.resources.dispatch import check_where, normalize, release
 
 
 class Custom(Block):
@@ -58,14 +58,15 @@ class Custom(Block):
     def send(self, entity, i=0):
         return self.outputs[i].send(entity)
 
-    def request(self, entity, resources=None, alternatives=None, priority=0, preempt=False):
-        """Event whose value is the list of granted units."""
+    def request(self, entity, resources=None, alternatives=None, priority=0, preempt=False, where=None):
+        """Event whose value is the list of granted units. `where(unit, entity)`: see Seize."""
         options = normalize(resources, alternatives)
         for opt in options:
             for pool in opt:
                 if self.model.pools.get(pool.id) is not pool:
                     raise SimError(f"{self.id}: pool {pool.id!r} was not added to this model")
-        return self.model._dispatch.request(entity, self, options, priority, preempt)
+        return self.model._dispatch.request(entity, self, options, priority, preempt,
+                                            where=check_where(where, options, self.id))
 
     def release(self, entity, units=None):
         """Release `units`, or every unit the entity holds."""

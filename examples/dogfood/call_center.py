@@ -56,14 +56,19 @@ def new_call(rng):
     return Call(topic="billing" if rng.random() < 0.6 else "tech", spanish=rng.random() < 0.15)
 
 
-def staff(*ks):
-    return ResourcePool(ks[0], schedule=list(zip((0, 420, 720, 780, 1020, 1260), ks[1:])), period=DAY)
+# One agent pool with a skill group per unit. Units are ordered so the first k on shift always
+# have the right mix: 6 at night (3 billing_en, 2 tech_en, 1 bilingual), 16 in the evening,
+# 20 at lunch, 28 at peak.
+TIERS = [(3, 2, 1), (5, 3, 2), (2, 1, 1), (4, 3, 1)]
+ORDER = [g for b, t, bi in TIERS for g in ["billing_en"] * b + ["tech_en"] * t + ["bilingual"] * bi]
+agents = model.add(ResourcePool("agents", schedule=list(zip((0, 420, 720, 780, 1020, 1260), (6, 28, 20, 28, 16, 6))),
+                                period=DAY, unit_attrs=lambda i: {"group": ORDER[i]}))
+# Agent groups each call group may use, in order of preference.
+SKILLS = {"billing": ["billing_en", "bilingual"], "tech": ["tech_en", "bilingual"], "spanish": ["bilingual"]}
 
 
-billing_en = model.add(staff("billing_en", 3, 14, 10, 14, 8, 3))
-tech_en = model.add(staff("tech_en", 2, 9, 6, 9, 5, 2))
-bilingual = model.add(staff("bilingual", 1, 5, 4, 5, 3, 1))
-GROUPS = {"billing": [billing_en, bilingual], "tech": [tech_en, bilingual], "spanish": [bilingual]}
+def in_group(g):
+    return lambda u, c: u.group == g
 
 
 def group(c):
@@ -80,14 +85,15 @@ def patience(c, t, rng):
 
 
 def agent_free(c, block):
-    return any(u.available for p in GROUPS[group(c)] for u in p.units)
+    return any(u.available and u.group in SKILLS[group(c)] for u in agents.units)
 
 
 calls = model.add(Source("calls", dist.rate_schedule(RATES, period=DAY), entity=new_call))
-svcs = {g: model.add(Service(f"answer_{g}", alternatives=pools, delay=lambda c, t, rng: HANDLE[c.topic].sample(rng),
+svcs = {g: model.add(Service(f"answer_{g}", alternatives=[agents] * len(gs), where=[in_group(x) for x in gs],
+                             delay=lambda c, t, rng: HANDLE[c.topic].sample(rng),
                              priority=lambda c: -1 if c.callback else 0, timeout=patience,
                              on_exit=lambda c, b: model.signal()))
-        for g, pools in GROUPS.items()}
+        for g, gs in SKILLS.items()}
 names = list(svcs)
 
 

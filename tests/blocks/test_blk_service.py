@@ -358,3 +358,13 @@ def test_release_a_list_keeps_only_those_pools_until_downstream_accepts():
     rel = [(t, e, res) for t, k, e, res in rows(r, ("release",), cols=("t", "kind", "entity", "resource"))]
     assert rel == [(2.0, 0, "crew"), (2.0, 0, "mach"), (3.0, 1, "crew"), (12.0, 1, "mach")]
     assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "svc")["release"] == ["mach"]
+
+
+def test_service_where_picks_units_by_attribute():
+    m = Model()
+    p = m.add(ResourcePool("p", 2, unit_attrs=lambda i: {"lang": ["en", "es"][i]}))
+    svc = Service("svc", p, 2.0, where=lambda u, e: u.lang == e.lang)
+    chain(m, Source("src", 1.0, limit=2, entity=lambda: Entity(lang="es")), svc, Sink("k"))
+    r = m.run(until=20)
+    assert [(t, u) for t, k, u in rows(r, ("seize",), cols=("t", "kind", "unit"))] == [(1.0, 1), (3.0, 1)]
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "svc")["where"] is not None
