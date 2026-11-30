@@ -53,7 +53,8 @@ prev, buffers = source.out, {}
 for name, (lo, mode, hi) in STATIONS:
     machine = model.add(ResourcePool(f"{name}_m", 1, failures=(dist.expo(240.0), dist.expo(15.0)), clock="busy"))
     buf = model.add(Queue(f"{name}_buf", capacity=4))
-    st = model.add(Service(name, [machine, crew], dist.tri(lo, mode, hi), capacity=1))
+    # a finished part blocked by a full buffer keeps its machine busy; the operator moves on
+    st = model.add(Service(name, [machine, crew], dist.tri(lo, mode, hi), capacity=1, release=[machine]))
     model.connect(prev, buf.inp)
     model.connect(buf.out, st.inp)
     buffers[name] = buf

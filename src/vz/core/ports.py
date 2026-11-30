@@ -70,6 +70,7 @@ def lose(entity, src, at_block, at_port, data, sblock=None, exit_data=None):
     exit then drop (recorded at `at_block`)."""
     sblock = sblock or src.block
     model = sblock.model
+    sblock._handover(entity)
     if entity.held:
         raise SimError(f"{at_block.id}: dropped {entity!r} while it holds {entity.held}")
     if getattr(entity, "members", None):
@@ -89,6 +90,7 @@ def transfer(entity, src, dst, enter_data=None, exit_data=None, sblock=None):
     """Move entity across a connection. Records exit then enter back to back; hooks run after."""
     sblock = sblock or src.block
     dblock, model = dst.block, sblock.model
+    sblock._handover(entity)
     model.record("exit", entity, sblock, src, data=exit_data)
     sblock._remove(entity)
     dblock.contents.append(entity)

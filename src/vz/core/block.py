@@ -99,6 +99,9 @@ class Block:
     def _removing(self, entity):
         """`entity` is about to be removed: cancel this block's work on it (timers, requests)."""
 
+    def _handover(self, entity):
+        """`entity` is about to leave (accepted downstream, dropped, or removed); nothing recorded yet."""
+
     def _remove(self, entity):
         self.contents.remove(entity)
 

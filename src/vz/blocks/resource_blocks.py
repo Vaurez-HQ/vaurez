@@ -5,6 +5,7 @@ from vz.core.block import Block
 from vz.core.ports import lose, offer
 from vz.dist import as_sampler
 from vz.resources.dispatch import describe, normalize, release
+from vz.resources.pool import ResourcePool
 
 
 def _priority(p, entity):
@@ -105,18 +106,28 @@ class Release(Block):
 
 
 PREEMPTED = (None, "resume", "restart", "drop")
+RELEASE = ("before_send", "after_send")
 
 
 class Service(_Patient):
     """Seize, delay, release, send, in one block; waiting entities stay in its contents.
     `preempt`: this block's requests may take units from lower-priority preemptible holders.
     `on_preempted`: None (not preemptible), "resume" (remaining time), "restart" (fresh sample),
-    or "drop" (entity leaves as lost). `timeout`: see _Patient."""
+    or "drop" (entity leaves as lost). `timeout`: see _Patient.
+    `release`: "before_send" (units are freed when the delay ends), "after_send" (units stay
+    held, and not preemptible, until downstream accepts, so a blocked machine stays busy), or a
+    list of pools whose units stay held that way while the others are freed when the delay ends
+    (the machine waits with the blocked part, the operator walks away)."""
 
     def __init__(self, id, resources=None, delay=0.0, *, alternatives=None, priority=0, preempt=False,
-                 on_preempted=None, timeout=None, **kw):
+                 on_preempted=None, timeout=None, release="before_send", **kw):
         if on_preempted not in PREEMPTED:
             raise ValueError(f"{id}: on_preempted must be one of {PREEMPTED}")
+        if isinstance(release, (list, tuple)):
+            if not release or not all(isinstance(p, ResourcePool) for p in release):
+                raise ValueError(f"{id}: release must be one of {RELEASE} or a non-empty list of pools")
+        elif release not in RELEASE:
+            raise ValueError(f"{id}: release must be one of {RELEASE} or a non-empty list of pools")
         super().__init__(id, timeout, kw)
         self.options = normalize(resources, alternatives)
         self.delay = delay
@@ -124,11 +135,13 @@ class Service(_Patient):
         self.priority = priority
         self.preempt = preempt
         self.on_preempted = on_preempted
+        self.release = release
 
     def params(self):
         return {**super().params(), "options": describe(self.options), "delay": self.delay,
                 "priority": self.priority, "preempt": self.preempt, "on_preempted": self.on_preempted,
-                "timeout": self.timeout}
+                "timeout": self.timeout,
+                "release": [p.id for p in self.release] if isinstance(self.release, (list, tuple)) else self.release}
 
     def _setup(self):
         super()._setup()
@@ -163,16 +176,31 @@ class Service(_Patient):
                     return
                 resume = self.on_preempted == "resume" and start is not None
                 remaining = dur - (self.now - start) if resume else None
-        release(e, self._held.pop(e), self)
         del self._procs[e]
+        units = self._held.pop(e)
+        if self.release == "after_send":
+            keep = units
+        elif self.release == "before_send":
+            keep = []
+        else:
+            keep = [u for u in units if any(u.pool is p for p in self.release)]
+        release(e, [u for u in units if u not in keep], self)
+        if keep:  # _handover frees them once downstream accepts
+            self._held[e] = keep
+            for u in keep:
+                u.preemptible = False
         yield self.out.send(e)
+
+    def _handover(self, entity):
+        if entity in self._held:
+            release(entity, self._held.pop(entity), self)
 
     def _timed_out(self, entity):
         del self._procs[entity]
 
     def _removing(self, entity):
         proc = self._procs.pop(entity, None)
-        if proc is None:  # already released or timed out, blocked on its send: remove() withdraws that
+        if proc is None:  # served or timed out, blocked on its send: remove() withdraws that
             return
         super()._removing(entity)
         if entity in self._held:

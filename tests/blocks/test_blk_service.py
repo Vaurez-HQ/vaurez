@@ -274,3 +274,87 @@ def test_timeout_params_and_reset():
     r = m.run(until=30, replications=2)
     assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "svc")["timeout"] == 3.0
     assert rows(r, rep=0) == rows(r, rep=1)
+
+
+# release="after_send" (F02)
+
+def blocked_line(release, n=2, d_full="block"):
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    svc = Service("svc", p, 1.0, release=release)
+    chain(m, Source("src", 1.0, limit=n), svc, Delay("d", 10.0, capacity=1, on_full=d_full), Sink("k"))
+    return m, svc
+
+
+def test_release_validation_and_params():
+    with pytest.raises(ValueError, match="release must be one of"):
+        Service("s", ResourcePool("p", 1), release="later")
+    m, svc = blocked_line("after_send")
+    r = m.run(until=20)
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "svc")["release"] == "after_send"
+
+
+def test_after_send_keeps_the_unit_until_downstream_accepts():
+    m, svc = blocked_line("after_send")
+    r = m.run(until=20)
+    # 0 served 1..2 and enters d; 1 served 2..3, blocked on d until 12, holding the unit
+    assert [x for x in rows(r) if x[2] == 1 and x[1] != "create"] == [
+        (2.0, "exit", 1, "src", "out", None), (2.0, "enter", 1, "svc", "inp", None),
+        (2.0, "seize", 1, "svc", None, None), (3.0, "block", 1, "svc", "out", '{"to": "d"}'),
+        (12.0, "unblock", 1, "svc", "out", '{"to": "d"}'), (12.0, "release", 1, "svc", None, None),
+        (12.0, "exit", 1, "svc", "out", None), (12.0, "enter", 1, "d", "inp", None)]
+    assert r.stats[("pool", "p", "mean_busy")].mean == pytest.approx(11.0 / 20)
+    m, svc = blocked_line("before_send")
+    r = m.run(until=20)
+    assert (3.0, "release", 1, "svc", None, None) in rows(r)
+    assert r.stats[("pool", "p", "mean_busy")].mean == pytest.approx(2.0 / 20)
+
+
+def test_after_send_grants_the_freed_unit_to_the_next_waiting_entity():
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    chain(m, Source("src", 1.0, limit=3), Service("svc", p, 1.0, release="after_send"),
+          Delay("d", 10.0, capacity=1), Sink("k"))
+    r = m.run(until=30)
+    assert [(t, e) for t, k, e, *_ in rows(r, ("seize",))] == [(1.0, 0), (2.0, 1), (12.0, 2)]
+
+
+def test_after_send_releases_before_a_drop_or_a_removal():
+    m, svc = blocked_line("after_send", d_full="drop")
+    r = m.run(until=20)
+    assert [x for x in rows(r, ("release", "exit", "drop")) if x[0] == 3.0 and x[3] != "src"] == [
+        (3.0, "release", 1, "svc", None, None), (3.0, "exit", 1, "svc", "out", None),
+        (3.0, "drop", 1, "d", "inp", '{"from": "svc"}')]
+    m, svc = blocked_line("after_send")
+    at(m, 5.0, lambda: svc.remove(svc.contents[0]))
+    r = m.run(until=20)
+    assert [x[1] for x in rows(r) if x[0] == 5.0] == ["unblock", "release", "exit", "drop"]
+    assert svc._held == {}
+
+
+def test_a_blocked_holder_is_not_preempted():
+    m = Model()
+    p = m.add(ResourcePool("p", 1))
+    svc = m.add(Service("svc", p, lambda e, t: e.job, priority=lambda e: e.prio, preempt=True,
+                        on_preempted="resume", release="after_send"))
+    d = m.add(Delay("d", 10.0, capacity=1))
+    chain(m, Source("lo", 1.0, limit=2, entity=lambda: Entity(prio=0, job=1.0)), svc, d, Sink("k"))
+    m.connect(m.add(Source("hi", 4.0, limit=1, entity=lambda: Entity(prio=1, job=1.0))).out, svc.inp)
+    r = m.run(until=40)
+    assert not rows(r, ("preempt",))
+    assert (12.0, "seize", 2, "svc", None, None) in rows(r)  # hi waits for the blocked holder
+
+
+def test_release_a_list_keeps_only_those_pools_until_downstream_accepts():
+    with pytest.raises(ValueError, match="non-empty list of pools"):
+        Service("s", ResourcePool("p", 1), release=[])
+    with pytest.raises(ValueError, match="non-empty list of pools"):
+        Service("s", ResourcePool("p", 1), release=["p"])
+    m = Model()
+    mach, crew = m.add(ResourcePool("mach", 1)), m.add(ResourcePool("crew", 1))
+    chain(m, Source("src", 1.0, limit=2), Service("svc", [mach, crew], 1.0, release=[mach]),
+          Delay("d", 10.0, capacity=1), Sink("k"))
+    r = m.run(until=20)
+    rel = [(t, e, res) for t, k, e, res in rows(r, ("release",), cols=("t", "kind", "entity", "resource"))]
+    assert rel == [(2.0, 0, "crew"), (2.0, 0, "mach"), (3.0, 1, "crew"), (12.0, 1, "mach")]
+    assert next(b for b in r.meta["graph"]["blocks"] if b["id"] == "svc")["release"] == ["mach"]
