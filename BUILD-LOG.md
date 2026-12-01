@@ -1,0 +1,30 @@
+# Build log
+
+What was done when, newest last. One entry per working block: date and time (IST), what happened, where it lives. Entries before 2026-12-01 18:00 are reconstructed from git history.
+
+## 2026-11-30
+
+- **16:58** Phase 1 core design spec (`docs/superpowers/specs/2026-11-30-vz-core-design.md`).
+- **17:17 to 17:26** Plan 1, core kernel: distributions, trace recorder, entities, model, port handshake (block, drop), Source, Sink, Delay, Queue disciplines, SelectOutput, trace invariants on every test run, trace-derived stats with confidence intervals, determinism tests, analytical validation (M/M/1, M/M/c, M/M/c/K, M/D/1, Jackson), `vz run`. PR #1.
+- **17:31 to 17:41** Plan 2, resources: pools, Seize and Release, Service with preemption (resume, restart, drop), capacity schedules, unit failures, resource invariants and pool stats, Erlang C and priority-queue validation, clinic example. PR #2.
+- **17:52 to 18:32** Plan 3, flow blocks: reroute via `on_full`, `accept`, `on_blocked`, `remove()` from any block, Queue reneging and `on_at_head`, routing policies, Batch and Unbatch, Split and Combine, Hold and Wait with `model.signal()`, Custom, impatience and balking validation, assembly example. PR #3.
+- **18:41 to 19:26** Plan 4, tools and verification: JSONL traces, `vz validate`, `vz trace`, `vz report`, Ciw oracle, hypothesis property tests, README, spec synced with the implementation. PRs #4 and #5. Phase 1 complete.
+- **19:34** Testing phase plan: A dogfooding, then B performance, then D adversarial (`docs/superpowers/plans/2026-11-30-testing-phase.md`).
+- **19:38 to 20:50** Part A, dogfooding: factory line, hospital ED, call center, warehouse, (s, S) inventory (`examples/dogfood/`). 30 findings plus 2 later (`docs/dogfood/findings.md`).
+- **20:57 to 23:41** Fix round A (`docs/superpowers/plans/2026-11-30-fixes-a.md`):
+  - Phase 1: orphan clones, lost sinks, blocked time, root-entity system metrics, rng for callables, Queue priority.
+  - Phase 1.5: per-block test suites at 100% line and branch coverage, mutation testing (96.9% killed).
+  - Phase 2: patience for resources, `rate_schedule`, busy failure clock, release after send, `where` filters, `Wait(signal_on, on_free)`, Split copies per entity, `Custom.create`, `model.var`.
+  - Phase 3: group by attribute, `mean_wait` and time-of-day bins, custom and var summaries, station states, CLI polish, readable report.
+  - 30 of 32 findings fixed; F25 and F26 (speed) handed to Part B.
+
+## 2026-12-01
+
+- **11:19 to 11:31** Part B, performance: benchmarks (`bench/`), baseline (`docs/perf/baseline.md`), deep-dive report (`docs/perf/deep-dive.md`): 360k to 490k rows/s, about 20M rows per 8 GB, quadratic dispatcher, C floor 500x faster.
+- **12:01** Performance plan, stages 0 to 6 (`docs/superpowers/plans/2026-12-01-performance.md`), and the spec section on performance architecture. Parked: not started.
+- **13:48** PR #6 merged: dogfood, fix round A, and perf on main.
+- **14:02 to 14:24** Part D, adversarial (branch `adversarial`): attack tests in `tests/adversarial/`, findings D01 to D20 (`docs/adversarial/findings.md`). Overnight-scale hypothesis run (5000 examples, seed 20261201) finds D21: nested Split/Combine deadlock.
+- **14:55** Decisions: zero-time loops raise, deadlocks warn at the end of a run, trace data is strict JSON, schema mismatch refused and version mismatch warns.
+- **15:11 to 15:40** Fix round D (`docs/superpowers/plans/2026-12-01-fixes-d.md`): 20 of 21 findings fixed, D20 wontfix (documented). Valid-model traces stay byte-identical to main.
+- **17:23** Second hypothesis run finds another Split/Combine case; D21 redone as structural pairing (a Split pairs with the Combines reachable from both its outputs). 702 tests pass.
+- **18:00** Third overnight-scale hypothesis run started. This build log started.
