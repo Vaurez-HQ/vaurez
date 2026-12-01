@@ -33,3 +33,20 @@ def test_serve_runs_uvicorn(small_trace, tmp_path, monkeypatch):
     monkeypatch.setattr("uvicorn.run", lambda app, *, host, port: calls.append((host, port)))
     main(["serve", str(small_trace)])
     assert calls == [("127.0.0.1", 8765)]
+
+
+def test_serve_refuses_infinite_until(tmp_path):
+    import math
+    from vz import Model, dist
+    from vz.blocks import Sink, Source
+    from vz.core import trace
+    m = Model(seed=1)
+    m.connect(m.add(Source("s", dist.expo(1.0))).out, m.add(Sink("k")).inp)
+    tbl = m.run(until=5).trace
+    md = trace.meta(tbl)
+    md["until"] = math.inf
+    path = tmp_path / "inf.jsonl"
+    trace.write(tbl.replace_schema_metadata({"vz": trace.dumps(md)}), path)
+    with pytest.raises(SystemExit) as e:
+        main(["serve", str(path)])
+    assert str(e.value).startswith("vz: ")

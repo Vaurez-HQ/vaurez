@@ -13,10 +13,10 @@ built-in blocks.
 
 ```sh
 uv sync                 # development (includes plotly, ciw, hypothesis)
+npm --prefix ui ci && npm --prefix ui run build   # replay UI (needs Node); build it BEFORE pip install, or the wheel has no UI
 pip install .           # runtime: simpy, pyarrow, rich
 pip install ".[report]" # adds plotly for `vz report`
 pip install ".[serve]"  # adds fastapi and uvicorn for `vz serve`
-npm --prefix ui ci && npm --prefix ui run build   # builds the replay UI into src/vz/serve/static (needs Node)
 ```
 
 ## Use

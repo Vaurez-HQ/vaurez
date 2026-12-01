@@ -36,6 +36,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vz"]
+artifacts = ["src/vz/serve/static/**"]  # the gitignored UI build, included when present
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
