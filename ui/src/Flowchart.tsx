@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ReactFlow, MarkerType, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { BlockNode } from './BlockNode'
@@ -9,7 +9,8 @@ import type { State } from './replay'
 const nodeTypes = { block: BlockNode }
 const edgeTypes = { poly: PolyEdge }
 
-export function Flowchart({ graph, state, onReady }: { graph: Graph; state: State; onReady?: (l: Layout) => void }) {
+// children render inside <ReactFlow>, so overlays such as Dots share its viewport.
+export function Flowchart({ graph, state, onReady, children }: { graph: Graph; state: State; onReady?: (l: Layout) => void; children?: ReactNode }) {
   const [lay, setLay] = useState<Layout | null>(null)
   useEffect(() => {
     let live = true
@@ -38,7 +39,9 @@ export function Flowchart({ graph, state, onReady }: { graph: Graph; state: Stat
   // ReactFlow mounts only once nodes exist, so fitView sees them.
   return (
     <div style={{ width: '100%', height: '100%' }}>
-      <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} nodesDraggable={false} nodesConnectable={false} fitView minZoom={0.1} />
+      <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} nodesDraggable={false} nodesConnectable={false} fitView minZoom={0.1}>
+        {children}
+      </ReactFlow>
     </div>
   )
 }
