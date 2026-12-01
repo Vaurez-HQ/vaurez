@@ -13,8 +13,10 @@ built-in blocks.
 
 ```sh
 uv sync                 # development (includes plotly, ciw, hypothesis)
+npm --prefix ui ci && npm --prefix ui run build   # replay UI (needs Node); build it BEFORE pip install, or the wheel has no UI
 pip install .           # runtime: simpy, pyarrow, rich
 pip install ".[report]" # adds plotly for `vz report`
+pip install ".[serve]"  # adds fastapi and uvicorn for `vz serve`
 ```
 
 ## Use
@@ -41,6 +43,7 @@ vz trace trace.parquet --entity 42 --journey  # one row per block visit: in, out
 vz trace trace.parquet --kind drop --summary  # filter by rep, block, kind, time; counts per kind and block
 vz report trace.parquet                       # one offline HTML file with charts, from the trace alone
 vz report trace.parquet --period 1440 --bin 60  # charts folded onto one day
+vz serve trace.parquet                        # replay UI at http://127.0.0.1:8765: flowchart, moving dots, charts (--open, --port)
 vz validate                                   # analytical cases on 3 fixed seeds: PASS, NOISE, or FAIL
 vz validate --case md1 --deep --seeds 5       # longer runs to chase a small bias
 ```
@@ -68,6 +71,8 @@ departs), keep them in a `Wait` and call `free_all()`.
 fork and join, gates). `examples/dogfood/` has five larger models, each with its problem statement
 and the expected numbers written before it was run: a factory line, a hospital emergency department,
 a call center, a warehouse, and an (s, S) inventory.
+
+![Replay UI: hospital ED at t = 4000](docs/replay/flow.png)
 
 ## How correctness is checked
 

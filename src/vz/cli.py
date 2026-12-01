@@ -3,6 +3,7 @@ import argparse
 import json
 import math
 import runpy
+import threading
 import webbrowser
 from collections import Counter
 
@@ -272,6 +273,23 @@ def cmd_report(args, console):
         webbrowser.open(out.resolve().as_uri())
 
 
+def cmd_serve(args, console):
+    tbl = trace.read(args.trace)
+    until = trace.meta(tbl)["until"]
+    if not math.isfinite(until):
+        raise SystemExit(f"vz: the trace has until={until}; a replay needs a finite end time, so rerun with a finite --until")
+    try:
+        import uvicorn
+        from vz.serve import app as serve_app
+    except ImportError:
+        raise SystemExit('vz serve needs the serve extra: pip install "vz[serve]"') from None
+    if not (serve_app.STATIC / "index.html").exists():
+        raise SystemExit("vz serve: the UI is not built; run: npm --prefix ui ci && npm --prefix ui run build")
+    if args.open:
+        threading.Timer(1.0, webbrowser.open, [f"http://{args.host}:{args.port}/"]).start()
+    uvicorn.run(serve_app.create_app(tbl, serve_app.STATIC, args.host), host=args.host, port=args.port)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="vz")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -313,9 +331,15 @@ def main(argv=None):
     rp.add_argument("--by", action="append", metavar="ATTR", help="add grouped tables, as in `vz run --by`")
     rp.add_argument("--period", type=float, help="fold contents and output-rate charts onto one period")
     rp.add_argument("--bin", type=float, help="bin width within --period")
+    sv = sub.add_parser("serve", help="serve the replay UI for a trace")
+    sv.add_argument("trace", help=".parquet or .jsonl trace")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--host", default="127.0.0.1")
+    sv.add_argument("--open", action="store_true", help="open the UI in a browser")
     args = p.parse_args(argv)
     console = Console(width=160, markup=False)  # block ids are data: "[/]" must print, not parse
     try:
-        {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report}[args.cmd](args, console)
+        {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report,
+         "serve": cmd_serve}[args.cmd](args, console)
     except trace.TraceError as e:
         raise SystemExit(f"vz: {e}") from None
