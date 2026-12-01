@@ -1,6 +1,7 @@
 """Random model recipes for hypothesis. A recipe is a tree of frozen dataclasses, so hypothesis
 shrinks it and a failing example prints as a readable model."""
 import math
+import os
 from dataclasses import dataclass
 
 from hypothesis import strategies as st
@@ -75,6 +76,10 @@ class Recipe:
     remover: bool  # a Custom start process removes random entities
 
 
+# Part D scales these up for the overnight run: VZ_HYP_DEPTH (nesting) and VZ_HYP_WIDTH (stages per chain).
+DEPTH = int(os.environ.get("VZ_HYP_DEPTH", 2))
+WIDTH = int(os.environ.get("VZ_HYP_WIDTH", 3))
+
 CAP = st.sampled_from([1, 2, 3, math.inf])
 MEAN = st.sampled_from([0.0, 0.5, 1.0, 2.0])
 
@@ -94,7 +99,7 @@ def leaf(can_drop):
 
 def chains(depth, can_drop, min_size=0):
     if depth == 0:
-        return st.lists(leaf(can_drop), min_size=min_size, max_size=3).map(tuple)
+        return st.lists(leaf(can_drop), min_size=min_size, max_size=WIDTH).map(tuple)
     sub = lambda drop: chains(depth - 1, drop)
     pair = st.one_of(
         st.builds(SelectS, st.sampled_from(["probs", "round_robin", "shortest_queue", "first_free"]),
@@ -103,10 +108,10 @@ def chains(depth, can_drop, min_size=0):
         st.builds(SplitS, st.integers(1, 2), sub(can_drop), sub(can_drop)),
         st.builds(SeizeS, st.integers(1, 2), sub(False)),
     )
-    return st.lists(st.one_of(leaf(can_drop), pair), min_size=min_size, max_size=3).map(tuple)
+    return st.lists(st.one_of(leaf(can_drop), pair), min_size=min_size, max_size=WIDTH).map(tuple)
 
 
-recipes = st.builds(Recipe, st.sampled_from([0.3, 1.0, 2.5]), chains(2, True, min_size=1),
+recipes = st.builds(Recipe, st.sampled_from([0.3, 1.0, 2.5]), chains(DEPTH, True, min_size=1),
                     st.sampled_from([0.0, 0.0, 0.2]), st.booleans())
 
 
