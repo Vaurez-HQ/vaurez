@@ -9,6 +9,8 @@ from starlette.concurrency import run_in_threadpool
 from vz.serve.series import entity_journey, series
 from vz.serve.state import Index, reps
 
+STATIC = Path(__file__).parent / "static"
+
 
 def create_app(table: pa.Table, static_dir: Path | None) -> FastAPI:
     app = FastAPI()
