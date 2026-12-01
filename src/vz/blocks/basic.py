@@ -12,6 +12,8 @@ class Source(Block):
     While downstream blocks, the source holds the entity and arrivals pause."""
 
     def __init__(self, id, interarrival, *, entity=Entity, limit=None, **kw):
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0):
+            raise ValueError(f"{id}: limit must be an int >= 0, or None for no limit")
         super().__init__(id, **kw)
         self.interarrival = interarrival
         self._ia = as_sampler(interarrival, id)

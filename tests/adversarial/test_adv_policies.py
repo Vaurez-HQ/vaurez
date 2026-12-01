@@ -30,7 +30,7 @@ def test_discipline_mutating_its_list_is_harmless():
     assert r.stats[("block", "k", "entries")].mean == 6
 
 
-@pytest.mark.xfail(strict=True, reason="D20: contents is a public mutable list; mutating it desyncs live state silently")
+@pytest.mark.xfail(strict=True, reason="D20 wontfix: contents is documented read-only, not enforced")
 def test_discipline_mutating_queue_contents_is_refused():
     def pick(es, q):
         if len(q.contents) > 2:
@@ -58,7 +58,6 @@ def test_choose_returning_a_float_is_a_clear_error():
         m.run(10)
 
 
-@pytest.mark.xfail(strict=True, reason="D17: choose returning True is taken as output 1")
 def test_choose_returning_a_bool_is_refused():
     m = Model()
     s, so = m.add(Source("s", 1, limit=3)), m.add(SelectOutput("so", choose=lambda e, b: True, n=2))

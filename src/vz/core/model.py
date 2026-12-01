@@ -204,8 +204,8 @@ class Model:
     def run(self, until, replications=1, warmup=0.0) -> "RunResult":
         if not 0 <= warmup < until:
             raise ValueError("need 0 <= warmup < until")
-        if replications < 1:
-            raise ValueError("replications must be >= 1")
+        if isinstance(replications, bool) or not isinstance(replications, int) or replications < 1:
+            raise ValueError(f"replications must be >= 1, an int; got {replications!r}")
         self._elaborate()
         self._rec = trace.Recorder()
         for rep in range(replications):

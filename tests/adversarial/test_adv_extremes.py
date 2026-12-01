@@ -91,19 +91,16 @@ def test_limit_zero_creates_nothing():
     assert r.stats[("block", "k", "entries")].mean == 0
 
 
-@pytest.mark.xfail(strict=True, reason="D17: a negative limit is accepted and creates nothing")
 def test_negative_limit_is_refused():
     with pytest.raises(ValueError):
         Source("s", 1, limit=-3)
 
 
-@pytest.mark.xfail(strict=True, reason="D17: capacity=True is accepted as 1")
 def test_bool_capacity_is_refused():
     with pytest.raises(ValueError):
         Delay("d", 1, capacity=True)
 
 
-@pytest.mark.xfail(strict=True, reason="D17: a float replication count fails with a raw TypeError")
 def test_float_replications_is_a_clear_error():
     with pytest.raises(ValueError, match="replications"):
         line(Source("s", 1, limit=3), Sink("k")).run(10, replications=2.5)

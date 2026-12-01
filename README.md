@@ -53,6 +53,17 @@ ever blocks. Give the Service `capacity=1` (one in service at a time) to make th
 through, because blocks offer one entity at a time. To let a whole group go at once (a truck
 departs), keep them in a `Wait` and call `free_all()`.
 
+**Rules for user code.**
+- A seed gives a byte-identical trace. Keep it that way in callbacks: iterate lists, dicts, or
+  `sorted(a_set)`, never a set of strings (its order changes with `PYTHONHASHSEED`).
+- Read `block.contents`, never change it; move entities with `send` and `remove()`, which may be
+  called from any hook.
+- `accept` is re-checked when the block frees space and at `model.signal()`.
+- Traced attributes, `emit` data, and vars must be strict JSON: numbers, strings, bools, None, lists,
+  and dicts, with no NaN or infinity.
+- Sampled times must be numbers >= 0 (`math.inf` means never). A run fails after 1,000,000 trace
+  rows at one instant (a loop where nothing takes time), and warns when it ends in a deadlock.
+
 `examples/` has an M/M/1, a clinic (priorities, shifts, breakdowns), and an assembly line (batching,
 fork and join, gates). `examples/dogfood/` has five larger models, each with its problem statement
 and the expected numbers written before it was run: a factory line, a hospital emergency department,
