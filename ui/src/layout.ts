@@ -48,7 +48,9 @@ export function counters(state: State, graph: Graph): Record<string, Counts> {
         const pool = state.pools[p]
         if (!pool) continue
         c.total += pool.capacity
-        for (const e of Object.values(pool.busy)) if (mine.has(String(e))) c.busy++
+        // A Seize sends the entity on after the grant, so its holder sits downstream: count units held, not holders here.
+        if (b.type === 'Seize') c.busy += Object.keys(pool.busy).length
+        else for (const e of Object.values(pool.busy)) if (mine.has(String(e))) c.busy++
       }
     }
     if (b.id in state.gates) c.open = state.gates[b.id]

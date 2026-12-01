@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import assembly from './__fixtures__/assembly.json'
+import clinic from './__fixtures__/clinic.json'
 import { counters, layout } from './layout'
 import type { State } from './replay'
 
@@ -52,4 +53,15 @@ test('counters at row 4999 match counts computed from where', () => {
   }
   expect(seen).toBeGreaterThan(0)
   expect(Object.values(c).some((x) => x.busy)).toBe(true)
+})
+
+test('counters on the clinic at row 1199: Seize counts held units, Service counts its own holders', () => {
+  const s = clinic.states[2] as unknown as State
+  expect(s.seq).toBe(1199)
+  const c = counters(s, clinic.meta.graph)
+  // Fixed numbers read from the trace: entities 85 and 87 wait in take_xray; 86 holds the xray and a doctor
+  // and sits in scan_read; 89 holds the other doctor in consult.
+  expect(c.take_xray).toMatchObject({ contents: 2, busy: 1, total: 1 })
+  expect(c.consult).toMatchObject({ contents: 2, busy: 1, total: 2 })
+  expect(c.scan_read).toMatchObject({ contents: 1, busy: 1, total: 2 })
 })

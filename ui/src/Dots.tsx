@@ -33,6 +33,7 @@ export function Dots({ positions, state, glides, onClickEntity }: { positions: L
       if (c.height !== Math.round(height * dpr)) c.height = Math.round(height * dpr)
       ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * tx, dpr * ty)
       ctx.clearRect(-tx / zoom, -ty / zoom, width / zoom, height / zoom)
+      // ponytail: placeDots runs every frame and scans lay.edges per glide (O(glides x edges)); index edges by from/to, or recompute only on state change, if frames drop on big models
       dots.current = placeDots(positions, state, glides, performance.now())
       ctx.fillStyle = '#2563eb'
       ctx.beginPath()
