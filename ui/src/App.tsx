@@ -88,7 +88,7 @@ export default function App() {
           )}
         </div>
         <div className="side">
-          <Charts rep={rep} end={meta.end} t={view.t} />
+          <Charts rep={rep} end={meta.end} t={view.t} state={view.state} />
           {eid !== null && <EntityPanel rep={rep} eid={eid} onClose={() => setEid(null)} />}
         </div>
       </div>

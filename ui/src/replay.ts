@@ -9,6 +9,7 @@ export interface State {
   seq: number
   where: Record<string, Where>
   blocked: Record<string, string | null>
+  out: Record<string, number>
   pools: Record<string, Pool>
   vars: Record<string, any>
   gates: Record<string, boolean>
@@ -16,7 +17,7 @@ export interface State {
 
 export function newState(meta: any): State {
   const g = meta.graph
-  const s: State = { t: 0, seq: -1, where: {}, blocked: {}, pools: {}, vars: {}, gates: {} }
+  const s: State = { t: 0, seq: -1, where: {}, blocked: {}, out: {}, pools: {}, vars: {}, gates: {} }
   for (const p of g.pools ?? []) s.pools[p.id] = { busy: {}, failed: [], capacity: p.size }
   for (const v of g.vars ?? []) s.vars[v.name] = v.initial
   for (const b of g.blocks) if ('gate' in b) s.gates[b.id] = b.gate.open
@@ -44,6 +45,7 @@ export function applyRow(s: State, r: Row): void {
     case 'destroy':
     case 'drop':
       delete s.where[k]
+      if (b !== null) s.out[b] = (s.out[b] ?? 0) + 1
       delete s.blocked[k]
       break
     case 'block':

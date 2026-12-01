@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { getSeries } from './api'
-import { upTo, type Series } from './charts.ts'
+import { liveValues, upToLive, type Series } from './charts.ts'
+import type { State } from './replay'
 
 interface Group { title: string; names: string[]; series: Series }
 
@@ -13,7 +14,7 @@ function toGroup(title: string, o: Record<string, number[]> | undefined, t: numb
   return names.length ? { title, names, series: { t, y: names.map((n) => o![n]) } } : null
 }
 
-function Plot({ g, t, end }: { g: Group; t: number; end: number }) {
+function Plot({ g, t, end, state }: { g: Group; t: number; end: number; state: State | null }) {
   const host = useRef<HTMLDivElement>(null)
   const plot = useRef<uPlot | null>(null)
   const cur = useRef(t)
@@ -50,9 +51,9 @@ function Plot({ g, t, end }: { g: Group; t: number; end: number }) {
   }, [g, end])
   useEffect(() => {
     cur.current = t
-    const s = upTo(g.series, t)
+    const s = upToLive(g.series, t, state ? liveValues(g.title, g.names, state) : null)
     plot.current?.setData([s.t, ...s.y] as uPlot.AlignedData)
-  }, [g, t])
+  }, [g, t, state])
   return (
     <div className="plot">
       <h4>{g.title}: {g.names.join(', ')}</h4>
@@ -62,7 +63,7 @@ function Plot({ g, t, end }: { g: Group; t: number; end: number }) {
 }
 
 // One fetch per rep for the whole run; drawn only up to the playhead.
-export function Charts({ rep, end, t }: { rep: number; end: number; t: number }) {
+export function Charts({ rep, end, t, state }: { rep: number; end: number; t: number; state: State | null }) {
   const [groups, setGroups] = useState<Group[]>([])
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
@@ -81,7 +82,7 @@ export function Charts({ rep, end, t }: { rep: number; end: number; t: number })
   return (
     <>
       {err && <div className="err">charts: {err}</div>}
-      {groups.map((g) => <Plot key={g.title} g={g} t={t} end={end} />)}
+      {groups.map((g) => <Plot key={g.title} g={g} t={t} end={end} state={state} />)}
     </>
   )
 }

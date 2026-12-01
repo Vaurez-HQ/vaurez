@@ -17,7 +17,7 @@ export class Player {
   t = 0
   speed = 1
   playing = false
-  state: State = { t: 0, seq: -1, where: {}, blocked: {}, pools: {}, vars: {}, gates: {} }
+  state: State = { t: 0, seq: -1, where: {}, blocked: {}, out: {}, pools: {}, vars: {}, gates: {} }
   error: Error | null = null // set when a pull or seek fails; clear it to resume
   end: number
   private source: Source

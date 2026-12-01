@@ -74,3 +74,14 @@ def test_index_end_is_until(clinic):
 def test_empty_rep_raises(clinic):
     with pytest.raises(KeyError, match="rep 7 has no rows"):
         Index(clinic, rep=7)
+
+
+def test_state_out_matches_series_out(hospital):
+    from vz.serve.series import series
+    from vz.serve.state import Index, apply, new_state
+    idx = Index(hospital, 0)
+    s = new_state(idx.meta)
+    for r in idx.rows:
+        apply(s, r)
+    last = series(hospital, 0, 0, idx.end, 2)["out"]
+    assert s["out"] == {b: v[-1] for b, v in last.items()} and s["out"]

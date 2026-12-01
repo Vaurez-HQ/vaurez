@@ -15,7 +15,7 @@ def reps(table) -> list[int]:
 def new_state(meta: dict) -> dict:
     g = meta["graph"]
     return {
-        "t": 0.0, "seq": -1, "where": {}, "blocked": {},
+        "t": 0.0, "seq": -1, "where": {}, "blocked": {}, "out": {},
         "pools": {p["id"]: {"busy": {}, "failed": [], "capacity": p["size"]} for p in g.get("pools", [])},
         "vars": {v["name"]: v["initial"] for v in g.get("vars", [])},
         "gates": {b["id"]: b["gate"]["open"] for b in g["blocks"] if "gate" in b},
@@ -36,6 +36,8 @@ def apply(state: dict, row: Row) -> None:
         where[k] = b
     elif kind in ("destroy", "drop"):
         where.pop(k, None)
+        if b is not None:  # cumulative per block, the "out" series of /api/series
+            state["out"][b] = state["out"].get(b, 0) + 1
         state["blocked"].pop(k, None)
     elif kind == "block":
         state["blocked"][k] = b
