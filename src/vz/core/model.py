@@ -10,7 +10,7 @@ from vz.core import trace
 from vz.core.callables import call
 from vz.core.entity import Entity
 from vz.core.errors import SimError
-from vz.core.ports import InPort, OutPort
+from vz.core.ports import InPort, OutPort, drain
 from vz.resources.dispatch import Dispatcher
 from vz.resources.pool import ResourcePool
 
@@ -106,9 +106,13 @@ class Model:
         self.record("custom", entity, block, data=data)
 
     def signal(self):
-        """Re-evaluate every Hold and Wait condition now. Conditions are never polled."""
+        """Re-evaluate every Hold and Wait condition, and every offer a block's `accept` refused,
+        now. Conditions are never polled; a refused offer is otherwise re-checked only when its
+        block frees space."""
         for b in self.blocks.values():
             b._signal()
+        for b in self.blocks.values():
+            drain(b)
 
     def new_entity(self, factory, block):
         e = call(factory, 0, rng=self.rng)

@@ -105,7 +105,6 @@ def test_accept_that_flips_per_call_keeps_invariants():
     m.run(200)  # invariants via conftest
 
 
-@pytest.mark.xfail(strict=True, reason="D04: a refused offer is re-checked only when the block frees space")
 def test_refused_offer_is_rechecked_at_signal():
     ok = {"v": False}
     m = line(Source("s", 1, limit=3), Delay("d", 1, accept=lambda e, b: ok["v"]), Sink("k"))
