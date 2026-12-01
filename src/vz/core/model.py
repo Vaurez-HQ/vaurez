@@ -163,9 +163,11 @@ class Model:
                 if p.target is None:
                     raise SimError(f"{b.id}.{p.name} is not connected")
             for opt in getattr(b, "options", ()):
-                for pool in opt:
+                for pool, qty in opt.items():
                     if self.pools.get(pool.id) is not pool:
                         raise SimError(f"{b.id}: pool {pool.id!r} was not added to this model")
+                    if qty > pool.size:
+                        raise SimError(f"{b.id}: asks for {qty} units of {pool.id!r}, which never has more than {pool.size}")
 
     def run(self, until, replications=1, warmup=0.0) -> "RunResult":
         if not 0 <= warmup < until:
@@ -188,10 +190,32 @@ class Model:
                 v._reset()
             for x in (*self.pools.values(), *self.blocks.values()):
                 x._start()
-            self.env.run(until=until)
+            try:
+                self.env.run(until=until)
+            except Exception as ex:
+                _locate(ex, self)
+                raise
         meta = {"version": version("vz"), "seed": self.seed, "until": until, "warmup": float(warmup),
                 "replications": replications, "graph": self.graph()}
         return RunResult(self._rec.table(meta))
+
+
+def _locate(ex, model):
+    """Note on `ex` which block (or pool) it came from and when. SimPy re-raises a copy of a process's
+    exception, so the original traceback is on __cause__; the innermost frame whose `self` is (or
+    has a .block that is) a Block or pool names the place. Costs nothing until something fails."""
+    from vz.core.block import Block
+    where = None
+    for e in (ex, ex.__cause__):
+        tb = getattr(e, "__traceback__", None)
+        while tb is not None:
+            obj = tb.tb_frame.f_locals.get("self")
+            obj = obj if isinstance(obj, (Block, ResourcePool)) else getattr(obj, "block", None)
+            if isinstance(obj, (Block, ResourcePool)):
+                where = obj
+            tb = tb.tb_next
+    place = f"block {where.id!r}" if isinstance(where, Block) else f"pool {where.id!r}" if where else "the model"
+    ex.add_note(f"vz: raised in {place} at t={model.env.now} (replication {model.rep})")
 
 
 class RunResult:

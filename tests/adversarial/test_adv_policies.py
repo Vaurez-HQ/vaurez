@@ -41,7 +41,6 @@ def test_discipline_mutating_queue_contents_is_refused():
         m.run(50)
 
 
-@pytest.mark.xfail(strict=True, reason="D06: a user callable's exception carries no block id or time")
 def test_raising_callable_names_block_and_time():
     m = line(Source("s", 1, limit=5), Queue("q", discipline=lambda es, q: 1 / 0), Delay("d", 3, capacity=1), Sink("k"))
     with pytest.raises(ZeroDivisionError) as ei:
@@ -117,7 +116,6 @@ def test_refused_offer_is_rechecked_at_signal():
     assert r.stats[("block", "k", "entries")].mean == 3
 
 
-@pytest.mark.xfail(strict=True, reason="D07: a non-number priority fails deep in the dispatcher sort")
 def test_non_number_priority_is_a_clear_error():
     m = Model()
     p = m.add(ResourcePool("p", 1))

@@ -75,7 +75,6 @@ def test_alternatives_that_all_share_one_pool():
     assert m.run(100).stats[("block", "k", "entries")].mean == 20
 
 
-@pytest.mark.xfail(strict=True, reason="D08: asking for more units than the pool ever has waits forever, silently")
 def test_quantity_above_pool_size_is_refused():
     m = Model()
     p = m.add(ResourcePool("p", 2))

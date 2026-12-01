@@ -39,14 +39,38 @@ class Custom(Block):
 
     def _run(self, entity, port):
         me = self.env.active_process
+        gen = self.process(self, entity, port)
+        if not hasattr(gen, "__next__"):
+            raise SimError(f"{self.id}: process returned {gen!r}; it must be a generator function (use yield)")
         try:
-            yield from self.process(self, entity, port)
+            yield from self._drive(gen)
         except simpy.Interrupt as i:
             if i.cause != "removed":
                 raise
         finally:
             if self._procs.get(entity) is me:
                 del self._procs[entity]
+
+    def _drive(self, gen):
+        """`yield from gen`, refusing a yielded value that is not a SimPy event (SimPy would fail the
+        process with no block named)."""
+        send = getattr(gen, "send", None) or (lambda v: next(gen))
+        throw = getattr(gen, "throw", None)
+        value = None
+        while True:
+            try:
+                ev = send(value)
+            except StopIteration:
+                return
+            if not isinstance(ev, simpy.events.Event):
+                raise SimError(f"{self.id}: the process yielded {ev!r}, not an event; yield "
+                               f"block.env.timeout(..), block.send(..), or block.request(..)")
+            try:
+                value, send = (yield ev), getattr(gen, "send", None) or (lambda v: next(gen))
+            except BaseException as x:  # Interrupt, or the event failed: hand it to the user's process
+                if throw is None:
+                    raise
+                value, send = x, throw
 
     def _removing(self, entity):
         self.model._dispatch.cancel(entity)
@@ -73,6 +97,8 @@ class Custom(Block):
             for pool in opt:
                 if self.model.pools.get(pool.id) is not pool:
                     raise SimError(f"{self.id}: pool {pool.id!r} was not added to this model")
+                if opt[pool] > pool.size:
+                    raise SimError(f"{self.id}: asks for {opt[pool]} units of {pool.id!r}, which never has more than {pool.size}")
         return self.model._dispatch.request(entity, self, options, priority, preempt,
                                             where=check_where(where, options, self.id))
 

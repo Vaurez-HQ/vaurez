@@ -154,7 +154,6 @@ def test_custom_process_that_never_sends_keeps_the_entity():
     assert r.stats[("block", "k", "entries")].mean == 0
 
 
-@pytest.mark.xfail(strict=True, reason="D19: a process that is not a generator fails with a cryptic TypeError")
 @pytest.mark.parametrize("proc", [lambda b, e, p: None, lambda b, e, p: iter([5])])
 def test_bad_custom_process_is_a_clear_error(proc):
     with pytest.raises(SimError, match="c: "):

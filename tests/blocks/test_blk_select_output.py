@@ -188,5 +188,5 @@ def test_three_way_probs_use_cumulative_bounds():
 
 
 def test_choose_error_message_names_the_valid_range():
-    with pytest.raises(SimError, match=r"choose returned 5, expected 0\.\.2$"):
+    with pytest.raises(SimError, match=r"choose returned 5, expected 0\.\.2"):
         fan(SelectOutput("s", choose=lambda e, b: 5, n=3)).run(until=10)
