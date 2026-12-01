@@ -1,3 +1,89 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { getMeta, getState, RowStream } from './api'
+import { Charts } from './Charts.tsx'
+import { Controls } from './Controls'
+import { Dots } from './Dots'
+import { EntityPanel } from './EntityPanel'
+import { Flowchart } from './Flowchart'
+import type { Graph, Layout } from './layout'
+import { GLIDE_MS, Player, type Glide } from './player'
+
+interface Meta { graph: Graph; reps: number[]; end: number }
+
 export default function App() {
-  return <h1>vz replay</h1>
+  const [meta, setMeta] = useState<Meta | null>(null)
+  const [loadErr, setLoadErr] = useState<string | null>(null)
+  const [rep, setRep] = useState(0)
+  const [lay, setLay] = useState<Layout | null>(null)
+  const [eid, setEid] = useState<number | null>(null)
+  const player = useRef<Player | null>(null)
+  const [, setVer] = useState(0) // one bump per frame
+  const [view, setView] = useState({ t: 0, state: null as Player['state'] | null, glides: [] as Glide[] })
+  const glides = useRef<Glide[]>([])
+
+  useEffect(() => {
+    getMeta().then((m) => { setMeta({ graph: m.meta.graph, reps: m.reps, end: m.end }); setRep(m.reps[0]) }, (e: Error) => setLoadErr(e.message))
+  }, [])
+
+  // One player and one rAF loop per rep.
+  useEffect(() => {
+    if (!meta) return
+    const stream = new RowStream(rep)
+    const p = new Player({ state: (t) => getState(rep, t), pull: (a, n) => stream.pull(a, n) }, meta.end)
+    player.current = p
+    glides.current = []
+    let live = true
+    let id = 0
+    let last = performance.now()
+    const frame = (now: number) => {
+      if (!live) return
+      glides.current = glides.current.concat(p.tick(Math.max(0, now - last) / 1000, now)).filter((g) => now - g.startedWall < GLIDE_MS)
+      last = now
+      setView({ t: p.t, state: { ...p.state }, glides: glides.current })
+      setVer((v) => v + 1)
+      id = requestAnimationFrame(frame)
+    }
+    p.seek(0).then(() => {
+      if (!live) return
+      last = performance.now()
+      id = requestAnimationFrame(frame)
+    })
+    return () => { live = false; cancelAnimationFrame(id); stream.close() }
+  }, [meta, rep])
+
+  const p = player.current
+  const play = () => {
+    if (!p) return
+    if (p.playing) p.playing = false
+    else if (p.t >= p.end) p.seek(0).then(() => { p.playing = true })
+    else p.playing = true
+  }
+  const retry = () => { if (p) { p.error = null; void p.seek(p.t) } }
+  const onEntity = useCallback((e: number) => setEid(e), [])
+  const pickRep = (r: number) => { setEid(null); setRep(r) }
+
+  if (loadErr) return <div className="err">{loadErr}</div>
+  if (!meta) return <div>loading</div>
+  return (
+    <div className="app">
+      <Controls
+        playing={p?.playing ?? false} speed={p?.speed ?? 1} t={view.t} end={meta.end} reps={meta.reps} rep={rep}
+        onPlay={play} onSpeed={(s) => { if (p) p.speed = s }} onSeek={(t) => void p?.seek(t)} onRep={pickRep}
+      />
+      {p?.error && <div className="err">{p.error.message}<button onClick={retry}>Retry</button></div>}
+      <div className="main">
+        <div className="chart">
+          {view.state && (
+            <Flowchart graph={meta.graph} state={view.state} onReady={setLay}>
+              {lay && <Dots positions={lay} state={view.state} glides={view.glides} onClickEntity={onEntity} />}
+            </Flowchart>
+          )}
+        </div>
+        <div className="side">
+          <Charts rep={rep} end={meta.end} t={view.t} />
+          {eid !== null && <EntityPanel rep={rep} eid={eid} onClose={() => setEid(null)} />}
+        </div>
+      </div>
+    </div>
+  )
 }
