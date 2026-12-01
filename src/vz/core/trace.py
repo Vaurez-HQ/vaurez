@@ -35,6 +35,17 @@ def dumps(obj) -> str:
     return json.dumps(obj, sort_keys=True, default=_jsonable)
 
 
+def _strict(data, kind, where) -> str:
+    """Row data is strict JSON (numbers, strings, bools, None, lists, dicts; no NaN or inf), so a trace
+    reads the same in any language and two runs of a seed are byte-identical."""
+    try:
+        return json.dumps(data, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        from vz.core.errors import SimError
+        raise SimError(f"{where or 'model'}: {kind} row data {data!r} is not strict JSON ({e}); use numbers, "
+                       f"strings, bools, None, lists, and dicts, with no NaN or infinity") from None
+
+
 class Recorder:
     def __init__(self):
         self.rows = []
@@ -43,7 +54,7 @@ class Recorder:
         if kind not in KINDS:
             raise ValueError(f"unknown trace kind {kind!r}")
         self.rows.append((rep, seq, t, kind, entity, block, port, resource, unit,
-                          None if data is None else dumps(data)))
+                          None if data is None else _strict(data, kind, block or resource)))
 
     def table(self, meta: dict) -> pa.Table:
         cols = list(zip(*self.rows)) if self.rows else [()] * len(SCHEMA)

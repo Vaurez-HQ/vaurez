@@ -93,23 +93,18 @@ def run_with_tag(value):
     return m.run(5)
 
 
-@pytest.mark.xfail(strict=True, reason="D12: non-JSON values are stored by repr, with memory addresses")
 def test_non_json_attr_value_is_refused():
     with pytest.raises(SimError, match="tag"):
         run_with_tag(object())
 
 
-@pytest.mark.xfail(strict=True, reason="D13: NaN and Infinity are written as bare tokens, which is not JSON")
 @pytest.mark.parametrize("value", [math.nan, math.inf])
-def test_trace_data_is_strict_json(value):
-    def strict(s):
-        raise ValueError(f"non-JSON constant {s}")
-    for d in run_with_tag(value).trace.column("data").to_pylist():
-        if d is not None:
-            json.loads(d, parse_constant=strict)
+def test_non_finite_attr_value_is_refused(value):
+    """Row data is strict JSON (decision 3), so NaN and inf are refused, not written as bare tokens."""
+    with pytest.raises(SimError, match="not strict JSON"):
+        run_with_tag(value)
 
 
-@pytest.mark.xfail(strict=True, reason="D13: a var accepts NaN")
 def test_var_refuses_nan():
     m = Model()
     v = m.var("x")

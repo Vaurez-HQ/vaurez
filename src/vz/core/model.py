@@ -47,8 +47,8 @@ class Var:
 
 
 def _number(name, v):
-    if not isinstance(v, numbers.Real) or isinstance(v, bool):
-        raise TypeError(f"var {name!r}: value must be a number, got {v!r}")
+    if not isinstance(v, numbers.Real) or isinstance(v, bool) or v != v:
+        raise TypeError(f"var {name!r}: value must be a number (not NaN), got {v!r}")
     return v
 
 
