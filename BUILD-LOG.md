@@ -31,3 +31,4 @@ What was done when, newest last. One entry per working block: date and time (IST
 - **18:10** AGENTS.md added: repo guide for coding agents, including the rule to keep this log.
 - **19:15** Third overnight-scale hypothesis run: 5000 passing, 0 failing in 60 min (`docs/adversarial/hypothesis-run-3.txt`). Part D closed; branch `adversarial` ready for review.
 - **21:26** PR #7 merged: Part D (adversarial testing, fix round D, BUILD-LOG, AGENTS.md) on main. Performance plan stays parked.
+- **22:25** Replay UI design discussion: visual proof for buyers; chunked loading around the playhead with snapshots; React Flow blocks plus a canvas dot layer (approach C). Draft spec `docs/superpowers/specs/2026-12-01-replay-ui-design.md` on branch `replay-ui`.
