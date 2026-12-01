@@ -141,7 +141,6 @@ def test_hold_condition_that_raises_surfaces_at_setup():
         m.run(10)
 
 
-@pytest.mark.xfail(strict=True, reason="D01 (NaN) and D02 (negative, None, str): sampled times are not checked")
 @pytest.mark.parametrize("value", [math.nan, -1.0, None, "2"])
 def test_bad_sampled_delay_is_a_clear_error(value):
     m = line(Source("s", 1, limit=3), Delay("d", lambda e, t: value), Sink("k"))
@@ -149,7 +148,6 @@ def test_bad_sampled_delay_is_a_clear_error(value):
         m.run(20)
 
 
-@pytest.mark.xfail(strict=True, reason="D01: a NaN interarrival silently stops all arrivals")
 def test_nan_interarrival_is_a_clear_error():
     m = line(Source("s", lambda e, t: math.nan, limit=3), Sink("k"))
     with pytest.raises(SimError, match="s: "):
@@ -161,3 +159,14 @@ def test_infinite_delay_holds_forever():
     r = line(Source("s", 1, limit=3), Delay("d", math.inf), Sink("k")).run(20)
     assert r.stats[("block", "d", "entries")].mean == 3
     assert r.stats[("block", "k", "entries")].mean == 0
+
+
+def test_invariants_reject_nan_time():
+    import pyarrow as pa
+
+    from vz.invariants import InvariantError, check
+    t = line(Source("s", 1, limit=1), Sink("k")).run(5).trace
+    times = t.column("t").to_pylist()
+    times[-1] = math.nan
+    with pytest.raises(InvariantError, match="NaN"):
+        check(t.set_column(t.schema.get_field_index("t"), t.schema.field("t"), pa.array(times)))

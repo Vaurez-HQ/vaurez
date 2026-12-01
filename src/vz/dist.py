@@ -4,6 +4,7 @@ import math
 import numbers
 
 from vz.core.callables import takes_rng
+from vz.core.errors import SimError
 
 
 class Dist:
@@ -58,18 +59,34 @@ def empirical(values):
     return Dist("empirical", lambda rng, vs: rng.choice(vs), tuple(values))
 
 
-def as_sampler(spec):
-    """number | Dist | callable(entity, t) or callable(entity, t, rng) -> sampler(model, entity) -> float."""
+def _bad_time(v) -> bool:
+    return isinstance(v, bool) or not isinstance(v, numbers.Real) or not v >= 0  # `not >=` also catches NaN
+
+
+def as_sampler(spec, id="?"):
+    """number | Dist | callable(entity, t) or callable(entity, t, rng) -> sampler(model, entity) -> float.
+    Every time must be a number >= 0 (inf allowed); `id` names the block or pool in the error."""
     if isinstance(spec, numbers.Real):
+        if _bad_time(spec):
+            raise ValueError(f"{id}: time {spec!r} must be a number >= 0")
         v = float(spec)
         return lambda model, entity: v
     if isinstance(spec, Dist):
-        return lambda model, entity: spec.sample(model.rng)
-    if callable(spec):
+        f = lambda model, entity: spec.sample(model.rng)
+    elif callable(spec):
         if takes_rng(spec, 2):
-            return lambda model, entity: spec(entity, model.now, model.rng)
-        return lambda model, entity: spec(entity, model.now)
-    raise TypeError(f"expected a number, Dist, or callable(entity, t), got {spec!r}")
+            f = lambda model, entity: spec(entity, model.now, model.rng)
+        else:
+            f = lambda model, entity: spec(entity, model.now)
+    else:
+        raise TypeError(f"expected a number, Dist, or callable(entity, t), got {spec!r}")
+
+    def checked(model, entity):
+        v = f(model, entity)
+        if _bad_time(v):
+            raise SimError(f"{id}: {spec!r} gave the time {v!r} at t={model.now}; a time must be a number >= 0")
+        return v
+    return checked
 
 
 class rate_schedule:

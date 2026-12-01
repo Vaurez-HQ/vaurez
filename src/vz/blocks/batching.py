@@ -23,7 +23,7 @@ class Batch(Block):
             raise ValueError(f"{id}: size must be an int >= 1")
         super().__init__(id, **kw)
         self.size, self.close, self.timeout = size, close, timeout
-        self._t = None if timeout is None else as_sampler(timeout)
+        self._t = None if timeout is None else as_sampler(timeout, id)
         self.permanent, self.entity, self.on_batch = permanent, entity, on_batch
         self.inp = self._in("inp")
         self.out = self._out("out")

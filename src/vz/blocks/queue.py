@@ -28,7 +28,7 @@ class Queue(Block):
         self.discipline = discipline
         self.priority = priority
         self.timeout = timeout
-        self._patience = None if timeout is None else as_sampler(timeout)
+        self._patience = None if timeout is None else as_sampler(timeout, id)
         self.on_at_head = on_at_head
         self.inp = self._in("inp")
         self.out = self._out("out")

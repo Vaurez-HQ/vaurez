@@ -14,7 +14,7 @@ class Source(Block):
     def __init__(self, id, interarrival, *, entity=Entity, limit=None, **kw):
         super().__init__(id, **kw)
         self.interarrival = interarrival
-        self._ia = as_sampler(interarrival)
+        self._ia = as_sampler(interarrival, id)
         self.entity = entity
         self.limit = limit
         self.out = self._out("out")
@@ -65,7 +65,7 @@ class Delay(Block):
     def __init__(self, id, delay, **kw):
         super().__init__(id, **kw)
         self.delay = delay
-        self._d = as_sampler(delay)
+        self._d = as_sampler(delay, id)
         self.inp = self._in("inp")
         self.out = self._out("out")
 
