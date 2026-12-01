@@ -18,7 +18,7 @@ def line(*blocks):
     return m
 
 
-def finishes(code, seconds=5):
+def finishes(code, seconds=60):
     """Run `code` in a fresh interpreter; True if it ends in time, with its output."""
     try:
         p = subprocess.run([sys.executable, "-c", textwrap.dedent(code)], capture_output=True, text=True,
@@ -28,7 +28,6 @@ def finishes(code, seconds=5):
         return False, ""
 
 
-@pytest.mark.xfail(strict=True, reason="D03: a zero-time cycle loops forever at one t with no diagnostic")
 def test_zero_time_cycle_is_detected():
     done, out = finishes("""
         from vz import Model
@@ -42,7 +41,6 @@ def test_zero_time_cycle_is_detected():
     assert done and "SimError" in out
 
 
-@pytest.mark.xfail(strict=True, reason="D03: an unlimited zero interarrival never advances time")
 def test_zero_interarrival_without_limit_is_detected():
     done, out = finishes("""
         from vz import Model

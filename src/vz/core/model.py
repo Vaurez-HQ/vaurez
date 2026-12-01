@@ -1,6 +1,7 @@
 """Model: holds blocks and connections, runs replications, produces a trace."""
 import numbers
 import random
+from collections import Counter
 from functools import cached_property
 from importlib.metadata import version
 
@@ -13,6 +14,9 @@ from vz.core.errors import SimError
 from vz.core.ports import InPort, OutPort, drain
 from vz.resources.dispatch import Dispatcher
 from vz.resources.pool import ResourcePool
+
+
+ZERO_TIME_LIMIT = 1_000_000  # trace rows at one t before a run is called a zero-time loop
 
 
 class Var:
@@ -93,7 +97,14 @@ class Model:
 
     def record(self, kind, entity=None, block=None, port=None, resource=None, unit=None, data=None):
         self._seq += 1
-        self._rec.add(self.rep, self._seq, self.env.now, kind,
+        now = self.env.now
+        if now != self._t0:
+            self._t0, self._n0 = now, 0
+        else:
+            self._n0 += 1
+            if self._n0 >= ZERO_TIME_LIMIT:
+                self._zero_time_loop()
+        self._rec.add(self.rep, self._seq, now, kind,
                       None if entity is None else entity.id,
                       None if block is None else block.id,
                       None if port is None else port.name,
@@ -126,6 +137,13 @@ class Model:
         e._model = self
         return e
 
+    def _zero_time_loop(self):
+        recent = Counter(r[5] for r in self._rec.rows[-10_000:] if r[5] is not None)
+        top = ", ".join(f"{b} ({n})" for b, n in recent.most_common(3))
+        raise SimError(f"{ZERO_TIME_LIMIT:,} trace rows at t={self.env.now} without time advancing: is there a "
+                       f"loop where nothing takes time (zero delays, a zero interarrival without a limit)? "
+                       f"Busiest blocks in the last rows: {top or 'none'}")
+
     def graph(self) -> dict:
         return {
             "blocks": [{"id": b.id, "type": type(b).__name__, **b.params()} for b in self.blocks.values()],
@@ -157,6 +175,7 @@ class Model:
         for rep in range(replications):
             self.rep = rep
             self.env = simpy.Environment()
+            self._t0, self._n0 = 0.0, 0
             self.rng = random.Random(f"{self.seed}:{rep}")
             self._seq = -1
             self._next_id = 0
