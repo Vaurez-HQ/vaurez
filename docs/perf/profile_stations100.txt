@@ -1,0 +1,24 @@
+         97916029 function calls (97916027 primitive calls) in 15.289 seconds
+
+   Ordered by: internal time
+   List reduced from 320 to 15 due to restriction <15>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+ 17887872    7.107    0.000    9.624    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:112(_find)
+    48001    2.001    0.000   13.840    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:90(run)
+    96080    1.294    0.000    2.123    0.000 {built-in method builtins.sorted}
+ 17912241    1.010    0.000    1.010    0.000 {method 'items' of 'dict' objects}
+ 17959710    0.837    0.000    0.837    0.000 {built-in method builtins.len}
+ 20737200    0.828    0.000    0.828    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:100(<lambda>)
+ 17887872    0.670    0.000    0.670    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/pool.py:22(available)
+    24169    0.082    0.000    0.142    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/entity.py:40(traced_values)
+   144181    0.080    0.000   15.080    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:388(_resume)
+    95743    0.079    0.000   14.332    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/blocks/resource_blocks.py:162(_serve)
+   191845    0.078    0.000    0.240    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/model.py:94(record)
+    48001    0.072    0.000    0.300    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:89(transfer)
+   168014    0.071    0.000   15.189    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:182(step)
+   191845    0.055    0.000    0.151    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:42(add)
+    48001    0.053    0.000    0.427    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:38(offer)
+
+
+
