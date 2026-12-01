@@ -98,9 +98,11 @@ def transfer(entity, src, dst, enter_data=None, exit_data=None, sblock=None):
     model.record("enter", entity, dblock, dst, data=enter_data)
     if sblock.on_exit:
         sblock.on_exit(entity, sblock)
-    if dblock.on_enter:
+    # a hook may have removed it already (remove() is allowed from any hook)
+    if dblock.on_enter and entity.block is dblock:
         dblock.on_enter(entity, dblock)
-    dblock._entered(entity, dst)
+    if entity.block is dblock:
+        dblock._entered(entity, dst)
     sblock._space_freed()
 
 

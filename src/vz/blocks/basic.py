@@ -89,4 +89,6 @@ class Delay(Block):
             self._procs.pop(entity, None)
 
     def _removing(self, entity):
-        self._procs.pop(entity).interrupt()
+        p = self._procs.pop(entity, None)  # none yet if removed from on_enter
+        if p is not None and p is not self.env.active_process:  # an on_blocked hook runs inside it
+            p.interrupt()

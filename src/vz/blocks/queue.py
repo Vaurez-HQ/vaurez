@@ -111,6 +111,8 @@ class Queue(Block):
                 self._head = e
                 if self.on_at_head:
                     self.on_at_head(e, self)
+                    if e.block is not self or e in self._leaving:
+                        continue  # the hook removed it: pick again
             ev = self.out.send(e)
             while not ev.triggered:
                 self._wake = self.env.event()

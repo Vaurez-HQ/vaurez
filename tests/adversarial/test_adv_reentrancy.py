@@ -16,7 +16,6 @@ def lost(r):
     return r.stats[("system", "", "dropped")].mean
 
 
-@pytest.mark.xfail(strict=True, reason="D05: remove() from on_enter crashes (KeyError, list.remove, self-interrupt)")
 @pytest.mark.parametrize("make", ["delay", "select", "service", "hold"])
 def test_remove_from_on_enter(make):
     m = Model()
@@ -34,7 +33,6 @@ def test_remove_from_on_enter_of_a_queue():
     assert lost(r) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="D05: on_exit removing the entity from the block it just entered crashes")
 def test_remove_downstream_from_on_exit():
     m = Model()
     s, a, b, k = chain(m, Source("s", 1, limit=3), Delay("a", 1), Delay("b", 2), Sink("k"))
@@ -42,13 +40,11 @@ def test_remove_downstream_from_on_exit():
     assert lost(m.run(20)) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="D05: on_at_head removing the head crashes the queue pump")
 def test_remove_from_on_at_head():
     r = chain_run(Source("s", 1, limit=3), Queue("q", on_at_head=remove_self), Delay("d", 2, capacity=1), Sink("k"))
     assert lost(r) == 3
 
 
-@pytest.mark.xfail(strict=True, reason="D05: on_blocked removing the blocked entity interrupts its own process")
 def test_remove_from_on_blocked():
     m = Model()
     s, d, d2, k = chain(m, Source("s", 1, limit=3), Delay("d", 1), Delay("d2", 5, capacity=1), Sink("k"))
