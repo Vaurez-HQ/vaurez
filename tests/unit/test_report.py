@@ -68,3 +68,74 @@ def test_pool_levels_golden():
     assert lv["busy"] == [(0.0, 0), (1.0, 1), (2.5, 0), (2.5, 1), (4.0, 0)]
     assert lv["capacity"] == [(0.0, 0), (0.0, 1)]
     assert lv["failed"] == [(0.0, 0)]
+
+
+def test_report_by_adds_grouped_tables(tmp_path):
+    from vz import Entity, Model, traced
+    from vz.blocks import Sink, Source
+    from vz.report import build_report
+
+    class Job(Entity):
+        kind = traced("a")
+
+    m = Model()
+    m.connect(m.add(Source("src", 1.0, limit=3, entity=lambda: Job(kind="z"))).out, m.add(Sink("k")).inp)
+    html = build_report(m.run(until=5).trace, by=["kind"])
+    assert "By kind" in html and "<td>z</td>" in html
+
+
+def test_report_has_a_chart_per_var_and_custom_fields():
+    from vz import Model
+    from vz.blocks import Custom
+    from vz.report import build_report
+    m = Model()
+    v = m.var("stock", 3)
+    c = m.add(Custom("c", None, inputs=0, outputs=0))
+
+    def tick(block):
+        yield block.env.timeout(1.0)
+        v.add(2)
+        block.model.emit({"n": 7}, block=block)
+
+    c.start = tick
+    html = build_report(m.run(until=5).trace)
+    assert "Var stock" in html and "Custom row fields" in html and "<td>c n</td>" in html
+
+
+# readable report (F10)
+
+def test_each_block_has_its_own_contents_figure_and_sinks_get_rate_charts(clinic_trace):
+    from vz.report import build_report
+    tbl = trace.read(clinic_trace)
+    html = build_report(tbl)
+    g = trace.meta(tbl)["graph"]
+    contents = html.split('<section id="contents">')[1].split("</section>")[0]
+    assert contents.count("plotly-graph-div") == len(g["blocks"])
+    for b in g["blocks"]:
+        assert f"Contents of {b['id']}" in contents
+    sinks = [b["id"] for b in g["blocks"] if b["type"] == "Sink"]
+    rates = html.split('<section id="output-rate">')[1].split("</section>")[0]
+    assert rates.count("plotly-graph-div") == len(sinks)
+    assert '<section id="diagram"><h2>' in html and "<svg" in html
+
+
+def test_folded_bins_average_over_days_and_replications():
+    from vz.report import folded
+    # level 2 on [0, 5), 0 on [5, 10), repeating: period 10, bins of 5
+    series = [(0.0, 2), (5.0, 0), (10.0, 2), (15.0, 0)]
+    assert folded([series, series], until=20, warm=0, period=10, bin=5) == [2.0, 0.0]
+    assert folded([series], until=20, warm=12, period=10, bin=5) == [2.0, 0.0]  # 12..15 and 15..20
+
+
+def test_layers_put_each_block_after_its_upstream():
+    from vz.report import layers
+    g = {"blocks": [{"id": x} for x in "abcd"],
+         "connections": [{"from": "a", "to": "b"}, {"from": "b", "to": "c"}, {"from": "c", "to": "b"},
+                         {"from": "a", "to": "d"}]}
+    assert layers(g) == {"a": 0, "b": 1, "d": 1, "c": 2}
+
+
+def test_report_period_folds_charts(clinic_trace):
+    from vz.report import build_report
+    html = build_report(trace.read(clinic_trace), period=100, bin=10)
+    assert "mean over periods" in html

@@ -1,0 +1,15 @@
+{"tool": "summarize", "rows": 1000000, "actual_rows": 979302, "run_s": 2.1, "wall_s": 1.2, "peak_rss_mb": 792.2}
+{"tool": "report", "rows": 1000000, "actual_rows": 979302, "run_s": 2.1, "wall_s": 5.2, "html_mb": 21.9, "peak_rss_mb": 1131.8}
+{"tool": "trace", "rows": 1000000, "actual_rows": 979302, "run_s": 2.2, "wall_s": 0.2, "peak_rss_mb": 480.6}
+{"tool": "summarize", "rows": 10000000, "actual_rows": 9748700, "run_s": 21.5, "wall_s": 13.7, "peak_rss_mb": 4767.9}
+{"tool": "report", "rows": 10000000, "actual_rows": 9748700, "run_s": 20.4, "wall_s": 58.4, "html_mb": 176.3, "peak_rss_mb": 4607.8}
+{"tool": "trace", "rows": 10000000, "actual_rows": 9748700, "run_s": 20.3, "wall_s": 1.9, "peak_rss_mb": 3877.2}
+| tool | rows | actual_rows | run_s | wall_s | peak_rss_mb | html_mb | error |
+|---|---|---|---|---|---|---|---|
+| summarize | 1,000,000 | 979,302 | 2.1 | 1.2 | 792 |  |  |
+| report | 1,000,000 | 979,302 | 2.1 | 5.2 | 1,132 | 21.9 |  |
+| trace | 1,000,000 | 979,302 | 2.2 | 0.2 | 481 |  |  |
+| summarize | 10,000,000 | 9,748,700 | 21.5 | 13.7 | 4,768 |  |  |
+| report | 10,000,000 | 9,748,700 | 20.4 | 58.4 | 4,608 | 176 |  |
+| trace | 10,000,000 | 9,748,700 | 20.3 | 1.9 | 3,877 |  |  |
+

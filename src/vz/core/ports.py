@@ -1,6 +1,7 @@
 """Ports and the offer/accept handshake. The ONLY place entities move between blocks."""
 from collections import deque
 
+from vz.core.callables import call
 from vz.core.entity import end
 from vz.core.errors import SimError
 
@@ -31,7 +32,7 @@ class OutPort:
 
 
 def admits(block, entity) -> bool:
-    return block.can_accept(entity) and (block.accept is None or bool(block.accept(entity, block)))
+    return block.can_accept(entity) and (block.accept is None or bool(call(block.accept, 2, entity, block, rng=block.model.rng)))
 
 
 def offer(entity, src, dst=None, _seen=None, enter_data=None, sblock=None, exit_data=None):
@@ -69,6 +70,7 @@ def lose(entity, src, at_block, at_port, data, sblock=None, exit_data=None):
     exit then drop (recorded at `at_block`)."""
     sblock = sblock or src.block
     model = sblock.model
+    sblock._handover(entity)
     if entity.held:
         raise SimError(f"{at_block.id}: dropped {entity!r} while it holds {entity.held}")
     if getattr(entity, "members", None):
@@ -88,6 +90,7 @@ def transfer(entity, src, dst, enter_data=None, exit_data=None, sblock=None):
     """Move entity across a connection. Records exit then enter back to back; hooks run after."""
     sblock = sblock or src.block
     dblock, model = dst.block, sblock.model
+    sblock._handover(entity)
     model.record("exit", entity, sblock, src, data=exit_data)
     sblock._remove(entity)
     dblock.contents.append(entity)
@@ -131,4 +134,4 @@ def withdraw(entity, src=None, resolve=False):
             if resolve:
                 ev.succeed(False)
             return True
-    return False
+    return False  # pragma: no cover (callers pass only the src their blocked offer came from)

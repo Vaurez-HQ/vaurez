@@ -1,0 +1,39 @@
+model factory until 50000: 852,511 rows, 3.78 s unprofiled, 4,430 ns per row, 27,793,331 Python calls profiled = 32.6 per row
+         27793331 function calls (27655445 primitive calls) in 9.857 seconds
+
+   Ordered by: internal time
+   List reduced from 321 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+  1026154    0.496    0.000    9.376    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:182(step)
+304594/304591    0.451    0.000    4.459    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/blocks/resource_blocks.py:162(_serve)
+   852511    0.421    0.000    1.313    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/model.py:94(record)
+   631730    0.417    0.000    7.989    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:388(_resume)
+198236/152275    0.338    0.000    2.460    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:89(transfer)
+  1026154    0.317    0.000    0.317    0.000 {built-in method _heapq.heappop}
+   110535    0.309    0.000    0.464    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:112(_find)
+  1026585    0.305    0.000    0.578    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:165(schedule)
+   198237    0.301    0.000    3.355    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:38(offer)
+   152294    0.266    0.000    0.981    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:166(release)
+   133932    0.245    0.000    0.309    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:519(__init__)
+   852511    0.244    0.000    0.839    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:42(add)
+        1    0.243    0.243    9.620    9.620 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:214(run)
+  2269700    0.233    0.000    0.233    0.000 {method 'append' of 'list' objects}
+        1    0.223    0.223    0.223    0.223 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:48(table)
+   228985    0.221    0.000    1.227    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:90(run)
+  1845335    0.194    0.000    0.194    0.000 {built-in method builtins.isinstance}
+  1026585    0.189    0.000    0.189    0.000 {built-in method _heapq.heappush}
+   112630    0.183    0.000    1.247    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/blocks/queue.py:102(_pump)
+   136374    0.182    0.000    0.182    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/encoder.py:205(iterencode)
+   631730    0.175    0.000    7.443    0.000 {method 'send' of 'generator' objects}
+   639039    0.166    0.000    0.522    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:171(succeed)
+    76147    0.163    0.000    0.430    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:155(_grant)
+   118552    0.160    0.000    0.477    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/pool.py:138(_busy_time)
+   133931    0.126    0.000    0.390    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:569(_build_value)
+   136374    0.125    0.000    0.480    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:183(dumps)
+199418/153457    0.122    0.000    0.858    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:107(drain)
+   136374    0.099    0.000    0.335    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/encoder.py:183(encode)
+    76150    0.090    0.000    1.096    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:76(request)
+   320522    0.090    0.000    0.108    0.000 {built-in method builtins.sorted}
+
+

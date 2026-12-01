@@ -1,5 +1,8 @@
 """Batch / Unbatch: group entities into a batch entity and split it back."""
+import functools
+
 from vz.core.block import Block
+from vz.core.callables import call
 from vz.core.entity import Entity, end
 from vz.core.errors import SimError
 from vz.dist import as_sampler
@@ -40,7 +43,7 @@ class Batch(Block):
             self._timer = token = object()
             self.env.process(self._expire(token, self._t(self.model, entity)))
         if (self.size is not None and len(self._members) >= self.size) or (
-                self.close is not None and self.close(list(self._members), self)):
+                self.close is not None and call(self.close, 2, list(self._members), self, rng=self.model.rng)):
             self._close()
 
     def _expire(self, token, dt):
@@ -112,14 +115,19 @@ class Unbatch(Block):
         yield self.out.send(entity)
 
 
+def _count_ok(n) -> bool:
+    return isinstance(n, int) and not isinstance(n, bool) and n >= 0
+
+
 class Split(Block):
-    """Each entering entity (the original) gets `copies` clones, created here. Clones copy the
-    original's traced attributes, or come from `clone(original, i) -> Entity`. The original leaves
-    through `out`, the clones through `clones_out`."""
+    """Each entering entity (the original) gets `copies` clones, created here: an int >= 0 or
+    `copies(original) -> int`. Clones copy the original's traced attributes, or come from
+    `clone(original, i) -> Entity`. The original leaves through `out`, the clones through
+    `clones_out`. With 0 copies only the original leaves."""
 
     def __init__(self, id, copies=1, *, clone=None, **kw):
-        if not isinstance(copies, int) or copies < 1:
-            raise ValueError(f"{id}: copies must be an int >= 1")
+        if not callable(copies) and not _count_ok(copies):
+            raise ValueError(f"{id}: copies must be an int >= 0 or a callable")
         super().__init__(id, **kw)
         self.copies, self.clone = copies, clone
         self.inp = self._in("inp")
@@ -131,9 +139,12 @@ class Split(Block):
 
     def _entered(self, entity, port):
         model, new = self.model, []
-        for i in range(self.copies):
+        n = call(self.copies, 1, entity, rng=model.rng) if callable(self.copies) else self.copies
+        if not _count_ok(n):
+            raise SimError(f"{self.id}: copies returned {n!r}, expected an int >= 0")
+        for i in range(n):
             # ponytail: the default clone calls type(original)(**traced attrs); pass clone= for other constructors
-            make = (lambda i=i: self.clone(entity, i)) if self.clone else (
+            make = functools.partial(call, self.clone, 2, entity, i, rng=model.rng) if self.clone else (
                 lambda: type(entity)(**entity.traced_values()))
             c = model.new_entity(make, self)
             c.clone_of = entity
@@ -170,7 +181,10 @@ class Combine(Block):
 
     def _entered(self, entity, port):
         orig = entity.clone_of
-        if orig is not None and any(c is entity for c in orig.clones):
+        attached = orig is not None and any(c is entity for c in orig.clones)
+        if attached and getattr(orig, "_ended", False):
+            self._orphan(entity)
+        elif attached:
             self._waiting.setdefault(orig.id, [None, []])[1].append(entity)
             self._check(orig)
         elif entity.clones:
@@ -186,7 +200,7 @@ class Combine(Block):
             return
         arrived = entry[1]
         if self.need is not None:
-            go = self.need(original, list(arrived))
+            go = call(self.need, 2, original, list(arrived), rng=self.model.rng)
         else:
             go = all(getattr(c, "_ended", False) or any(c is a for a in arrived) for c in original.clones)
         if not go:
@@ -201,6 +215,21 @@ class Combine(Block):
             c.block = None
             end(c)
         self.env.process(self._send(original))
+        self._space_freed()
+
+    def _orphan(self, clone):
+        """`clone`'s original has ended, so nothing will ever combine it: destroy it here."""
+        entry = self._waiting.get(clone.clone_of.id)
+        if entry is not None:
+            entry[1][:] = [c for c in entry[1] if c is not clone]
+            if entry[0] is None and not entry[1]:
+                del self._waiting[clone.clone_of.id]
+        if clone.held:
+            raise SimError(f"{self.id}: orphan {clone!r} destroyed while holding {clone.held}")
+        self.model.record("destroy", clone, self, data={"reason": "orphan", "clone_of": clone.clone_of.id})
+        self.contents.remove(clone)
+        clone.block = None
+        end(clone)
         self._space_freed()
 
     def _removing(self, entity):

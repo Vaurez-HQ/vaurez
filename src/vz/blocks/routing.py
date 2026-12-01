@@ -1,5 +1,6 @@
 """Routing blocks."""
 from vz.core.block import Block
+from vz.core.callables import call
 from vz.core.errors import SimError
 from vz.core.ports import admits
 
@@ -60,7 +61,7 @@ class SelectOutput(Block):
         if self.policy == "first_free":
             return next((i for i, p in enumerate(self.outs)
                          if not p.target.waiting and admits(p.target.block, entity)), 0)
-        i = self.choose(entity, self)
+        i = call(self.choose, 2, entity, self, rng=self.model.rng)
         if not isinstance(i, int) or not 0 <= i < len(self.outs):
             raise SimError(f"{self.id}: choose returned {i!r}, expected 0..{len(self.outs) - 1}")
         return i

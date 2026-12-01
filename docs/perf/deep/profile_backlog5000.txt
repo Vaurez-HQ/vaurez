@@ -1,0 +1,39 @@
+model backlog5000 until 5001: 40,001 rows, 7.91 s unprofiled, 197,755 ns per row, 138,568,370 Python calls profiled = 3464.1 per row
+         138568370 function calls in 18.975 seconds
+
+   Ordered by: internal time
+   List reduced from 260 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+ 24995001    8.808    0.000   11.978    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:112(_find)
+    10000    2.606    0.000   18.721    0.002 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:90(run)
+    20000    2.293    0.000    4.124    0.000 {built-in method builtins.sorted}
+ 37487502    1.831    0.000    1.831    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:100(<lambda>)
+ 25000003    1.255    0.000    1.255    0.000 {method 'items' of 'dict' objects}
+ 25010004    1.053    0.000    1.053    0.000 {built-in method builtins.len}
+ 24995001    0.861    0.000    0.861    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/pool.py:22(available)
+     5000    0.016    0.000    0.029    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/entity.py:40(traced_values)
+    40001    0.014    0.000    0.046    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/model.py:94(record)
+    35003    0.014    0.000   18.961    0.001 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:182(step)
+    30001    0.013    0.000   18.943    0.001 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:388(_resume)
+    20000    0.012    0.000   18.799    0.001 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/blocks/resource_blocks.py:162(_serve)
+    10000    0.012    0.000    0.055    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:89(transfer)
+   185035    0.011    0.000    0.011    0.000 {built-in method builtins.isinstance}
+    10001    0.010    0.000    0.119    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/blocks/basic.py:28(_run)
+    35004    0.010    0.000    0.017    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:165(schedule)
+    10000    0.009    0.000    0.077    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:38(offer)
+    40001    0.008    0.000    0.030    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:42(add)
+     5002    0.007    0.000    0.007    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/encoder.py:205(iterencode)
+    85025    0.007    0.000    0.007    0.000 {method 'append' of 'list' objects}
+     5000    0.007    0.000    9.900    0.002 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:166(release)
+    30001    0.007    0.000   18.925    0.001 {method 'send' of 'generator' objects}
+        1    0.006    0.006    0.006    0.006 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:48(table)
+        1    0.006    0.006   18.968   18.968 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:214(run)
+    25000    0.006    0.000    0.006    0.000 {method 'remove' of 'list' objects}
+     5000    0.005    0.000    8.840    0.002 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:76(request)
+     5000    0.004    0.000    0.012    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:155(_grant)
+    35003    0.004    0.000    0.004    0.000 {built-in method _heapq.heappop}
+     5002    0.004    0.000    0.017    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:183(dumps)
+     5000    0.004    0.000    0.010    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/model.py:113(new_entity)
+
+

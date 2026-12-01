@@ -1,0 +1,9 @@
+{"sweep": "stations", "n": 10, "until": 1000.0, "wall_s": 0.31, "rows": 64314, "events_per_s": 208750, "peak_rss_mb": 76.9}
+{"sweep": "stations", "n": 100, "until": 1000.0, "wall_s": 20.47, "rows": 641199, "events_per_s": 31328, "peak_rss_mb": 285.5}
+{"sweep": "stations", "n": 1000, "error": "timeout after 900s"}
+{"sweep": "pools", "n": 10, "until": 1000.0, "wall_s": 0.17, "rows": 63986, "events_per_s": 373485, "peak_rss_mb": 76.6}
+{"sweep": "pools", "n": 100, "until": 1000.0, "wall_s": 1.9, "rows": 639940, "events_per_s": 337620, "peak_rss_mb": 284.2}
+{"sweep": "pools", "n": 1000, "until": 1000.0, "wall_s": 58.73, "rows": 6398312, "events_per_s": 108952, "peak_rss_mb": 2304.6}
+{"sweep": "backlog", "n": 100, "until": 101.0, "wall_s": 0.01, "rows": 801, "events_per_s": 150567, "peak_rss_mb": 53.8}
+{"sweep": "backlog", "n": 1000, "until": 1001.0, "wall_s": 0.3, "rows": 8001, "events_per_s": 26847, "peak_rss_mb": 56.5}
+{"sweep": "backlog", "n": 10000, "until": 10001.0, "wall_s": 29.73, "rows": 80001, "events_per_s": 2691, "peak_rss_mb": 86.6}

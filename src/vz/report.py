@@ -1,9 +1,11 @@
 """Self-contained offline HTML report built from a trace alone (no Python model needed)."""
+import bisect
 import html
 import math
+from collections import defaultdict
 
 from vz.core.trace import meta, rows
-from vz.stats import levels, per_rep, pool_levels, summarize
+from vz.stats import DELTA, per_rep, pool_levels, summarize, var_levels
 
 CSS = """body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:1100px;color:#222}
 table{border-collapse:collapse;margin:.5rem 0 1.5rem}td,th{border:1px solid #ccc;padding:.25rem .6rem;text-align:left}
@@ -51,10 +53,12 @@ def graph(m) -> str:
     return _section("graph", "Model graph", f"<h3>Blocks</h3>{blocks}<h3>Pools</h3>{pools}<h3>Connections</h3>{conns}")
 
 
-def summary(st) -> str:
+def summary(st, by=()) -> str:
     """The same tables as `vz run`, mean ± 95% CI over replications."""
     parts = []
-    for scope, title in (("block", "Blocks"), ("pool", "Pools"), ("system", "System")):
+    grouped = [(s, s.capitalize()) for a in by for s in (f"by {a}", f"pool by {a}")]
+    for scope, title in (("block", "Blocks"), ("pool", "Pools"), ("system", "System"), ("var", "Vars"),
+                         ("custom", "Custom row fields"), *grouped):
         ids = list(dict.fromkeys(k[1] for k in st if k[0] == scope))
         metrics = list(dict.fromkeys(k[2] for k in st if k[0] == scope))
         if not metrics:
@@ -71,12 +75,161 @@ def _step(go, series, name, **kw):
     return go.Scatter(x=[t for t, _ in series], y=[v for _, v in series], name=name, line_shape="hv", **kw)
 
 
-def contents(table, m) -> str:
+def _intervals(until, warm, period, bin):
+    """For each bin of the period, the pieces [a, b) of [warm, until] that fall in it."""
+    n = round(period / bin)
+    out = [[] for _ in range(n)]
+    k = int(warm // period)
+    while k * period < until:
+        for j in range(n):
+            a, b = max(k * period + j * bin, warm), min(k * period + (j + 1) * bin, until)
+            if a < b:
+                out[j].append((a, b))
+        k += 1
+    return out
+
+
+def _area(series, a, b) -> float:
+    """Integral of a step series [(t, level), ...] over [a, b)."""
+    i = max(bisect.bisect_right(series, (a, math.inf)) - 1, 0)
+    total = 0.0
+    while i < len(series) and series[i][0] < b:
+        t, v = series[i]
+        end = series[i + 1][0] if i + 1 < len(series) else math.inf
+        lo, hi = max(t, a), min(end, b)
+        if lo < hi:
+            total += v * (hi - lo)
+        i += 1
+    return total
+
+
+def folded(series_per_rep, until, warm, period, bin) -> list:
+    """Time-weighted mean level per bin of the period, over every day and replication."""
+    out = []
+    for pieces in _intervals(until, warm, period, bin):
+        span = sum(b - a for a, b in pieces) * len(series_per_rep)
+        out.append(sum(_area(s, a, b) for s in series_per_rep for a, b in pieces) / span if span else math.nan)
+    return out
+
+
+def _small(go, title, ytitle, until, height=180):
+    fig = go.Figure()
+    fig.update_layout(title=title, xaxis_title="t", yaxis_title=ytitle, height=height,
+                      margin=dict(t=35, b=30, l=50, r=10), showlegend=False)
+    fig.update_xaxes(range=[0, until])
+    return fig
+
+
+def _all_levels(table) -> dict:
+    """{(rep, block): step series of contents}, in one pass over the trace."""
+    out = defaultdict(lambda: [(0.0, 0)])
+    for r in rows(table):
+        d = DELTA.get(r[3])
+        if d and r[5] is not None:
+            s = out[(r[0], r[5])]
+            s.append((r[2], s[-1][1] + d))
+    return out
+
+
+def contents(table, m, period=None, bin=None) -> str:
+    """One small chart per block on a shared x range: replication 0 as a step line, or with a
+    period the mean over periods and replications per bin."""
     go, _, _ = _plotly()
-    series = {b["id"]: levels(table, b["id"]) for b in m["graph"]["blocks"]}
-    fig = go.Figure([_step(go, [*s, (m["until"], s[-1][1])], b) for b, s in series.items()])
-    fig.update_layout(title="Contents per block (replication 0)", xaxis_title="t", yaxis_title="entities")
-    return _section("contents", "Contents over time", _fig(fig))
+    figs = []
+    reps = range(m["replications"])
+    lv = _all_levels(table)
+    for b in m["graph"]["blocks"]:
+        if period:
+            ys = folded([lv[(r, b["id"])] for r in reps], m["until"], m["warmup"], period, bin)
+            fig = _small(go, f"Contents of {b['id']} (mean over periods and replications)", "entities", period)
+            fig.add_trace(go.Bar(x=[(j + 0.5) * bin for j in range(len(ys))], y=ys, width=bin))
+        else:
+            s = lv[(0, b["id"])]
+            fig = _small(go, f"Contents of {b['id']} (replication 0)", "entities", m["until"])
+            fig.add_trace(_step(go, [*s, (m["until"], s[-1][1])], b["id"]))
+        figs.append(_fig(fig))
+    return _section("contents", "Contents over time", "".join(figs))
+
+
+def output_rate(table, m, period=None, bin=None) -> str:
+    """Departures per time unit per Sink, mean over replications (folded onto one period if given)."""
+    go, _, _ = _plotly()
+    until, warm, n = m["until"], m["warmup"], m["replications"]
+    if period:
+        pieces = _intervals(until, warm, period, bin)
+        width, nb = bin, len(pieces)
+        cover = [sum(b - a for a, b in p) * n for p in pieces]
+        place = lambda t: int(t % period // bin)
+    else:
+        nb = 50
+        width = until / nb
+        cover = [width * n] * nb
+        place = lambda t: min(int(t // width), nb - 1)
+    departures = defaultdict(list)
+    for r in rows(table):
+        if r[3] == "destroy":
+            departures[r[5]].append(r[2])
+    figs = []
+    for b in (b["id"] for b in m["graph"]["blocks"] if b["type"] == "Sink"):
+        counts = [0] * nb
+        for t in departures.get(b, ()):
+            if t >= warm or not period:
+                counts[place(t)] += 1
+        ys = [c / cv if cv else math.nan for c, cv in zip(counts, cover)]
+        title = f"Output rate of {b}" + (" (mean over periods and replications)" if period else " (mean over replications)")
+        fig = _small(go, title, "per time unit", period or until)
+        fig.add_trace(go.Bar(x=[(j + 0.5) * width for j in range(nb)], y=ys, width=width))
+        figs.append(_fig(fig))
+    return _section("output-rate", "Output rate per Sink", "".join(figs) or "<p>No sinks.</p>")
+
+
+def layers(g) -> dict:
+    """Layer of each block: shortest number of connections from a block nothing feeds (BFS, so
+    loops do not push blocks further right). Unreachable blocks go to layer 0."""
+    nxt, fed = {}, set()
+    for c in g["connections"]:
+        nxt.setdefault(c["from"], []).append(c["to"])
+        fed.add(c["to"])
+    layer = {b["id"]: 0 for b in g["blocks"] if b["id"] not in fed}
+    frontier = list(layer)
+    while frontier:
+        new = []
+        for a in frontier:
+            for b in nxt.get(a, []):
+                if b not in layer:
+                    layer[b] = layer[a] + 1
+                    new.append(b)
+        frontier = new
+    for b in g["blocks"]:
+        layer.setdefault(b["id"], 0)
+    return layer
+
+
+def diagram(m) -> str:
+    """A plain layered SVG of the model graph: one column per layer, arrows for connections."""
+    g = m["graph"]
+    lay = layers(g)
+    cols = {}
+    for b in g["blocks"]:
+        cols.setdefault(lay[b["id"]], []).append(b)
+    W, H, GX, GY = 130, 36, 60, 18
+    pos = {b["id"]: (x * (W + GX) + 10, y * (H + GY) + 10) for x, bs in cols.items() for y, b in enumerate(bs)}
+    width = (max(cols) + 1) * (W + GX) + 20
+    height = max(len(bs) for bs in cols.values()) * (H + GY) + 20
+    parts = ['<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto">'
+             '<path d="M0,0 L8,4 L0,8 z" fill="#888"/></marker></defs>']
+    for c in g["connections"]:
+        (x1, y1), (x2, y2) = pos[c["from"]], pos[c["to"]]
+        parts.append(f'<line x1="{x1 + W}" y1="{y1 + H / 2}" x2="{x2}" y2="{y2 + H / 2}" stroke="#888" '
+                     f'marker-end="url(#arr)"/>')
+    for b in g["blocks"]:
+        x, y = pos[b["id"]]
+        parts.append(f'<rect x="{x}" y="{y}" width="{W}" height="{H}" rx="5" fill="#f3f6fb" stroke="#557"/>'
+                     f'<text x="{x + W / 2}" y="{y + 15}" text-anchor="middle" font-size="12">{html.escape(b["id"])}</text>'
+                     f'<text x="{x + W / 2}" y="{y + 29}" text-anchor="middle" font-size="10" fill="#666">'
+                     f'{html.escape(b.get("type", ""))}</text>')
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{"".join(parts)}</svg>'
+    return _section("diagram", "Model diagram", svg)
 
 
 def pools(table, m) -> str:
@@ -90,6 +243,17 @@ def pools(table, m) -> str:
         fig.update_layout(title=f"Pool {p['id']} (replication 0)", xaxis_title="t", yaxis_title="units")
         figs.append(_fig(fig))
     return _section("pools", "Pools: busy vs capacity, failed shaded", "".join(figs) or "<p>No pools.</p>")
+
+
+def variables(table, m) -> str:
+    go, _, _ = _plotly()
+    figs = []
+    for v in m["graph"].get("vars", []):
+        s = var_levels(table, v["name"])
+        fig = go.Figure(_step(go, [*s, (m["until"], s[-1][1])], v["name"]))
+        fig.update_layout(title=f"Var {v['name']} (replication 0)", xaxis_title="t", yaxis_title="value", height=300)
+        figs.append(_fig(fig))
+    return _section("vars", "Vars over time", "".join(figs)) if figs else ""
 
 
 def sojourns(table, warmup) -> list:
@@ -125,10 +289,13 @@ def replications(table) -> str:
     return _section("replications", "Per replication system metrics", "".join(figs))
 
 
-def build_report(table) -> str:
+def build_report(table, by=(), period=None, bin=None) -> str:
+    if (period is None) != (bin is None):
+        raise ValueError("give both period and bin")
     _, _, po = _plotly()
     m = meta(table)
-    body = "".join([header(m), graph(m), summary(summarize(table)), contents(table, m), pools(table, m),
+    body = "".join([header(m), diagram(m), graph(m), summary(summarize(table, by=by), by),
+                    contents(table, m, period, bin), output_rate(table, m, period, bin), pools(table, m), variables(table, m),
                     time_in_system(table, m), replications(table)])
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>vz report</title><style>{CSS}</style>"
             f"<script>{po.get_plotlyjs()}</script></head><body><h1>vz report</h1>{body}</body></html>")

@@ -1,0 +1,27 @@
+{"model": "mm1", "until": 1000.0, "wall_s": 0.02, "rows": 9085, "events_per_s": 488234, "write_s": 0.0, "parquet_mb": 0.1, "bytes_per_row": 10.9, "peak_rss_mb": 61.5}
+{"model": "mm1", "until": 10000.0, "wall_s": 0.19, "rows": 90645, "events_per_s": 478182, "write_s": 0.02, "parquet_mb": 1.0, "bytes_per_row": 11.5, "peak_rss_mb": 103.1}
+{"model": "mm1", "until": 100000.0, "wall_s": 1.89, "rows": 886811, "events_per_s": 469466, "write_s": 0.13, "parquet_mb": 8.3, "bytes_per_row": 9.8, "peak_rss_mb": 430.2}
+{"model": "mm1", "until": 1000000.0, "wall_s": 18.55, "rows": 8830863, "events_per_s": 476016, "write_s": 1.22, "parquet_mb": 81.7, "bytes_per_row": 9.7, "peak_rss_mb": 3270.3}
+{"model": "mmc_service", "until": 1000.0, "wall_s": 0.05, "rows": 21696, "events_per_s": 452840, "write_s": 0.0, "parquet_mb": 0.2, "bytes_per_row": 12.1, "peak_rss_mb": 67.2}
+{"model": "mmc_service", "until": 10000.0, "wall_s": 0.56, "rows": 217242, "events_per_s": 390053, "write_s": 0.04, "parquet_mb": 2.4, "bytes_per_row": 11.6, "peak_rss_mb": 168.9}
+{"model": "mmc_service", "until": 100000.0, "wall_s": 5.34, "rows": 2161435, "events_per_s": 404527, "write_s": 0.32, "parquet_mb": 22.0, "bytes_per_row": 10.7, "peak_rss_mb": 860.9}
+{"model": "mmc_service", "until": 1000000.0, "wall_s": 59.83, "rows": 21587726, "events_per_s": 360812, "write_s": 3.54, "parquet_mb": 217.2, "bytes_per_row": 10.6, "peak_rss_mb": 5806.3}
+{"model": "factory", "until": 1000.0, "wall_s": 0.06, "rows": 22884, "events_per_s": 373189, "write_s": 0.0, "parquet_mb": 0.2, "bytes_per_row": 10.5, "peak_rss_mb": 68.5}
+{"model": "factory", "until": 10000.0, "wall_s": 0.45, "rows": 167925, "events_per_s": 373523, "write_s": 0.03, "parquet_mb": 1.6, "bytes_per_row": 10.0, "peak_rss_mb": 152.2}
+{"model": "factory", "until": 100000.0, "wall_s": 4.71, "rows": 1670447, "events_per_s": 354729, "write_s": 0.26, "parquet_mb": 13.9, "bytes_per_row": 8.7, "peak_rss_mb": 688.1}
+{"model": "factory", "until": 1000000.0, "wall_s": 58.96, "rows": 16484908, "events_per_s": 279577, "write_s": 2.7, "parquet_mb": 137.1, "bytes_per_row": 8.7, "peak_rss_mb": 5402.1}
+| model | until | rows | wall_s | events_per_s | peak_rss_mb | parquet_mb | bytes_per_row | write_s | error |
+|---|---|---|---|---|---|---|---|---|---|
+| mm1 | 1,000 | 9,085 | 0.02 | 488,234 | 61.5 | 0.1 | 10.9 | 0 |  |
+| mm1 | 10,000 | 90,645 | 0.19 | 478,182 | 103 | 1 | 11.5 | 0.02 |  |
+| mm1 | 100,000 | 886,811 | 1.89 | 469,466 | 430 | 8.3 | 9.8 | 0.13 |  |
+| mm1 | 1,000,000 | 8,830,863 | 18.6 | 476,016 | 3,270 | 81.7 | 9.7 | 1.22 |  |
+| mmc_service | 1,000 | 21,696 | 0.05 | 452,840 | 67.2 | 0.2 | 12.1 | 0 |  |
+| mmc_service | 10,000 | 217,242 | 0.56 | 390,053 | 169 | 2.4 | 11.6 | 0.04 |  |
+| mmc_service | 100,000 | 2,161,435 | 5.34 | 404,527 | 861 | 22 | 10.7 | 0.32 |  |
+| mmc_service | 1,000,000 | 21,587,726 | 59.8 | 360,812 | 5,806 | 217 | 10.6 | 3.54 |  |
+| factory | 1,000 | 22,884 | 0.06 | 373,189 | 68.5 | 0.2 | 10.5 | 0 |  |
+| factory | 10,000 | 167,925 | 0.45 | 373,523 | 152 | 1.6 | 10 | 0.03 |  |
+| factory | 100,000 | 1,670,447 | 4.71 | 354,729 | 688 | 13.9 | 8.7 | 0.26 |  |
+| factory | 1,000,000 | 16,484,908 | 59 | 279,577 | 5,402 | 137 | 8.7 | 2.7 |  |
+

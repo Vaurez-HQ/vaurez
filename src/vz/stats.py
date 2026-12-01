@@ -44,7 +44,12 @@ class Estimate:
         return self.half * t_quantile(0.995, df) / t_quantile(0.975, df) if df > 0 else NAN
 
     def __str__(self):
-        return f"{self.mean:.4g}" if math.isnan(self.half) else f"{self.mean:.4g} ± {self.half:.2g}"
+        return _num(self.mean, 4) if math.isnan(self.half) else f"{_num(self.mean, 4)} ± {_num(self.half, 2)}"
+
+
+def _num(x, sig) -> str:
+    """`sig` significant digits, but whole numbers with separators instead of e+NN."""
+    return f"{x:,.0f}" if abs(x) >= 10**sig else f"{x:.{sig}g}"
 
 
 def estimate(values) -> Estimate:
@@ -75,8 +80,134 @@ def per_rep(table) -> list:
         by_rep[r[0]].append(r)
     blocks = [b["id"] for b in m["graph"]["blocks"]]
     pools = [p["id"] for p in m["graph"].get("pools", [])]
+    waits_at = _waits_at(m)
+    services = {b["id"]: b["options"] for b in m["graph"]["blocks"] if b["type"] == "Service"}
+    size = {p["id"]: p["size"] for p in m["graph"].get("pools", [])}
     return [{**_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]),
-             **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"])} for rep in range(m["replications"])]
+             **_waits_rep(by_rep[rep], waits_at, m["warmup"]),
+             **_stations_rep(by_rep[rep], services, size, m["until"], m["warmup"]),
+             **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"]),
+             **_vars_rep(by_rep[rep], m["until"], m["warmup"]),
+             **_custom_rep(by_rep[rep], m["warmup"])} for rep in range(m["replications"])]
+
+
+def _waits_at(m) -> list:
+    """Blocks where entities wait for resources inside: Service and Seize."""
+    return [b["id"] for b in m["graph"]["blocks"] if b["type"] in ("Service", "Seize")]
+
+
+def _waits_rep(rs, waits_at, warm):
+    """Per Service and Seize: mean time from enter to first grant, per granted visit."""
+    at, enter, waits = set(waits_at), {}, defaultdict(list)
+    for _, _, t, kind, e, b, *_ in rs:
+        if kind == "enter" and b in at:
+            enter[(e, b)] = t
+        elif kind == "seize" and (e, b) in enter:
+            t0 = enter.pop((e, b))
+            if t0 >= warm:
+                waits[b].append(t - t0)
+    return {("block", b, "mean_wait"): _mean(waits[b]) for b in waits_at}
+
+
+STATES = ("busy", "blocked", "down", "waiting", "starved")
+
+
+def _stations_rep(rs, services, size, until, warm):
+    """Per Service: time shares of its state, first match wins: busy (an entity holds its units
+    and is not blocked), blocked (an entity is blocked on its exit), down (no option can be
+    served: some pool of each has too few unfailed units), waiting (entities wait for units),
+    starved (empty). Also `preemptions`: preemption events (one per victim and instant, however
+    many unit rows)."""
+    span = until - warm
+    held = {b: defaultdict(int) for b in services}  # entity -> units it holds from this Service
+    blocked = {b: set() for b in services}
+    level = defaultdict(int)
+    failed = defaultdict(int)
+    time = {b: dict.fromkeys(STATES, 0.0) for b in services}
+    cur = {b: ("starved", 0.0) for b in services}  # state and since when
+    watch = defaultdict(list)  # pool -> Services that use it
+    for b, opts in services.items():
+        for p in dict.fromkeys(p for o in opts for p in o):
+            watch[p].append(b)
+    preempts = {b: set() for b in services}
+
+    def update(b, t):
+        if any(e not in blocked[b] for e in held[b]):  # held only has current holders
+            state = "busy"
+        elif blocked[b]:
+            state = "blocked"
+        elif all(any(size[p] - failed[p] < q for p, q in o.items()) for o in services[b]):
+            state = "down"
+        else:
+            state = "waiting" if level[b] else "starved"
+        old, since = cur[b]
+        if state != old:
+            time[b][old] += max(t, warm) - max(since, warm)
+            cur[b] = (state, t)
+
+    for _, _, t, kind, e, b, _, res, _, _ in rs:
+        if kind in ("fail", "repair"):
+            failed[res] += 1 if kind == "fail" else -1
+            for sb in watch[res]:
+                update(sb, t)
+            continue
+        if b not in services:
+            continue
+        if kind in DELTA:
+            level[b] += DELTA[kind]
+        elif kind in ("seize", "release"):
+            held[b][e] += 1 if kind == "seize" else -1
+            if not held[b][e]:
+                del held[b][e]
+        elif kind == "block":
+            blocked[b].add(e)
+        elif kind == "unblock":
+            blocked[b].discard(e)
+        elif kind == "preempt":
+            if t >= warm:
+                preempts[b].add((t, e))
+            continue
+        else:
+            continue
+        update(b, t)
+    out = {}
+    for b in services:
+        old, since = cur[b]
+        time[b][old] += until - max(since, warm)
+        for st in STATES:
+            out[("block", b, f"share_{st}")] = time[b][st] / span
+        out[("block", b, "preemptions")] = len(preempts[b])
+    return out
+
+
+def _bins_rep(rs, period, bin, sl, warm):
+    """Per bin of creation time of day (t % period), for root entities created after warmup:
+    arrivals, mean_wait (creation to first grant, granted ones), service_level (share granted
+    within `sl`, of all arrivals), and loss_fraction."""
+    born, first, lost = {}, {}, set()
+    for _, _, t, kind, e, b, *_, data in rs:
+        if kind == "create":
+            d = json.loads(data)
+            if "clone_of" not in d and not d.get("members") and t >= warm:
+                born[e] = t
+        elif kind == "seize" and e in born and e not in first:
+            first[e] = t - born[e]
+        elif (kind == "drop" or (kind == "destroy" and data == LOST)) and e in born:
+            lost.add(e)
+    out = {}
+    for start in [i * bin for i in range(round(period / bin))]:
+        es = [e for e, t in born.items() if start <= t % period < start + bin]
+        key = f"{start:g}"
+        out[("bin", key, "arrivals")] = len(es)
+        if not es:
+            continue
+        ws = [first[e] for e in es if e in first]
+        if ws:
+            out[("bin", key, "mean_wait")] = _mean(ws)
+        if sl is not None:
+            out[("bin", key, "service_level")] = sum(w <= sl for w in ws) / len(es)
+        out[("bin", key, "loss_fraction")] = sum(e in lost for e in es) / len(es)
+    return out
 
 
 class _Step:
@@ -122,13 +253,62 @@ def _pools_rep(rs, pools, until, warm):
     return out
 
 
+def _custom_rep(rs, warm):
+    """Per block (or "model") and numeric field of custom rows after warmup: count, sum, mean."""
+    vals = defaultdict(list)
+    for _, _, t, kind, e, b, *_, data in rs:
+        if kind != "custom" or t < warm:
+            continue
+        d = json.loads(data)
+        if isinstance(d, dict):
+            for f, v in d.items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    vals[f"{b or 'model'} {f}"].append(v)
+    out = {}
+    for k, vs in vals.items():
+        out[("custom", k, "count")] = len(vs)
+        out[("custom", k, "sum")] = math.fsum(vs)
+        out[("custom", k, "mean")] = _mean(vs)
+    return out
+
+
+def _vars_rep(rs, until, warm):
+    """Per var: time average, min, and max over [warm, until], and the final value."""
+    step, lo, hi = {}, {}, {}
+    for _, _, t, kind, *_, data in rs:
+        if kind != "var":
+            continue
+        d = json.loads(data)
+        name, v = d["name"], d["value"]
+        s = step.setdefault(name, _Step(warm))
+        if t > warm and name not in lo:  # the value held at warm, before this change
+            lo[name] = hi[name] = s.level
+        s.set(t, v)
+        if t >= warm:
+            lo[name], hi[name] = min(lo.get(name, v), v), max(hi.get(name, v), v)
+    out = {}
+    for name, s in step.items():
+        final = s.level
+        s.set(until, final)
+        out[("var", name, "mean")] = s.area / (until - warm)
+        out[("var", name, "min")] = lo.get(name, final)
+        out[("var", name, "max")] = hi.get(name, final)
+        out[("var", name, "final")] = final
+    return out
+
+
+LOST = '{"lost": true}'
+
+
 def _one_rep(rs, blocks, until, warm):
     span = until - warm
     level, last, area, peak = defaultdict(int), defaultdict(float), defaultdict(float), defaultdict(int)
     entries, exits, drops, times = defaultdict(int), defaultdict(int), defaultdict(int), defaultdict(list)
     since, born, sys_times = {}, {}, []
-    created = destroyed = dropped = 0
+    created = destroyed = dropped = clones_created = batches_created = 0
+    alive = _Step(warm)  # root entities created and not yet ended, batched members included
     batched = _Step(warm)
+    blocked = defaultdict(lambda: _Step(warm))  # block -> number of its entities with a blocked offer
     gate = {}  # Hold block -> step of open (1) / closed (0)
     for _, _, t, kind, e, b, _, _, _, data in rs:
         d = DELTA.get(kind)
@@ -145,6 +325,10 @@ def _one_rep(rs, blocks, until, warm):
             if t0 >= warm:
                 times[b].append(t - t0)
             exits[b] += t >= warm
+        if kind == "block":
+            blocked[b].set(t, blocked[b].level + 1)
+        elif kind == "unblock":
+            blocked[b].set(t, blocked[b].level - 1)
         if kind == "gate":
             gate.setdefault(b, _Step(warm)).set(t, int(json.loads(data)["open"]))
         if kind == "batch":
@@ -152,19 +336,26 @@ def _one_rep(rs, blocks, until, warm):
         elif kind == "unbatch":
             batched.set(t, batched.level - 1)
         if kind == "create":
-            born[e] = t
-            created += t >= warm
-        elif kind == "destroy":
+            d = json.loads(data)
+            if "clone_of" in d:
+                clones_created += t >= warm
+            elif d.get("members"):  # a permanent batch (members []) is a new product: a root
+                batches_created += t >= warm
+            else:  # a root entity: the unit of system metrics
+                born[e] = t
+                created += t >= warm
+                alive.set(t, alive.level + 1)
+        elif kind in ("destroy", "drop") and e in born:
             t0 = born.pop(e)
-            # ponytail: a destroy with data is internal (absorbed into a batch, combined, unbatched),
-            # not a departure; only data-less (Sink) destroys count toward throughput and time in system
-            if data is None:
+            alive.set(t, alive.level - 1)
+            if kind == "drop" or data == LOST:
+                dropped += t >= warm
+            elif data is None:  # left through a Sink
                 if t0 >= warm:
                     sys_times.append(t - t0)
                 destroyed += t >= warm
-        elif kind == "drop":
-            born.pop(e)
-            dropped += t >= warm
+            # ponytail: a root destroyed inside a permanent batch is neither a departure nor a loss
+        if kind == "drop" or (kind == "destroy" and data == LOST):
             drops[b] += t >= warm
     out = {}
     for b in blocks:
@@ -175,6 +366,8 @@ def _one_rep(rs, blocks, until, warm):
         out[("block", b, "mean_contents")] = area[b] / span
         out[("block", b, "max_contents")] = peak[b]
         out[("block", b, "mean_time")] = _mean(times[b])
+        blocked[b].set(until, blocked[b].level)
+        out[("block", b, "mean_blocked")] = blocked[b].area / span
     for b, g in gate.items():
         g.set(until, g.level)
         out[("block", b, "fraction_open")] = g.area / span
@@ -184,15 +377,126 @@ def _one_rep(rs, blocks, until, warm):
     out[("system", "", "loss_fraction")] = dropped / created if created else NAN
     out[("system", "", "mean_time_in_system")] = _mean(sys_times)
     out[("system", "", "throughput")] = destroyed / span
-    out[("system", "", "mean_in_system")] = math.fsum(area[b] for b in blocks) / span
+    alive.set(until, alive.level)
+    out[("system", "", "mean_in_system")] = alive.area / span
+    out[("system", "", "clones_created")] = clones_created
+    out[("system", "", "batches_created")] = batches_created
     batched.set(until, batched.level)
     out[("system", "", "mean_in_batches")] = batched.area / span
     return out
 
 
-def summarize(table) -> dict:
-    reps = per_rep(table)
-    return {k: estimate([r[k] for r in reps]) for k in reps[0]}
+_MISSING = object()
+
+
+def _by_rep(rs, attr, waits_at, until, warm):
+    """One replication's metrics grouped by `attr`: per value of the entity attribute (from its
+    create row) and per pool and value of the unit attribute (from the first capacity row)."""
+    span, scope = until - warm, f"by {attr}"
+    val, born = {}, {}
+    created, dropped, times = defaultdict(int), defaultdict(int), defaultdict(list)
+    enter, waits = {}, defaultdict(list)
+    units, busy, cap = {}, {}, {}  # pool -> unit values; (pool, value) -> _Step
+    for _, _, t, kind, e, b, _, res, unit, data in rs:
+        if kind == "create":
+            d = json.loads(data)
+            v = d["attrs"].get(attr, _MISSING)
+            if v is _MISSING:
+                continue
+            val[e] = v = str(v)
+            if "clone_of" not in d and not d.get("members"):
+                born[e] = t
+                created[v] += t >= warm
+        elif kind == "enter" and b in waits_at and e in val:
+            enter[(e, b)] = t
+        elif kind == "seize" and (e, b) in enter:
+            t0 = enter.pop((e, b))
+            if t0 >= warm:
+                waits[(val[e], b)].append(t - t0)
+        elif kind in ("destroy", "drop") and e in born:
+            t0, v = born.pop(e), val[e]
+            if kind == "drop" or data == LOST:
+                dropped[v] += t >= warm
+            elif data is None and t0 >= warm:
+                times[v].append(t - t0)
+        elif kind == "capacity":
+            d = json.loads(data)
+            if res not in units:
+                if "units" not in d or not any(attr in a for a in d["units"]):
+                    units[res] = None
+                    continue
+                units[res] = [str(a.get(attr, "")) for a in d["units"]]
+                for v in set(units[res]):
+                    busy[(res, v)], cap[(res, v)] = _Step(warm), _Step(warm)
+            if units[res] is not None:
+                k = d["capacity"]
+                for v in set(units[res]):
+                    cap[(res, v)].set(t, sum(1 for i, x in enumerate(units[res]) if x == v and i < k))
+        elif kind in ("seize", "release") and units.get(res):
+            s = busy[(res, units[res][unit])]
+            s.set(t, s.level + (1 if kind == "seize" else -1))
+    out = {}
+    for v in set(val.values()):
+        out[(scope, v, "created")] = created[v]
+        if created[v]:
+            out[(scope, v, "loss_fraction")] = dropped[v] / created[v]
+        if times[v]:
+            out[(scope, v, "mean_time_in_system")] = _mean(times[v])
+    for (v, b), ws in waits.items():
+        out[(scope, v, f"mean_wait {b}")] = _mean(ws)
+    for (res, v), s in busy.items():
+        c = cap[(res, v)]
+        s.set(until, s.level)
+        c.set(until, c.level)
+        pid = (f"pool {scope}", f"{res} {v}")
+        out[(*pid, "mean_busy")] = s.area / span
+        out[(*pid, "mean_capacity")] = c.area / span
+        out[(*pid, "utilization")] = s.area / c.area if c.area else NAN
+    return out
+
+
+COUNTS = ("created", "arrivals", "count", "sum")  # 0 in a replication without that group or field
+INTEGER = {"entries", "exits", "drops", "max_contents", "created", "destroyed", "dropped", "clones_created",
+           "batches_created", "seizes", "failures", "preemptions", "arrivals", "count"}
+
+
+def _combine(per) -> dict:
+    """Estimates over replications; a key missing from some replication counts 0 if it is a
+    count, and is otherwise averaged over the replications that have it. NaN (no data in that
+    replication, like the mean time of a block nobody visited) is skipped too; `Estimate.n`
+    tells how many replications had data."""
+    out = {}
+    for k in dict.fromkeys(k for g in per for k in g):
+        vals = [g.get(k, 0 if k[2] in COUNTS else None) for g in per]
+        vals = [v for v in vals if v is not None and not (isinstance(v, float) and math.isnan(v))]
+        out[k] = estimate(vals) if vals else Estimate(NAN, NAN, 0)
+    return out
+
+
+def summarize(table, by=(), period=None, bin=None, sl=None) -> dict:
+    """Mean ± CI over replications of every per-replication metric. `by`: attribute names to
+    group by (see _by_rep). `period` and `bin`: time-of-day bins (see _bins_rep), with `sl` the
+    service level threshold. A grouped metric averages over the replications that have it,
+    except counts, which are 0 where missing."""
+    if (period is None) != (bin is None):
+        raise ValueError("give both period and bin")
+    if period is not None and abs(period / bin - round(period / bin)) > 1e-9:
+        raise ValueError("bin must divide period")
+    out = _combine(per_rep(table))
+    if by or period:
+        m = meta(table)
+        waits_at = set(_waits_at(m))
+        by_rep = defaultdict(list)
+        for r in rows(table):
+            by_rep[r[0]].append(r)
+        grouped = []
+        for i in range(m["replications"]):
+            g = {k: v for a in by for k, v in _by_rep(by_rep[i], a, waits_at, m["until"], m["warmup"]).items()}
+            if period:
+                g.update(_bins_rep(by_rep[i], period, bin, sl, m["warmup"]))
+            grouped.append(g)
+        out.update(_combine(grouped))
+    return out
 
 
 def levels(table, block, rep=0) -> list:
@@ -203,6 +507,12 @@ def levels(table, block, rep=0) -> list:
             lvl += DELTA[r[3]]
             out.append((r[2], lvl))
     return out
+
+
+def var_levels(table, name, rep=0) -> list:
+    """Values of var `name` over time as a step series [(t, value), ...]."""
+    return [(r[2], d["value"]) for r in rows(table)
+            if r[0] == rep and r[3] == "var" and (d := json.loads(r[9]))["name"] == name]
 
 
 def pool_levels(table, pool, rep=0) -> dict:

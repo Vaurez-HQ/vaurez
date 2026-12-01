@@ -45,3 +45,18 @@ class _At(Sink):
 def at(m, t, fn, id=None):
     """Call fn() at sim time t in every replication of model m."""
     return m.add(_At(id or f"at{len(m.blocks)}", t, fn))
+
+
+def chain(m, *blocks):
+    """Add `blocks` to m and connect each one's `out` (or its first output) to the next one's `inp`."""
+    for b in blocks:
+        if b.model is None:
+            m.add(b)
+    for a, b in zip(blocks, blocks[1:]):
+        m.connect(a.out if hasattr(a, "out") else a.outputs[0], b.inp)
+    return blocks
+
+
+def rows(result, kinds=None, cols=("t", "kind", "entity", "block", "port", "data"), rep=0):
+    """Trace rows of one replication as tuples, optionally only some kinds."""
+    return [r for r in events(result, cols, rep) if kinds is None or r[cols.index("kind")] in kinds]

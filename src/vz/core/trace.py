@@ -6,7 +6,7 @@ import pyarrow.parquet as pq
 
 KINDS = frozenset({
     "create", "enter", "exit", "block", "unblock", "seize", "release", "preempt",
-    "fail", "repair", "capacity", "batch", "unbatch", "gate", "drop", "destroy", "attr", "custom",
+    "fail", "repair", "capacity", "batch", "unbatch", "gate", "drop", "destroy", "attr", "custom", "var",
 })
 
 SCHEMA = pa.schema([

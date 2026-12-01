@@ -1,0 +1,5 @@
+rows 4,419,045
+baseline RSS 52 MB
+peak while recording (Python list of tuples): 728 MB  -> 160 bytes per row
+peak after building the Arrow table: 1647 MB  -> 378 bytes per row
+Arrow table itself: 298 MB -> 71 bytes per row

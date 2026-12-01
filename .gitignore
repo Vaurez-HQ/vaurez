@@ -2,3 +2,5 @@ ref/
 __pycache__/
 .venv/
 *.parquet
+mutants/
+.coverage

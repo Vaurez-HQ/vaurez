@@ -1,0 +1,67 @@
+trace rows 976,056
+rows() over the whole trace (one Python tuple per row): 0.19 s = 197 ns per row
+per_rep (all per-replication metric families): 1.27 s = 1,297 ns per row
+summarize: 1.15 s = 1,175 ns per row
+summarize by=['kind'] plus period bins: 1.72 s = 1,762 ns per row
+report: contents (all block step series + plotly): 2.20 s = 2,252 ns per row
+report: output_rate: 0.20 s = 201 ns per row
+report: time_in_system histogram: 0.41 s = 418 ns per row
+report: replications: 1.13 s = 1,162 ns per row
+report: whole build_report: 4.93 s = 5,050 ns per row
+report HTML 21.9 MB, of which plotly.js about 4.6 MB
+
+==== summarize
+         7566306 function calls in 2.058 seconds
+
+   Ordered by: internal time
+   List reduced from 41 to 18 due to restriction <18>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.698    0.698    1.351    1.351 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:303(_one_rep)
+  3145731    0.249    0.000    0.249    0.000 {built-in method builtins.max}
+        1    0.178    0.178    2.013    2.013 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:76(per_rep)
+       11    0.103    0.009    0.103    0.009 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:94(<genexpr>)
+        1    0.093    0.093    0.093    0.093 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:99(_waits_rep)
+  1075568    0.085    0.000    0.085    0.000 {method 'get' of 'dict' objects}
+        1    0.084    0.084    0.084    0.084 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:256(_custom_rep)
+        1    0.080    0.080    0.080    0.080 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:275(_vars_rep)
+  1473381    0.077    0.000    0.077    0.000 {method 'append' of 'list' objects}
+   379264    0.068    0.000    0.125    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:219(set)
+    99473    0.053    0.000    0.119    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:333(decode)
+   497325    0.048    0.000    0.048    0.000 {method 'pop' of 'dict' objects}
+        1    0.045    0.045    2.058    2.058 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:476(summarize)
+        1    0.042    0.042    0.042    0.042 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:224(_pools_rep)
+        1    0.038    0.038    0.038    0.038 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:115(_stations_rep)
+    99473    0.032    0.000    0.166    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:299(loads)
+    99473    0.025    0.000    0.025    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/decoder.py:344(raw_decode)
+   198946    0.023    0.000    0.023    0.000 {method 'match' of 're.Pattern' objects}
+
+
+
+==== build_report
+         88754960 function calls (80251220 primitive calls) in 13.739 seconds
+
+   Ordered by: internal time
+   List reduced from 341 to 18 due to restriction <18>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+3382239/83    2.542    0.000    5.435    0.065 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/_plotly_utils/basevalidators.py:41(to_scalar_or_list)
+        2    1.407    0.703    2.682    1.341 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:303(_one_rep)
+3409336/176    1.082    0.000    2.252    0.013 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/copy.py:118(deepcopy)
+ 16721937    0.948    0.000    0.948    0.000 {method 'get' of 'dict' objects}
+ 15467316    0.749    0.000    0.749    0.000 {built-in method builtins.isinstance}
+  6774229    0.672    0.000    1.042    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/_plotly_utils/optional_imports.py:14(get_module)
+       55    0.533    0.010    0.533    0.010 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:94(<genexpr>)
+  6291464    0.475    0.000    0.475    0.000 {built-in method builtins.max}
+  3386928    0.452    0.000    0.718    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/_plotly_utils/basevalidators.py:182(is_numpy_convertable)
+  3382239    0.447    0.000    0.600    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/numpy/_core/numeric.py:1911(isscalar)
+ 3747/964    0.447    0.000    2.244    0.002 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/copy.py:191(_deepcopy_list)
+ 10156757    0.409    0.000    0.409    0.000 {built-in method builtins.hasattr}
+1700167/16    0.402    0.000    0.602    0.038 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/_plotly_utils/utils.py:103(convert_to_base64)
+        2    0.338    0.169    3.990    1.995 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:76(per_rep)
+  7340830    0.318    0.000    0.318    0.000 {method 'append' of 'list' objects}
+        1    0.275    0.275    0.459    0.459 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/report.py:123(_all_levels)
+       48    0.235    0.005    0.235    0.005 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/encoder.py:205(iterencode)
+        2    0.177    0.089    0.177    0.089 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/stats.py:99(_waits_rep)
+
+

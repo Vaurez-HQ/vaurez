@@ -1,5 +1,9 @@
 """Distributions. A Dist samples with an explicit rng so runs are reproducible."""
+import bisect
+import math
 import numbers
+
+from vz.core.callables import takes_rng
 
 
 class Dist:
@@ -55,12 +59,58 @@ def empirical(values):
 
 
 def as_sampler(spec):
-    """number | Dist | callable(entity, t) -> sampler(model, entity) -> float."""
+    """number | Dist | callable(entity, t) or callable(entity, t, rng) -> sampler(model, entity) -> float."""
     if isinstance(spec, numbers.Real):
         v = float(spec)
         return lambda model, entity: v
     if isinstance(spec, Dist):
         return lambda model, entity: spec.sample(model.rng)
     if callable(spec):
+        if takes_rng(spec, 2):
+            return lambda model, entity: spec(entity, model.now, model.rng)
         return lambda model, entity: spec(entity, model.now)
     raise TypeError(f"expected a number, Dist, or callable(entity, t), got {spec!r}")
+
+
+class rate_schedule:
+    """Poisson arrivals whose rate steps through `[(t, rate), ...]` (first t = 0), repeating every
+    `period`, or holding the last rate forever without one. Use it as a Source interarrival.
+    Exact: it inverts the integrated rate from the current time, so rate-0 segments get no
+    arrivals and no rate is ever thinned. Without a period, a last rate of 0 stops arrivals."""
+
+    def __init__(self, steps, period=None):
+        steps = [(float(t), float(r)) for t, r in steps]
+        ts = [t for t, _ in steps]
+        if not steps or ts[0] != 0 or ts != sorted(ts):
+            raise ValueError("rate_schedule: steps must start at t=0 and be sorted")
+        if any(r < 0 for _, r in steps):
+            raise ValueError("rate_schedule: rates must be >= 0")
+        if period is not None and period <= ts[-1]:
+            raise ValueError("rate_schedule: period must be longer than the last step time")
+        if not any(r > 0 for _, r in steps):
+            raise ValueError("rate_schedule: needs a positive rate")
+        self.steps, self.period = steps, period
+
+    def __repr__(self):
+        return f"rate_schedule({self.steps!r}, period={self.period!r})"
+
+    def __call__(self, entity, t, rng):
+        steps, period = self.steps, self.period
+        k = int(t // period) if period else 0
+        base = k * period if period else 0.0
+        i = bisect.bisect_right(steps, (t - base, math.inf)) - 1
+        need, s = rng.expovariate(1.0), t  # unit-rate work left to the next arrival
+        while True:
+            rate = steps[i][1]
+            if i + 1 < len(steps):
+                end = base + steps[i + 1][0]
+            elif period:
+                end = base + period
+            else:
+                return s + need / rate - t if rate > 0 else math.inf
+            if rate > 0 and need <= rate * (end - s):
+                return s + need / rate - t
+            need -= rate * (end - s)
+            s, i = end, i + 1
+            if i == len(steps):
+                base, i = base + period, 0

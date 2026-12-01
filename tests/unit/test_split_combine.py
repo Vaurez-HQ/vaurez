@@ -108,3 +108,40 @@ def test_invariant_clone_of_must_exist():
                    "graph": {"blocks": [{"id": "a", "capacity": None}], "connections": []}})
     with pytest.raises(InvariantError, match="clone"):
         check(t)
+
+
+def orphan_model(orig_delay):
+    """Original -> Delay orig_delay -> Sink (never reaches Combine); clones -> Delay 3 / 7 -> Combine."""
+    m = Model()
+    src = m.add(Source("src", 1.0, limit=1))
+    sp = m.add(Split("split", 2))
+    od = m.add(Delay("od", orig_delay))
+    gone = m.add(Sink("gone"))
+    sel = m.add(SelectOutput("sel", choose=lambda e, b: e.id - e.clone_of.id - 1, n=2))
+    cb = m.add(Combine("combine"))
+    k = m.add(Sink("sink"))
+    m.connect(src.out, sp.inp)
+    m.connect(sp.out, od.inp)
+    m.connect(od.out, gone.inp)
+    m.connect(sp.clones_out, sel.inp)
+    for i, dt in enumerate((3.0, 7.0)):
+        d = m.add(Delay(f"c{i}", dt))
+        m.connect(sel.outs[i], d.inp)
+        m.connect(d.out, cb.inp)
+    m.connect(cb.out, k.inp)
+    return m
+
+
+def test_clone_arriving_after_original_ended_is_destroyed_as_orphan():
+    ev = events(orphan_model(0.5).run(until=20), COLS)  # original destroyed at 1.5
+    orphan = '{"clone_of": 0, "reason": "orphan"}'
+    assert (4.0, "destroy", 1, "combine", orphan) in ev
+    assert (8.0, "destroy", 2, "combine", orphan) in ev
+
+
+def test_waiting_clone_is_destroyed_when_its_original_ends():
+    ev = events(orphan_model(5.0).run(until=20), COLS)  # clone 1 waits from 4, original ends at 6
+    orphan = '{"clone_of": 0, "reason": "orphan"}'
+    assert [x for x in ev if x[0] == 6.0 and x[1] == "destroy"] == [
+        (6.0, "destroy", 0, "gone", None), (6.0, "destroy", 1, "combine", orphan)]
+    assert (8.0, "destroy", 2, "combine", orphan) in ev

@@ -101,3 +101,19 @@ def test_timeout_into_blocked_target_waits_then_leaves():
     assert (4.5, "block", 2, "q", "timeout_out") in ev
     assert (7.5, "exit", 2, "q", "timeout_out") in ev
     assert not any(k == "exit" and e == 2 and b == "q" and p == "out" for (_, k, e, b, p) in ev)
+
+
+def test_priority_callable_and_attribute_name():
+    acuity = iter([3, 1, 2, 1])
+    make = lambda: Entity(acuity=next(acuity))
+    # entity 0 starts at once; then lowest acuity first, FIFO on ties: 1, 3, 2
+    r = line("priority", n=4, entity=make, priority=lambda e: -e.acuity).run(until=100)
+    assert served_order(r) == [0, 1, 3, 2]
+    sev = iter([1, 5, 9, 5])
+    r = line("priority", n=4, entity=lambda: Entity(severity=next(sev)), priority="severity").run(until=100)
+    assert served_order(r) == [0, 2, 1, 3]
+
+
+def test_priority_needs_priority_discipline():
+    with pytest.raises(ValueError):
+        Queue("q", priority="severity")

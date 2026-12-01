@@ -1,4 +1,5 @@
 """Model: holds blocks and connections, runs replications, produces a trace."""
+import numbers
 import random
 from functools import cached_property
 from importlib.metadata import version
@@ -6,6 +7,7 @@ from importlib.metadata import version
 import simpy
 
 from vz.core import trace
+from vz.core.callables import call
 from vz.core.entity import Entity
 from vz.core.errors import SimError
 from vz.core.ports import InPort, OutPort
@@ -13,11 +15,45 @@ from vz.resources.dispatch import Dispatcher
 from vz.resources.pool import ResourcePool
 
 
+class Var:
+    """A model-level number (stock on hand, orders open). Every change records a `var` row with
+    data {"name", "value"}; the value resets to `initial` at the start of every replication."""
+
+    def __init__(self, model, name, initial):
+        self.model, self.name, self.initial = model, name, _number(name, initial)
+        self._value = initial
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, v):
+        if self.model.env is None:
+            raise SimError(f"var {self.name!r}: change it during a run (set the start value with initial)")
+        self._value = _number(self.name, v)
+        self.model.record("var", data={"name": self.name, "value": self._value})
+
+    def add(self, dx):
+        self.value = self._value + _number(self.name, dx)
+
+    def _reset(self):
+        self._value = self.initial
+        self.model.record("var", data={"name": self.name, "value": self.initial})
+
+
+def _number(name, v):
+    if not isinstance(v, numbers.Real) or isinstance(v, bool):
+        raise TypeError(f"var {name!r}: value must be a number, got {v!r}")
+    return v
+
+
 class Model:
     def __init__(self, seed=0):
         self.seed = seed
         self.blocks = {}
         self.pools = {}
+        self.vars = {}
         self.env = None
         self.rng = None
         self.rep = 0
@@ -41,6 +77,15 @@ class Model:
         if out.target is not None:
             raise ValueError(f"{out.block.id}.{out.name} is already connected")
         out.target = inp
+
+    def var(self, name, initial=0) -> Var:
+        """A traced model-level number; see Var."""
+        if not isinstance(name, str) or not name:
+            raise ValueError("var name must be a non-empty string")
+        if name in self.vars:
+            raise ValueError(f"duplicate var {name!r}")
+        self.vars[name] = v = Var(self, name, initial)
+        return v
 
     @property
     def now(self):
@@ -66,7 +111,7 @@ class Model:
             b._signal()
 
     def new_entity(self, factory, block):
-        e = factory()
+        e = call(factory, 0, rng=self.rng)
         if not isinstance(e, Entity):
             raise SimError(f"{block.id}: entity factory returned {type(e).__name__}, not an Entity")
         e.id = self._next_id
@@ -85,6 +130,7 @@ class Model:
                 for b in self.blocks.values() for p in b.outputs
             ],
             "pools": [{"id": p.id, "type": type(p).__name__, **p.params()} for p in self.pools.values()],
+            "vars": [{"name": v.name, "initial": v.initial} for v in self.vars.values()],
         }
 
     def _elaborate(self):
@@ -113,6 +159,8 @@ class Model:
             self._dispatch = Dispatcher(self)
             for x in (*self.pools.values(), *self.blocks.values()):
                 x._setup()
+            for v in self.vars.values():
+                v._reset()
             for x in (*self.pools.values(), *self.blocks.values()):
                 x._start()
             self.env.run(until=until)
