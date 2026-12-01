@@ -90,14 +90,13 @@ def test_quantity_reached_only_on_a_later_shift_is_fine():
     assert m.run(100).stats[("block", "k", "entries")].mean == 3
 
 
-@pytest.mark.xfail(strict=True, reason="D09: a hold-and-wait deadlock ends the run silently (decision needed)")
 def test_hold_and_wait_deadlock_is_reported():
     m = Model()
     a, b = m.add(ResourcePool("a", 1)), m.add(ResourcePool("b", 1))
     for i, (x, y) in enumerate([(a, b), (b, a)]):
         chain(m, Source(f"s{i}", once(0.0), limit=1), Seize(f"z{i}a", x), Delay(f"d{i}", 1), Seize(f"z{i}b", y),
               Release(f"r{i}"), Sink(f"k{i}"))
-    with pytest.raises(SimError, match="deadlock"):
+    with pytest.warns(RuntimeWarning, match="deadlock at t=100"):
         m.run(100)
 
 

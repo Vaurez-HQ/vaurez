@@ -1,6 +1,7 @@
 """Model: holds blocks and connections, runs replications, produces a trace."""
 import numbers
 import random
+import warnings
 from collections import Counter
 from functools import cached_property
 from importlib.metadata import version
@@ -139,6 +140,37 @@ class Model:
         e._model = self
         return e
 
+    def _warn_deadlock(self):
+        """Warn about a hold-and-wait cycle: waiting entities each holding a unit another one needs."""
+        waits = {r.entity: r for r in self._dispatch.pending}
+        edges = {e: [u.holder for opt in r.options for pool in opt for u in pool.units
+                     if u.holder in waits and u.holder is not e] for e, r in waits.items()}
+        state = {}  # entity -> 1 on the current path, 2 done
+        for start in edges:
+            if start in state:
+                continue
+            path, stack = [], [(start, iter(edges[start]))]
+            state[start] = 1
+            path.append(start)
+            while stack:
+                e, it = stack[-1]
+                nxt = next(it, None)
+                if nxt is None:
+                    stack.pop()
+                    path.pop()
+                    state[e] = 2
+                elif state.get(nxt) == 1:
+                    cycle = path[path.index(nxt):]
+                    held = lambda a: ", ".join(repr(u) for u in a.held)
+                    msg = "; ".join(f"{a!r} in {waits[a].block.id} holds {held(a)}" for a in cycle)
+                    warnings.warn(f"replication {self.rep}: deadlock at t={self.env.now}, each waits for a unit "
+                                  f"the next one holds: {msg}", RuntimeWarning, stacklevel=3)
+                    return
+                elif nxt not in state:
+                    state[nxt] = 1
+                    path.append(nxt)
+                    stack.append((nxt, iter(edges[nxt])))
+
     def _zero_time_loop(self):
         recent = Counter(r[5] for r in self._rec.rows[-10_000:] if r[5] is not None)
         top = ", ".join(f"{b} ({n})" for b, n in recent.most_common(3))
@@ -195,6 +227,7 @@ class Model:
             except Exception as ex:
                 _locate(ex, self)
                 raise
+            self._warn_deadlock()
         meta = {"version": version("vz"), "seed": self.seed, "until": until, "warmup": float(warmup),
                 "replications": replications, "graph": self.graph()}
         return RunResult(self._rec.table(meta))
