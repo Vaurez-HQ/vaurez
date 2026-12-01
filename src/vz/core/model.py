@@ -129,6 +129,8 @@ class Model:
         e = call(factory, 0, rng=self.rng)
         if not isinstance(e, Entity):
             raise SimError(f"{block.id}: entity factory returned {type(e).__name__}, not an Entity")
+        if getattr(e, "id", None) is not None:
+            raise SimError(f"{block.id}: entity factory returned {e!r}, which already exists; return a new Entity each call")
         e.id = self._next_id
         self._next_id += 1
         e.block = block

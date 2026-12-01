@@ -113,7 +113,6 @@ def test_custom_removes_unbatched_member_while_blocked():
     assert lost(m.run(30)) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="D10: sending an entity twice fails with a raw list.remove ValueError")
 def test_custom_sending_twice_is_a_clear_error():
     def proc(b, e, port):
         b.send(e)
@@ -122,7 +121,6 @@ def test_custom_sending_twice_is_a_clear_error():
         chain_run(Source("s", 1, limit=1), Custom("c", proc), Sink("k"))
 
 
-@pytest.mark.xfail(strict=True, reason="D10: sending another block's entity fails with a raw ValueError")
 def test_custom_sending_a_foreign_entity_is_a_clear_error():
     m = Model()
     d = Delay("d", 100)
@@ -142,7 +140,6 @@ def test_custom_sending_a_foreign_entity_is_a_clear_error():
         m.run(20)
 
 
-@pytest.mark.xfail(strict=True, reason="D11: a factory returning a live entity corrupts the trace")
 def test_factory_returning_a_live_entity_is_refused():
     shared = Entity()
     m = Model()
