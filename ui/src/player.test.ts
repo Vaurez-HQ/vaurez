@@ -15,17 +15,29 @@ function replayTo(t: number): State {
 }
 
 // Fake server over the fixture. manual: pulls wait for release(). chunk: rows per pull.
-function fake({ manual = false, chunk = Infinity } = {}) {
+// stopAt: a pull starting before that seq ends at it. failPull / failState: the next such call rejects.
+function fake({ manual = false, chunk = Infinity, stopAt = -1 } = {}) {
   const waiting: (() => void)[] = []
   const src = {
     pulls: 0,
+    failPull: false,
+    failState: false,
     release: () => waiting.splice(0).forEach((go) => go()),
     async state(t: number) {
+      if (src.failState) {
+        src.failState = false
+        throw new Error('state failed')
+      }
       return { state: newState(clinic.meta), rows: rows.filter((r) => r[1] <= t) }
     },
     pull(after: number, count: number) {
       src.pulls++
-      const out = rows.filter((r) => r[0] > after).slice(0, Math.min(count, chunk))
+      if (src.failPull) {
+        src.failPull = false
+        return Promise.reject(new Error('ws closed'))
+      }
+      let out = rows.filter((r) => r[0] > after).slice(0, Math.min(count, chunk))
+      if (after < stopAt) out = out.filter((r) => r[0] <= stopAt)
       const res = { rows: out, done: out.length === 0 || out[out.length - 1][0] === rows[rows.length - 1][0] }
       return new Promise<typeof res>((ok) => (manual ? waiting.push(() => ok(res)) : ok(res)))
     },
@@ -121,4 +133,72 @@ test('dotAt: hit at a drawn dot, miss 20px away', () => {
   const d = dots.find((d) => d.eid === 7)!
   expect(hitTest(dots, d.x, d.y, 6)).toBe(7)
   expect(hitTest(dots, d.x + 20, d.y, 6)).toBe(null)
+})
+
+test('a failed pull pauses with error set; resuming retries and plays on', async () => {
+  const src = fake()
+  src.failPull = true
+  const p = new Player(src, end)
+  p.playing = true
+  await p.seek(0)
+  await flush()
+  expect(p.playing).toBe(false)
+  expect(p.error?.message).toBe('ws closed')
+  p.error = null
+  p.playing = true
+  p.tick(0)
+  await flush()
+  p.tick(50)
+  expect(src.pulls).toBe(2)
+  expect(p.t).toBe(50)
+  expect(p.state).toEqual(replayTo(50))
+})
+
+test('a failed seek keeps the prior state and t, sets error, and does not throw', async () => {
+  const src = fake()
+  const p = new Player(src, end)
+  await p.seek(0)
+  await flush()
+  p.playing = true
+  p.tick(100)
+  const before = structuredClone(p.state)
+  src.failState = true
+  await p.seek(50)
+  expect(p.t).toBe(100)
+  expect(p.state).toEqual(before)
+  expect(p.error?.message).toBe('state failed')
+  expect(p.playing).toBe(false)
+  p.error = null
+  p.playing = true
+  p.tick(10)
+  expect(p.t).toBe(110)
+  expect(p.state).toEqual(replayTo(110))
+})
+
+test('seek clamps t before asking the source', async () => {
+  const src = fake()
+  const asked: number[] = []
+  const state = src.state
+  src.state = (t: number) => (asked.push(t), state(t))
+  const p = new Player(src, end)
+  await p.seek(-5)
+  await p.seek(end + 100)
+  expect(asked).toEqual([0, end])
+})
+
+test('an exit ending one pull and its enter in the next still glide once', async () => {
+  const i = rows.findIndex((r, k) => r[1] > 0 && r[2] === 'exit' && rows[k + 1][2] === 'enter' && rows[k + 1][3] === r[3])
+  const [exitSeq, te, , eid, from] = rows[i]
+  const src = fake({ manual: true, stopAt: exitSeq })
+  const p = new Player(src, end)
+  await p.seek(0)
+  src.release()
+  await flush()
+  p.playing = true
+  p.tick(te)
+  expect(p.state.seq).toBe(exitSeq)
+  src.release()
+  await flush()
+  const glides = p.tick(0)
+  expect(glides.filter((g) => g.eid === eid)).toEqual([{ eid, from, to: rows[i + 1][4], startedWall: expect.any(Number) }])
 })

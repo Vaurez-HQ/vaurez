@@ -18,7 +18,7 @@ export class Player {
   speed = 1
   playing = false
   state: State = { t: 0, seq: -1, where: {}, blocked: {}, pools: {}, vars: {}, gates: {} }
-  error: Error | null = null
+  error: Error | null = null // set when a pull or seek fails; clear it to resume
   end: number
   private source: Source
   private buf: Row[] = []
@@ -53,14 +53,23 @@ export class Player {
     return glides
   }
 
+  // Never rejects. On failure it sets error, pauses, and keeps the previous state and t.
   async seek(t: number): Promise<void> {
+    t = Math.max(0, Math.min(this.end, t))
     const g = ++this.gen
+    const wasReady = this.ready
     this.ready = false
-    const { state, rows } = await this.source.state(t)
+    let got: Awaited<ReturnType<Source['state']>>
+    try {
+      got = await this.source.state(t)
+    } catch (e) {
+      if (g === this.gen) this.fail(e as Error, wasReady)
+      return
+    }
     if (g !== this.gen) return
-    this.state = structuredClone(state)
-    for (const r of rows) applyRow(this.state, r)
-    this.t = Math.max(0, Math.min(this.end, t))
+    this.state = structuredClone(got.state)
+    for (const r of got.rows) applyRow(this.state, r)
+    this.t = t
     this.buf = []
     this.head = 0
     this.done = false
@@ -85,9 +94,16 @@ export class Player {
       },
       (e: Error) => {
         this.pulling = false
-        if (g === this.gen) this.error = e
+        if (g === this.gen) this.fail(e, this.ready)
       },
     )
+  }
+
+  // Pauses with error set. No pulls until the caller clears error (then the next tick retries) or seeks.
+  private fail(e: Error, ready: boolean) {
+    this.error = e
+    this.playing = false
+    this.ready = ready
   }
 }
 
