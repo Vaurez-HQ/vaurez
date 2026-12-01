@@ -35,9 +35,13 @@ export class RowStream {
     this.ws.onmessage = (ev) => {
       const w = this.waiting.shift()
       if (!w) return
-      const m = JSON.parse(ev.data)
-      if (m.error) w.rej(new Error(m.error))
-      else w.res(m)
+      try {
+        const m = JSON.parse(ev.data)
+        if (m.error) w.rej(new Error(m.error))
+        else w.res(m)
+      } catch (e) {
+        w.rej(e as Error)
+      }
     }
     this.ws.onclose = () => {
       for (const w of this.waiting.splice(0)) w.rej(new Error('ws closed'))
@@ -46,6 +50,7 @@ export class RowStream {
 
   async pull(afterSeq: number, count: number): Promise<Pull> {
     await this.ready
+    if (this.ws.readyState !== WebSocket.OPEN) throw new Error('ws closed')
     return new Promise((res, rej) => {
       this.waiting.push({ res, rej })
       this.ws.send(JSON.stringify({ rep: this.rep, after_seq: afterSeq, count }))
