@@ -20,6 +20,7 @@ export default function App() {
   const [, setVer] = useState(0) // one bump per frame
   const [view, setView] = useState({ t: 0, state: null as Player['state'] | null, glides: [] as Glide[] })
   const glides = useRef<Glide[]>([])
+  const stream = useRef<RowStream | null>(null)
 
   useEffect(() => {
     getMeta().then((m) => { setMeta({ graph: m.meta.graph, reps: m.reps, end: m.end }); setRep(m.reps[0]) }, (e: Error) => setLoadErr(e.message))
@@ -28,8 +29,8 @@ export default function App() {
   // One player and one rAF loop per rep.
   useEffect(() => {
     if (!meta) return
-    const stream = new RowStream(rep)
-    const p = new Player({ state: (t) => getState(rep, t), pull: (a, n) => stream.pull(a, n) }, meta.end)
+    stream.current = new RowStream(rep)
+    const p = new Player({ state: (t) => getState(rep, t), pull: (a, n) => stream.current!.pull(a, n) }, meta.end)
     player.current = p
     glides.current = []
     let live = true
@@ -48,17 +49,24 @@ export default function App() {
       last = performance.now()
       id = requestAnimationFrame(frame)
     })
-    return () => { live = false; cancelAnimationFrame(id); stream.close() }
+    return () => { live = false; cancelAnimationFrame(id); stream.current?.close() }
   }, [meta, rep])
 
   const p = player.current
   const play = () => {
     if (!p) return
     if (p.playing) p.playing = false
-    else if (p.t >= p.end) p.seek(0).then(() => { p.playing = true })
+    else if (p.t >= p.end) p.seek(0).then(() => { if (!p.error) p.playing = true })
     else p.playing = true
   }
-  const retry = () => { if (p) { p.error = null; void p.seek(p.t) } }
+  // A closed socket never recovers, so Retry swaps in a fresh stream. Re-seek only if the player is not ready.
+  const retry = () => {
+    if (!p || !meta) return
+    stream.current?.close()
+    stream.current = new RowStream(rep)
+    p.error = null
+    if (!p.isReady) void p.seek(p.t)
+  }
   const onEntity = useCallback((e: number) => setEid(e), [])
   const pickRep = (r: number) => { setEid(null); setRep(r) }
 

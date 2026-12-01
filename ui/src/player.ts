@@ -34,6 +34,8 @@ export class Player {
     this.end = end
   }
 
+  get isReady() { return this.ready }
+
   tick(wallDt: number, now = performance.now()): Glide[] {
     const glides: Glide[] = []
     if (!this.ready) return glides
