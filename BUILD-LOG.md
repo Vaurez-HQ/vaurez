@@ -28,3 +28,4 @@ What was done when, newest last. One entry per working block: date and time (IST
 - **15:11 to 15:40** Fix round D (`docs/superpowers/plans/2026-12-01-fixes-d.md`): 20 of 21 findings fixed, D20 wontfix (documented). Valid-model traces stay byte-identical to main.
 - **17:23** Second hypothesis run finds another Split/Combine case; D21 redone as structural pairing (a Split pairs with the Combines reachable from both its outputs). 702 tests pass.
 - **18:00** Third overnight-scale hypothesis run started. This build log started.
+- **18:10** AGENTS.md added: repo guide for coding agents, including the rule to keep this log.

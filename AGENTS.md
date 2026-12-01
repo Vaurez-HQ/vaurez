@@ -1,0 +1,68 @@
+# AGENTS.md
+
+Guide for coding agents working in this repo. Read it before changing anything.
+
+## What vz is
+
+A discrete-event simulator on SimPy, built to compete with AnyLogic. Phase 1 is the headless core: a domain-neutral block library, resource pools, and a trace that records every event. Stats, reports, and validation all derive from the trace. Later phases: performance work (planned, parked), a Replay UI (FastAPI + React), then canvas, live mode, 2D/3D, desktop, and verticals.
+
+**The trace is the single source of truth.** Every movement goes through ports and every seize, release, and preemption goes through the dispatcher, so user code is recorded and invariant-checked like built-in blocks. A seed gives a byte-identical trace; keep it that way.
+
+## Layout
+
+| path | what |
+|---|---|
+| `src/vz/core/` | `model.py` (Model, Var, run loop), `ports.py` (offer/accept handshake, the only place entities move), `block.py` (Block base), `trace.py` (schema, recorder, read/write), `entity.py`, `callables.py` (rng-by-arity convention), `errors.py` |
+| `src/vz/blocks/` | Source, Sink, Delay, Queue, SelectOutput, Seize, Release, Service, Batch, Unbatch, Split, Combine, Hold, Wait, Custom |
+| `src/vz/resources/` | `pool.py` (pools, schedules, failures), `dispatch.py` (requests, grants, preemption) |
+| `src/vz/dist.py` | distributions, `as_sampler`, `rate_schedule` |
+| `src/vz/stats.py`, `report.py`, `cli.py`, `invariants.py` | summaries, HTML report, `vz` CLI, trace invariants |
+| `src/vz/validation/` | analytical cases behind `vz validate` |
+| `tests/` | `blocks/` (one suite per block), `unit/`, `golden/`, `analytical/`, `oracle/` (Ciw), `property/` (hypothesis), `determinism/`, `invariants/`, `adversarial/` |
+| `examples/`, `examples/dogfood/` | small examples; five dogfood models, each with its EXPECTED numbers written before it ran |
+| `bench/` | performance benchmarks and floors |
+| `docs/superpowers/specs/2026-11-30-vz-core-design.md` | the design spec; every behavior decision lands here |
+| `docs/superpowers/plans/` | one plan per phase or fix round |
+| `docs/dogfood/`, `docs/adversarial/` | findings ledgers |
+| `docs/perf/` | baseline and deep-dive performance reports |
+| `BUILD-LOG.md` | what was done when |
+
+## Commands
+
+```sh
+uv sync                                 # install (dev)
+uv run pytest -q                        # full suite, about 90 s; invariants checked on every Model.run
+uv run pytest tests/adversarial         # attack tests
+uv run vz validate                      # analytical cases on 3 fixed seeds: expect 0 FAIL
+uv run vz run examples/mm1.py --until 1000 --reps 5
+VZ_HYP_EXAMPLES=5000 VZ_HYP_UNTIL=200 VZ_HYP_DEPTH=3 VZ_HYP_WIDTH=4 \
+  uv run pytest tests/property --hypothesis-seed=20261201   # overnight-scale property run, about 25 min
+```
+
+## Workflow
+
+- Each phase goes: spec section, then a plan in `docs/superpowers/plans/`, then execution. A fix round works from a findings ledger.
+- TDD. A finding gets a test first; a known bug is a `strict` xfail asserting the wanted behavior, so a fix flips it.
+- Defaults keep behavior. Valid models must keep byte-identical traces: check the golden tests and compare the dogfood traces against `main` before merging an engine change.
+- Every new trace kind gets invariants, a golden test, and a spec note.
+- Mark ledger rows `fixed <sha>`, `wontfix <reason>`, or `open`.
+- Statistical checks use the 99% CI on fixed seeds. Never tune a seed to make a test pass; check a suspect result on 3 seeds.
+- Work on a branch. Push, PR, and merge to `main` only when the maintainer asks; merges are merge commits.
+
+## BUILD-LOG.md
+
+Keep `BUILD-LOG.md` current. At every stop (a phase or fix round done, a PR merged, a decision made, an overnight run's result) append one short entry, newest last: date and time, what happened, and where it lives (plan, ledger, PR, commit). Commit it with the work or right after.
+
+## Writing and commits
+
+- No em dashes or en dashes anywhere: code, comments, docs, commit messages. Use a period, comma, colon, semicolon, or parentheses.
+- Commit messages say what changed and why. No `Co-Authored-By` or other AI attribution lines.
+- Git author email: harshit@hsbhandari.com.
+- Short, plain sentences in docs. Put long material in a file under `docs/`, not in chat.
+- Lazy and minimal: no abstraction nobody asked for, no new dependency if avoidable. Mark a deliberate shortcut with a `ponytail:` comment naming its ceiling and the upgrade path.
+
+## Rules for user-facing behavior
+
+- Bad user input is an error with a clear message naming the block, never a silent wrong result or a hang. Prefer `SimError(f"{block.id}: ...")`.
+- User callables may take the replication rng as one extra trailing positional argument (`vz.core.callables.call`).
+- Trace row data is strict JSON. Sampled times are numbers >= 0 (`math.inf` allowed).
