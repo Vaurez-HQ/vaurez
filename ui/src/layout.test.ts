@@ -10,6 +10,17 @@ test('layout gives every block a node and every connection an edge, flowing righ
   expect(l.nodes.map((n) => n.id).sort()).toEqual(graph.blocks.map((b: any) => b.id).sort())
   expect(l.edges.length).toBe(graph.connections.length)
   for (const e of l.edges) expect(e.points.length).toBeGreaterThanOrEqual(2)
+  const near = (id: string, p: { x: number; y: number }) => {
+    const n = l.nodes.find((m) => m.id === id)!
+    const tol = 2
+    return p.x >= n.x - tol && p.x <= n.x + n.w + tol && p.y >= n.y - tol && p.y <= n.y + n.h + tol
+  }
+  l.edges.forEach((e, i) => {
+    const c = graph.connections[i]
+    expect([e.from, e.out, e.to, e.in]).toEqual([c.from, c.out, c.to, c.in])
+    expect(near(e.from, e.points[0])).toBe(true)
+    expect(near(e.to, e.points[e.points.length - 1])).toBe(true)
+  })
   const x = (id: string) => l.nodes.find((n) => n.id === id)!.x
   const source = graph.blocks.find((b: any) => b.type === 'Source')!.id
   const sink = graph.blocks.find((b: any) => b.type === 'Sink')!.id

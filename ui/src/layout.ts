@@ -23,7 +23,7 @@ export async function layout(graph: Graph): Promise<Layout> {
   })
   const nodes = (res.children ?? []).map((n) => ({ id: n.id, x: n.x ?? 0, y: n.y ?? 0, w: n.width ?? NODE_W, h: n.height ?? NODE_H }))
   const edges = graph.connections.map((c, i) => {
-    const sec = (res.edges as any)?.[i]?.sections?.[0]
+    const sec = (res.edges as any[] | undefined)?.find((e) => e.id === String(i))?.sections?.[0]
     const points: Pt[] = sec ? [sec.startPoint, ...(sec.bendPoints ?? []), sec.endPoint] : []
     return { ...c, points: points.map((p) => ({ x: p.x, y: p.y })) }
   })
