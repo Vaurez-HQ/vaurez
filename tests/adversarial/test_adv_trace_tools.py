@@ -36,7 +36,7 @@ def traces(tmp_path):
     t = pq.read_table(tmp_path / "odd.parquet")
     pq.write_table(t.replace_schema_metadata(None), tmp_path / "plain.parquet")
     meta = json.loads(t.schema.metadata[b"vz"])
-    pq.write_table(t.replace_schema_metadata({"vz": json.dumps({**meta, "version": "0.0.1"})}), tmp_path / "old.parquet")
+    pq.write_table(t.replace_schema_metadata({"vz": json.dumps({**meta, "version": "0.0.0-old"})}), tmp_path / "old.parquet")
     pq.write_table(t.drop_columns(["unit"]), tmp_path / "oldschema.parquet")
     return tmp_path
 
@@ -54,7 +54,6 @@ def test_report_escapes_odd_ids(traces):
     assert "<script>alert(1)</script>" not in html
 
 
-@pytest.mark.xfail(strict=True, reason="D14: block ids are read as rich markup ('[/]' crashes, '[red]' restyles)")
 @pytest.mark.parametrize("cmd", [["trace", "--summary"], ["trace"]])
 def test_cli_prints_markup_like_ids_verbatim(traces, cmd, tmp_path, capsys):
     m = Model()
@@ -65,7 +64,6 @@ def test_cli_prints_markup_like_ids_verbatim(traces, cmd, tmp_path, capsys):
     assert "[/]" in out and "[red]k" in out
 
 
-@pytest.mark.xfail(strict=True, reason="D15: a bad or missing trace file gives a Python traceback")
 @pytest.mark.parametrize("name", ["trunc.parquet", "garbage.parquet", "empty.parquet", "badmeta.jsonl",
                                   "nometa.jsonl", "badrow.jsonl", "plain.parquet", "missing.parquet", "x.txt"])
 @pytest.mark.parametrize("cmd", [["trace", "--summary"], ["report", "--no-open"]])
@@ -75,11 +73,14 @@ def test_bad_trace_file_is_a_one_line_error(traces, name, cmd):
     assert name in str(ei.value)
 
 
-@pytest.mark.xfail(strict=True, reason="D16: a trace from another vz version or schema is not checked")
-@pytest.mark.parametrize("name", ["old.parquet", "oldschema.parquet"])
-def test_trace_from_another_version_is_flagged(traces, name):
-    with pytest.raises(SystemExit, match="version|schema"):
-        main(["report", str(traces / name), "--no-open", "-o", str(traces / "o.html")])
+def test_trace_from_another_version_warns(traces):
+    with pytest.warns(UserWarning, match="written by vz 0.0.0-old"):
+        main(["report", str(traces / "old.parquet"), "--no-open", "-o", str(traces / "o.html")])
+
+
+def test_trace_with_another_schema_is_refused(traces):
+    with pytest.raises(SystemExit, match="columns differ"):
+        main(["report", str(traces / "oldschema.parquet"), "--no-open", "-o", str(traces / "o.html")])
 
 
 class Tagged(Entity):

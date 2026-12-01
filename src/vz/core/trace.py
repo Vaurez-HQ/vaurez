@@ -1,5 +1,7 @@
 """Trace: one row per event. The only record of what happened in a run."""
 import json
+import warnings
+from importlib.metadata import version
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -96,8 +98,28 @@ def write(table: pa.Table, path) -> None:
         pq.write_table(table, path)
 
 
+class TraceError(ValueError):
+    """A file that is not a readable vz trace. The message starts with the path."""
+
+
 def read(path) -> pa.Table:
-    return _read_jsonl(path) if _format(path) == "jsonl" else pq.read_table(path)
+    """Read a trace. Raises TraceError for a file that is missing, damaged, or not a vz trace of this
+    schema; warns when it was written by another vz version."""
+    try:
+        t = _read_jsonl(path) if _format(path) == "jsonl" else pq.read_table(path)
+        head = json.loads((t.schema.metadata or {})[b"vz"])
+    except (OSError, ValueError, KeyError, TypeError, pa.ArrowException) as e:  # JSON and Arrow errors are ValueErrors
+        reason = "no vz header (not written by vz)" if isinstance(e, KeyError) and e.args == (b"vz",) else (
+            f"{type(e).__name__}: {e}")
+        raise TraceError(f"{path}: not a readable vz trace: {reason}") from None
+    if not t.schema.remove_metadata().equals(SCHEMA):
+        raise TraceError(f"{path}: its columns differ from this vz's trace schema "
+                         f"({', '.join(t.schema.names)} vs {', '.join(SCHEMA.names)})")
+    if not isinstance(head, dict):
+        raise TraceError(f"{path}: its vz header is not a JSON object")
+    if head.get("version") != version("vz"):
+        warnings.warn(f"{path}: written by vz {head.get('version')}, this is vz {version('vz')}", stacklevel=2)
+    return t
 
 
 def rows(table: pa.Table):
