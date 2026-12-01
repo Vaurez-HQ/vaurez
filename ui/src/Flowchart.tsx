@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ReactFlow, MarkerType, type Edge, type Node } from '@xyflow/react'
+import { ReactFlow, MarkerType, useNodesState, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { BlockNode } from './BlockNode'
 import { PolyEdge } from './PolyEdge'
@@ -23,14 +23,17 @@ export function Flowchart({ graph, state, onReady, children }: { graph: Graph; s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graph])
   const counts = useMemo(() => counters(state, graph), [state, graph])
-  const nodes: Node[] = useMemo(
-    () =>
-      (lay?.nodes ?? []).map((n) => {
-        const b = graph.blocks.find((x) => x.id === n.id)!
-        return { id: n.id, type: 'block', position: { x: n.x, y: n.y }, data: { type: b.type, label: b.id, counts: counts[b.id] } }
-      }),
-    [lay, graph, counts],
-  )
+  // Nodes live in state so React Flow keeps its measured sizes and handle bounds (needed for edges to render).
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
+  useEffect(() => {
+    setNodes((lay?.nodes ?? []).map((n) => {
+      const b = graph.blocks.find((x) => x.id === n.id)!
+      return { id: n.id, type: 'block', position: { x: n.x, y: n.y }, data: { type: b.type, label: b.id, counts: undefined } }
+    }))
+  }, [lay, graph])
+  useEffect(() => {
+    setNodes((ns) => ns.map((n) => ({ ...n, data: { ...n.data, counts: counts[n.id] } })))
+  }, [counts, lay])
   const edges: Edge[] = useMemo(
     () => (lay?.edges ?? []).map((e, i) => ({ id: String(i), type: 'poly', source: e.from, target: e.to, data: { points: e.points }, markerEnd: { type: MarkerType.ArrowClosed } })),
     [lay],
@@ -39,7 +42,7 @@ export function Flowchart({ graph, state, onReady, children }: { graph: Graph; s
   // ReactFlow mounts only once nodes exist, so fitView sees them.
   return (
     <div style={{ width: '100%', height: '100%' }}>
-      <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} nodesDraggable={false} nodesConnectable={false} fitView minZoom={0.1}>
+      <ReactFlow nodes={nodes} onNodesChange={onNodesChange} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} nodesDraggable={false} nodesConnectable={false} fitView minZoom={0.1}>
         {children}
       </ReactFlow>
     </div>

@@ -1,7 +1,7 @@
 # vz Replay UI: design spec (Phase 2)
 
 Date: 2026-12-01
-Status: draft, for approval
+Status: implemented (2026-12-01, branch `replay-ui`)
 Builds on: `docs/superpowers/specs/2026-11-30-vz-core-design.md` (roadmap item 2)
 
 ## Intent
@@ -86,6 +86,18 @@ State at t comes from **snapshots**: when it opens a trace, the backend replays 
 - A move glides along its edge for a short fixed visual time, since moves take no sim time.
 - The backend holds the whole trace in memory with pyarrow (`ponytail:` ceiling: traces bigger than RAM; upgrade: read Parquet row groups on demand).
 - Charts: uPlot (small, fast with streaming data). Layout: elkjs.
+
+## Built (decisions and deviations)
+
+- Playback uses one WebSocket, `/ws/rows`, not `/ws/play`. The browser sends `{rep, after_seq, count}` and gets `{rows, done}`; the player in the browser owns the clock, speed, and glides. The server stays stateless per request.
+- Layout is elkjs. Its edge polylines are drawn as custom React Flow edges (`PolyEdge`), so edges and glide dots share one geometry. Nodes are kept in React Flow state (`useNodesState`); with plain props React Flow never measured them and drew no edges.
+- Dots: a canvas child of `<ReactFlow>` sharing its viewport; clicks are caught on the parent and hit-tested in flow coordinates.
+- Seeking while dragging the timeline previews the time and commits on release.
+- A failed row pull or seek pauses playback with an error banner and keeps the prior state; Retry rebuilds the row stream and re-seeks only when it is not ready.
+- Changing the rep returns the clock to t = 0.
+- Block counters show contents, blocked, busy over total (capacity summed over the block's pools), and open or closed for gates.
+- `uvicorn[standard]` is the serve dependency: plain uvicorn has no WebSocket library and `/ws/rows` answers 404.
+- Checked in a real browser on the hospital ED trace (2 reps, until 10000). Screenshots: `docs/replay/flow.png`, `docs/replay/journey.png`.
 
 ## Left to the builder
 

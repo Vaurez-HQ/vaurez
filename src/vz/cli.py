@@ -284,7 +284,7 @@ def cmd_serve(args, console):
         raise SystemExit("vz serve: the UI is not built; run: npm --prefix ui ci && npm --prefix ui run build")
     if args.open:
         threading.Timer(1.0, webbrowser.open, [f"http://{args.host}:{args.port}/"]).start()
-    uvicorn.run(serve_app.create_app(tbl, serve_app.STATIC), args.host, args.port)
+    uvicorn.run(serve_app.create_app(tbl, serve_app.STATIC), host=args.host, port=args.port)
 
 
 def main(argv=None):

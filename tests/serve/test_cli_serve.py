@@ -30,6 +30,6 @@ def test_serve_runs_uvicorn(small_trace, tmp_path, monkeypatch):
     (static / "index.html").write_text("<html></html>")
     monkeypatch.setattr("vz.serve.app.STATIC", static)
     calls = []
-    monkeypatch.setattr("uvicorn.run", lambda app, host, port: calls.append((host, port)))
+    monkeypatch.setattr("uvicorn.run", lambda app, *, host, port: calls.append((host, port)))
     main(["serve", str(small_trace)])
     assert calls == [("127.0.0.1", 8765)]

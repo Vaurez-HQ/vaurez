@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { getJourney } from './api'
 
+const f = (x: number | null | undefined) => (x == null ? '' : +x.toFixed(2)) // two decimals so the table fits the side panel
+
 interface Step { block: string; in: number; out: number | null; waited: number; outcome: string }
 
 export function EntityPanel({ rep, eid, onClose }: { rep: number; eid: number; onClose: () => void }) {
@@ -23,7 +25,7 @@ export function EntityPanel({ rep, eid, onClose }: { rep: number; eid: number; o
           <thead><tr><th>block</th><th>in</th><th>out</th><th>waited</th><th>outcome</th></tr></thead>
           <tbody>
             {rows.map((r, i) => (
-              <tr key={i}><td>{r.block}</td><td>{r.in}</td><td>{r.out ?? ''}</td><td>{r.waited}</td><td>{r.outcome}</td></tr>
+              <tr key={i}><td>{r.block}</td><td>{f(r.in)}</td><td>{f(r.out)}</td><td>{f(r.waited)}</td><td>{r.outcome}</td></tr>
             ))}
           </tbody>
         </table>

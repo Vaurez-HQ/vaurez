@@ -17,6 +17,8 @@ A discrete-event simulator on SimPy, built to compete with AnyLogic. Phase 1 is 
 | `src/vz/resources/` | `pool.py` (pools, schedules, failures), `dispatch.py` (requests, grants, preemption) |
 | `src/vz/dist.py` | distributions, `as_sampler`, `rate_schedule` |
 | `src/vz/stats.py`, `report.py`, `cli.py`, `invariants.py` | summaries, HTML report, `vz` CLI, trace invariants |
+| `src/vz/serve/` | `vz serve`: FastAPI app (`app.py`), state replay and snapshots (`state.py`), chart series (`series.py`); serves the built UI from `static/` (gitignored) |
+| `ui/` | Replay UI: React, TypeScript, Vite, React Flow, elkjs, uPlot; vitest tests; builds into `src/vz/serve/static/` |
 | `src/vz/validation/` | analytical cases behind `vz validate` |
 | `tests/` | `blocks/` (one suite per block), `unit/`, `golden/`, `analytical/`, `oracle/` (Ciw), `property/` (hypothesis), `determinism/`, `invariants/`, `adversarial/` |
 | `examples/`, `examples/dogfood/` | small examples; five dogfood models, each with its EXPECTED numbers written before it ran |
@@ -32,6 +34,8 @@ A discrete-event simulator on SimPy, built to compete with AnyLogic. Phase 1 is 
 ```sh
 uv sync                                 # install (dev)
 uv run pytest -q                        # full suite, about 90 s; invariants checked on every Model.run
+npm --prefix ui ci && npm --prefix ui run build   # build the replay UI (needed by `vz serve`)
+npm --prefix ui run test                # UI unit tests (vitest)
 uv run pytest tests/adversarial         # attack tests
 uv run vz validate                      # analytical cases on 3 fixed seeds: expect 0 FAIL
 uv run vz run examples/mm1.py --until 1000 --reps 5
