@@ -6,11 +6,11 @@ Ledger for Part D of `docs/superpowers/plans/2026-11-30-testing-phase.md`. Same 
 - Status: `open` | `fixed <sha>` | `wontfix <reason>`.
 - Every attack is a test in `tests/adversarial/`. A defined behavior is a passing test. A finding is a `strict` xfail that asserts the behavior we want, so fixing it turns the test into an XPASS failure until the marker is removed.
 
-Run: `uv run pytest tests/adversarial` (48 passed, 55 xfailed, about 20 s; the two hang tests use a 5 s subprocess timeout each).
+Run: `uv run pytest tests/adversarial` (48 passed, 56 xfailed, about 20 s; the two hang tests use a 5 s subprocess timeout each).
 
 ## Summary
 
-The engine core held: preemption chains, schedules to zero, failures at release, shared-pool alternatives, a Custom process removing entities from every block, huge splits and batches, extreme horizons, and determinism across `PYTHONHASHSEED` all behave correctly and keep every invariant. What breaks is the boundary with user code. Bad values from user callables pass unchecked (NaN times corrupt the trace silently), hooks that act on the model from inside movement crash, two patterns stall or hang with no diagnostic, and the CLI shows tracebacks for bad input. 20 findings: 6 bug, 1 missing, 6 errors, 4 tooling, 2 friction, 1 docs.
+The engine core held: preemption chains, schedules to zero, failures at release, shared-pool alternatives, a Custom process removing entities from every block, huge splits and batches, extreme horizons, and determinism across `PYTHONHASHSEED` all behave correctly and keep every invariant. What breaks is the boundary with user code. Bad values from user callables pass unchecked (NaN times corrupt the trace silently), hooks that act on the model from inside movement crash, two patterns stall or hang with no diagnostic, and the CLI shows tracebacks for bad input. The overnight hypothesis run found one more engine bug in a valid model: a Split on a clone's branch deadlocks its Combines (D21). 21 findings: 7 bug, 1 missing, 6 errors, 4 tooling, 2 friction, 1 docs.
 
 ## Ranked
 
@@ -18,26 +18,27 @@ Ranked by harm (silent wrong result > hang > crash > bad message) times how like
 
 | rank | id | severity | finding |
 |---|---|---|---|
-| 1 | D01 | bug | A NaN delay puts NaN timestamps into the trace, and the invariants pass it; a NaN interarrival silently stops all arrivals. |
-| 2 | D05 | bug | `remove()` from inside a movement hook (`on_enter`, upstream `on_exit`, `on_at_head`, `on_blocked`) crashes with KeyError, `list.remove`, or a self-interrupt. |
-| 3 | D04 | bug | An `accept` refusal is re-checked only when the block frees space, so an empty block that refuses stalls its whole upstream forever; `model.signal()` does not help. |
-| 4 | D03 | bug | A zero-time cycle, or an unlimited zero interarrival, loops forever at one t: the run hangs with no output. |
-| 5 | D11 | bug | An entity factory that returns an already live entity corrupts the trace; only the test-only invariant check notices. |
-| 6 | D12 | bug | Non-JSON values in traced attrs, `emit`, and unit attrs are stored by `repr`: memory addresses make two runs differ, breaking bit-exact traces. |
-| 7 | D14 | tooling | Block ids are read as rich markup: `[/]` crashes `vz run` and `vz trace`, `[red]k` restyles the output. |
-| 8 | D08 | errors | A request for more units than the pool ever has (`{p: 3}` on 2 units) waits forever, silently. |
-| 9 | D10 | errors | A Custom process that sends an entity it does not hold (twice, or another block's) fails with a raw `list.remove` ValueError. |
-| 10 | D06 | errors | Exceptions raised by user callables carry no block id and no sim time. |
-| 11 | D02 | errors | A negative, None, or str sampled time fails inside SimPy ("Negative delay -1", "'<' not supported") with no block id. `dist.normal` for a time hits this. |
-| 12 | D15 | tooling | Bad trace files (truncated, garbage, empty, bad or missing JSONL meta, bad row, plain Parquet, missing file, wrong suffix) give Python tracebacks. |
-| 13 | D16 | tooling | No version or schema check: a trace from another vz version reads silently; one missing a column fails deep in the report (`KeyError: 'unit'`). |
-| 14 | D13 | tooling | NaN and Infinity are written into the `data` JSON as bare tokens (not JSON; a JS replay UI's `JSON.parse` rejects them). A var accepts NaN. |
-| 15 | D09 | missing | A hold-and-wait deadlock across two pools ends the run silently with the entities stuck. |
-| 16 | D07 | errors | A non-number priority fails in the dispatcher sort ("bad operand type for unary -: 'str'"). |
-| 17 | D19 | errors | A Custom process that is not a generator, or yields a number, fails with a cryptic TypeError or SimPy message. |
-| 18 | D17 | friction | Small validation gaps: `limit=-3` accepted, `capacity=True` taken as 1, `replications=2.5` raw TypeError, `choose` returning `True` taken as output 1. |
-| 19 | D20 | friction | `block.contents` is a public mutable list; mutating it (from a discipline, say) desyncs live state from the trace silently. |
-| 20 | D18 | docs | A callback that iterates a set of strings makes the trace depend on `PYTHONHASHSEED`. The engine itself is verified hash-seed independent. |
+| 1 | D21 | bug | A Split on a clone's branch (nested Split/Combine) makes the inner Combine treat the clone as the outer original's clone: both Combines wait forever, silently; with removals it crashes ("orphan destroyed while holding"). |
+| 2 | D01 | bug | A NaN delay puts NaN timestamps into the trace, and the invariants pass it; a NaN interarrival silently stops all arrivals. |
+| 3 | D05 | bug | `remove()` from inside a movement hook (`on_enter`, upstream `on_exit`, `on_at_head`, `on_blocked`) crashes with KeyError, `list.remove`, or a self-interrupt. |
+| 4 | D04 | bug | An `accept` refusal is re-checked only when the block frees space, so an empty block that refuses stalls its whole upstream forever; `model.signal()` does not help. |
+| 5 | D03 | bug | A zero-time cycle, or an unlimited zero interarrival, loops forever at one t: the run hangs with no output. |
+| 6 | D11 | bug | An entity factory that returns an already live entity corrupts the trace; only the test-only invariant check notices. |
+| 7 | D12 | bug | Non-JSON values in traced attrs, `emit`, and unit attrs are stored by `repr`: memory addresses make two runs differ, breaking bit-exact traces. |
+| 8 | D14 | tooling | Block ids are read as rich markup: `[/]` crashes `vz run` and `vz trace`, `[red]k` restyles the output. |
+| 9 | D08 | errors | A request for more units than the pool ever has (`{p: 3}` on 2 units) waits forever, silently. |
+| 10 | D10 | errors | A Custom process that sends an entity it does not hold (twice, or another block's) fails with a raw `list.remove` ValueError. |
+| 11 | D06 | errors | Exceptions raised by user callables carry no block id and no sim time. |
+| 12 | D02 | errors | A negative, None, or str sampled time fails inside SimPy ("Negative delay -1", "'<' not supported") with no block id. `dist.normal` for a time hits this. |
+| 13 | D15 | tooling | Bad trace files (truncated, garbage, empty, bad or missing JSONL meta, bad row, plain Parquet, missing file, wrong suffix) give Python tracebacks. |
+| 14 | D16 | tooling | No version or schema check: a trace from another vz version reads silently; one missing a column fails deep in the report (`KeyError: 'unit'`). |
+| 15 | D13 | tooling | NaN and Infinity are written into the `data` JSON as bare tokens (not JSON; a JS replay UI's `JSON.parse` rejects them). A var accepts NaN. |
+| 16 | D09 | missing | A hold-and-wait deadlock across two pools ends the run silently with the entities stuck. |
+| 17 | D07 | errors | A non-number priority fails in the dispatcher sort ("bad operand type for unary -: 'str'"). |
+| 18 | D19 | errors | A Custom process that is not a generator, or yields a number, fails with a cryptic TypeError or SimPy message. |
+| 19 | D17 | friction | Small validation gaps: `limit=-3` accepted, `capacity=True` taken as 1, `replications=2.5` raw TypeError, `choose` returning `True` taken as output 1. |
+| 20 | D20 | friction | `block.contents` is a public mutable list; mutating it (from a discipline, say) desyncs live state from the trace silently. |
+| 21 | D18 | docs | A callback that iterates a set of strings makes the trace depend on `PYTHONHASHSEED`. The engine itself is verified hash-seed independent. |
 
 ## Decisions needed
 
@@ -58,7 +59,17 @@ Ranked by harm (silent wrong result > hang > crash > bad message) times how like
 
 ## D2: hypothesis at scale
 
-Pending (running).
+Command: `VZ_HYP_EXAMPLES=5000 VZ_HYP_UNTIL=200 VZ_HYP_DEPTH=3 VZ_HYP_WIDTH=4 uv run pytest tests/property --hypothesis-seed=20261201` (until 200, nesting 3, up to 4 stages per chain, every invariant checked on every run).
+
+Result: **1 distinct failure (D21)** after 2341 passing examples, 4 failing, and 625 invalid in 20 minutes of generation; shrinking stopped after 5 minutes as too slow. Hypothesis stops at the first distinct error, so the run did not reach 5000; rerun after D21 is fixed to cover the rest. Shrunk example (seed 1, with the random remover):
+
+```
+Recipe(0.3, (SplitS(copies=1, inner=(), clone_inner=(QueueS(1, 'fifo', 'block'),
+        SeizeS(size=1, inner=(SplitS(copies=1, inner=(), clone_inner=()),)))),), 0.0, True)
+SimError: combine7: orphan Job#1 destroyed while holding [pool3[0]]
+```
+
+Without the remover and without resources, the minimal model in `test_adv_hypothesis.py` delivers 0 of 2 entities.
 
 ## Ledger
 
@@ -84,3 +95,4 @@ Pending (running).
 | D18 | determinism | docs | api | Iterating a set of strings in a callback changes the trace with `PYTHONHASHSEED`. vz cannot see it. | `test_adv_hashseed.py::test_user_set_iteration_depends_on_hash_seed` | One line in the README's determinism notes: use lists, dicts, or `sorted(set)` in callbacks. | open |
 | D19 | reentrancy | errors | blocks | `Custom("c", lambda b, e, p: None)` fails with "'NoneType' object is not iterable"; yielding 5 gives SimPy's "Invalid yield value". | `test_adv_reentrancy.py::test_bad_custom_process_is_a_clear_error` | Check the process returns a generator; catch SimPy's invalid-yield error and re-raise naming the block. | open |
 | D20 | pathological policies | friction | api | A discipline that does `q.contents.pop()` desyncs the queue from the trace silently. | `test_adv_policies.py::test_discipline_mutating_queue_contents_is_refused` | Expose `contents` read-only (a tuple view) and keep the list private. | open |
+| D21 | hypothesis at scale | bug | blocks | `Combine` decides by lineage (`entity.clone_of` and `orig.clones`), not by which Split made the pair. When a clone enters a second Split, the inner Combine sees it as a clone of the outer original and holds it waiting for that original, which waits at the outer Combine for it. Both stay forever. If the original ends meanwhile, the clone is orphaned while still holding units: SimError. | `test_adv_hypothesis.py::test_nested_split_on_a_clone_branch_combines` | Tag each Split pair with the Split (or a pair token) and have Combine match only pairs it belongs to: an entity that is an original here, by its own `clones`, wins over being someone's clone. Or pair a Combine with its Split explicitly (`Combine(split=a)`). | open |
