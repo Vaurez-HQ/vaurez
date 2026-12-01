@@ -1,0 +1,39 @@
+model stations100 until 300: 191,845 rows, 5.81 s unprofiled, 30,308 ns per row, 97,916,191 Python calls profiled = 510.4 per row
+         97916191 function calls (97915854 primitive calls) in 14.458 seconds
+
+   Ordered by: internal time
+   List reduced from 267 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+ 17887872    6.684    0.000    9.115    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:112(_find)
+    48001    1.915    0.000   13.133    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:90(run)
+    96080    1.239    0.000    2.015    0.000 {built-in method builtins.sorted}
+ 17912241    0.992    0.000    0.992    0.000 {method 'items' of 'dict' objects}
+ 17959707    0.789    0.000    0.789    0.000 {built-in method builtins.len}
+ 20737200    0.776    0.000    0.776    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:100(<lambda>)
+ 17887872    0.650    0.000    0.650    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/pool.py:22(available)
+    24169    0.079    0.000    0.136    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/entity.py:40(traced_values)
+   144181    0.077    0.000   14.266    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:388(_resume)
+   191845    0.072    0.000    0.211    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/model.py:94(record)
+96080/95743    0.069    0.000   13.564    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/blocks/resource_blocks.py:162(_serve)
+   168014    0.064    0.000   14.365    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:182(step)
+    48001    0.062    0.000    0.263    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:89(transfer)
+   894623    0.049    0.000    0.049    0.000 {built-in method builtins.isinstance}
+   168193    0.046    0.000    0.085    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:165(schedule)
+    48538    0.046    0.000    0.565    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/blocks/basic.py:28(_run)
+        1    0.045    0.045    0.046    0.046 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:48(table)
+    48001    0.044    0.000    0.376    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/ports.py:38(offer)
+   191845    0.040    0.000    0.129    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/core/trace.py:42(add)
+    23832    0.038    0.000    7.242    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:166(release)
+   144181    0.036    0.000   14.165    0.000 {method 'send' of 'generator' objects}
+   119575    0.036    0.000    0.036    0.000 {method 'remove' of 'list' objects}
+   168014    0.035    0.000    0.035    0.000 {built-in method _heapq.heappop}
+   408656    0.034    0.000    0.034    0.000 {method 'append' of 'list' objects}
+        1    0.033    0.033   14.398   14.398 /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:214(run)
+   168193    0.026    0.000    0.026    0.000 {built-in method _heapq.heappush}
+    23910    0.025    0.000    0.066    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:155(_grant)
+    24270    0.024    0.000    0.024    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/encoder.py:205(iterencode)
+    24169    0.022    0.000    5.995    0.000 /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/resources/dispatch.py:76(request)
+    24270    0.019    0.000    0.068    0.000 /Users/harshitsinghbhandari/.local/share/uv/python/cpython-3.12.13-macos-aarch64-none/lib/python3.12/json/__init__.py:183(dumps)
+
+
