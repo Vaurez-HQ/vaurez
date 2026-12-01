@@ -17,7 +17,7 @@ class Block:
                  on_enter=None, on_exit=None, on_blocked=None):
         if not isinstance(id, str) or not id:
             raise ValueError("block id must be a non-empty string")
-        if not capacity >= 1:  # also rejects NaN
+        if isinstance(capacity, bool) or not capacity >= 1:  # also rejects NaN
             raise ValueError(f"{id}: capacity must be >= 1")
         if not _policy_ok(on_full) and not callable(on_full):
             raise ValueError(f"{id}: on_full must be one of {ON_FULL}, an InPort, or a callable")

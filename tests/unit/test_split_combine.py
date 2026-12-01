@@ -111,7 +111,8 @@ def test_invariant_clone_of_must_exist():
 
 
 def orphan_model(orig_delay):
-    """Original -> Delay orig_delay -> Sink (never reaches Combine); clones -> Delay 3 / 7 -> Combine."""
+    """Original -> Delay orig_delay -> router -> Sink (never reaches Combine, though the router's unused
+    out0 makes Combine reachable, so it pairs with the Split); clones -> Delay 3 / 7 -> Combine."""
     m = Model()
     src = m.add(Source("src", 1.0, limit=1))
     sp = m.add(Split("split", 2))
@@ -122,12 +123,15 @@ def orphan_model(orig_delay):
     k = m.add(Sink("sink"))
     m.connect(src.out, sp.inp)
     m.connect(sp.out, od.inp)
-    m.connect(od.out, gone.inp)
+    route = m.add(SelectOutput("route", choose=lambda e, b: 1, n=2))
+    m.connect(od.out, route.inp)
+    m.connect(route.outs[1], gone.inp)
     m.connect(sp.clones_out, sel.inp)
     for i, dt in enumerate((3.0, 7.0)):
         d = m.add(Delay(f"c{i}", dt))
         m.connect(sel.outs[i], d.inp)
         m.connect(d.out, cb.inp)
+    m.connect(route.outs[0], cb.inp)
     m.connect(cb.out, k.inp)
     return m
 

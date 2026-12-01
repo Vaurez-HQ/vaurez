@@ -1,6 +1,8 @@
 """Model: holds blocks and connections, runs replications, produces a trace."""
 import numbers
 import random
+import warnings
+from collections import Counter
 from functools import cached_property
 from importlib.metadata import version
 
@@ -10,9 +12,12 @@ from vz.core import trace
 from vz.core.callables import call
 from vz.core.entity import Entity
 from vz.core.errors import SimError
-from vz.core.ports import InPort, OutPort
+from vz.core.ports import InPort, OutPort, drain
 from vz.resources.dispatch import Dispatcher
 from vz.resources.pool import ResourcePool
+
+
+ZERO_TIME_LIMIT = 1_000_000  # trace rows at one t before a run is called a zero-time loop
 
 
 class Var:
@@ -43,8 +48,8 @@ class Var:
 
 
 def _number(name, v):
-    if not isinstance(v, numbers.Real) or isinstance(v, bool):
-        raise TypeError(f"var {name!r}: value must be a number, got {v!r}")
+    if not isinstance(v, numbers.Real) or isinstance(v, bool) or v != v:
+        raise TypeError(f"var {name!r}: value must be a number (not NaN), got {v!r}")
     return v
 
 
@@ -93,7 +98,14 @@ class Model:
 
     def record(self, kind, entity=None, block=None, port=None, resource=None, unit=None, data=None):
         self._seq += 1
-        self._rec.add(self.rep, self._seq, self.env.now, kind,
+        now = self.env.now
+        if now != self._t0:
+            self._t0, self._n0 = now, 0
+        else:
+            self._n0 += 1
+            if self._n0 >= ZERO_TIME_LIMIT:
+                self._zero_time_loop()
+        self._rec.add(self.rep, self._seq, now, kind,
                       None if entity is None else entity.id,
                       None if block is None else block.id,
                       None if port is None else port.name,
@@ -106,14 +118,20 @@ class Model:
         self.record("custom", entity, block, data=data)
 
     def signal(self):
-        """Re-evaluate every Hold and Wait condition now. Conditions are never polled."""
+        """Re-evaluate every Hold and Wait condition, and every offer a block's `accept` refused,
+        now. Conditions are never polled; a refused offer is otherwise re-checked only when its
+        block frees space."""
         for b in self.blocks.values():
             b._signal()
+        for b in self.blocks.values():
+            drain(b)
 
     def new_entity(self, factory, block):
         e = call(factory, 0, rng=self.rng)
         if not isinstance(e, Entity):
             raise SimError(f"{block.id}: entity factory returned {type(e).__name__}, not an Entity")
+        if getattr(e, "id", None) is not None:
+            raise SimError(f"{block.id}: entity factory returned {e!r}, which already exists; return a new Entity each call")
         e.id = self._next_id
         self._next_id += 1
         e.block = block
@@ -121,6 +139,44 @@ class Model:
         e.held = []
         e._model = self
         return e
+
+    def _warn_deadlock(self):
+        """Warn about a hold-and-wait cycle: waiting entities each holding a unit another one needs."""
+        waits = {r.entity: r for r in self._dispatch.pending}
+        edges = {e: [u.holder for opt in r.options for pool in opt for u in pool.units
+                     if u.holder in waits and u.holder is not e] for e, r in waits.items()}
+        state = {}  # entity -> 1 on the current path, 2 done
+        for start in edges:
+            if start in state:
+                continue
+            path, stack = [], [(start, iter(edges[start]))]
+            state[start] = 1
+            path.append(start)
+            while stack:
+                e, it = stack[-1]
+                nxt = next(it, None)
+                if nxt is None:
+                    stack.pop()
+                    path.pop()
+                    state[e] = 2
+                elif state.get(nxt) == 1:
+                    cycle = path[path.index(nxt):]
+                    held = lambda a: ", ".join(repr(u) for u in a.held)
+                    msg = "; ".join(f"{a!r} in {waits[a].block.id} holds {held(a)}" for a in cycle)
+                    warnings.warn(f"replication {self.rep}: deadlock at t={self.env.now}, each waits for a unit "
+                                  f"the next one holds: {msg}", RuntimeWarning, stacklevel=3)
+                    return
+                elif nxt not in state:
+                    state[nxt] = 1
+                    path.append(nxt)
+                    stack.append((nxt, iter(edges[nxt])))
+
+    def _zero_time_loop(self):
+        recent = Counter(r[5] for r in self._rec.rows[-10_000:] if r[5] is not None)
+        top = ", ".join(f"{b} ({n})" for b, n in recent.most_common(3))
+        raise SimError(f"{ZERO_TIME_LIMIT:,} trace rows at t={self.env.now} without time advancing: is there a "
+                       f"loop where nothing takes time (zero delays, a zero interarrival without a limit)? "
+                       f"Busiest blocks in the last rows: {top or 'none'}")
 
     def graph(self) -> dict:
         return {
@@ -139,20 +195,23 @@ class Model:
                 if p.target is None:
                     raise SimError(f"{b.id}.{p.name} is not connected")
             for opt in getattr(b, "options", ()):
-                for pool in opt:
+                for pool, qty in opt.items():
                     if self.pools.get(pool.id) is not pool:
                         raise SimError(f"{b.id}: pool {pool.id!r} was not added to this model")
+                    if qty > pool.size:
+                        raise SimError(f"{b.id}: asks for {qty} units of {pool.id!r}, which never has more than {pool.size}")
 
     def run(self, until, replications=1, warmup=0.0) -> "RunResult":
         if not 0 <= warmup < until:
             raise ValueError("need 0 <= warmup < until")
-        if replications < 1:
-            raise ValueError("replications must be >= 1")
+        if isinstance(replications, bool) or not isinstance(replications, int) or replications < 1:
+            raise ValueError(f"replications must be >= 1, an int; got {replications!r}")
         self._elaborate()
         self._rec = trace.Recorder()
         for rep in range(replications):
             self.rep = rep
             self.env = simpy.Environment()
+            self._t0, self._n0 = 0.0, 0
             self.rng = random.Random(f"{self.seed}:{rep}")
             self._seq = -1
             self._next_id = 0
@@ -163,10 +222,33 @@ class Model:
                 v._reset()
             for x in (*self.pools.values(), *self.blocks.values()):
                 x._start()
-            self.env.run(until=until)
+            try:
+                self.env.run(until=until)
+            except Exception as ex:
+                _locate(ex, self)
+                raise
+            self._warn_deadlock()
         meta = {"version": version("vz"), "seed": self.seed, "until": until, "warmup": float(warmup),
                 "replications": replications, "graph": self.graph()}
         return RunResult(self._rec.table(meta))
+
+
+def _locate(ex, model):
+    """Note on `ex` which block (or pool) it came from and when. SimPy re-raises a copy of a process's
+    exception, so the original traceback is on __cause__; the innermost frame whose `self` is (or
+    has a .block that is) a Block or pool names the place. Costs nothing until something fails."""
+    from vz.core.block import Block
+    where = None
+    for e in (ex, ex.__cause__):
+        tb = getattr(e, "__traceback__", None)
+        while tb is not None:
+            obj = tb.tb_frame.f_locals.get("self")
+            obj = obj if isinstance(obj, (Block, ResourcePool)) else getattr(obj, "block", None)
+            if isinstance(obj, (Block, ResourcePool)):
+                where = obj
+            tb = tb.tb_next
+    place = f"block {where.id!r}" if isinstance(where, Block) else f"pool {where.id!r}" if where else "the model"
+    ex.add_note(f"vz: raised in {place} at t={model.env.now} (replication {model.rep})")
 
 
 class RunResult:

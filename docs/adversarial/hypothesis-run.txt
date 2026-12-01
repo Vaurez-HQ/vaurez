@@ -1,0 +1,137 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+______________________________ test_random_models ______________________________
+
+blk = <vz.blocks.custom.Custom object at 0x12b341a90>
+
+    def remove_randomly(blk):
+        while True:
+            yield blk.env.timeout(m.rng.expovariate(1 / 5))
+            cands = [(b, e) for b in flow for e in b.contents if not e.held and not getattr(e, "members", None)]
+            if cands:
+                b, e = m.rng.choice(cands)
+>               b.remove(e)
+
+tests/property/recipes.py:203: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+src/vz/core/block.py:95: in remove
+    lose(entity, None, self, None, {"reason": "removed"}, sblock=self)
+src/vz/core/ports.py:83: in lose
+    end(entity)
+src/vz/core/entity.py:56: in end
+    orphan(c)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <vz.blocks.batching.Combine object at 0x12b341a00>, clone = Job#1
+
+    def _orphan(self, clone):
+        """`clone`'s original has ended, so nothing will ever combine it: destroy it here."""
+        entry = self._waiting.get(clone.clone_of.id)
+        if entry is not None:
+            entry[1][:] = [c for c in entry[1] if c is not clone]
+            if entry[0] is None and not entry[1]:
+                del self._waiting[clone.clone_of.id]
+        if clone.held:
+>           raise SimError(f"{self.id}: orphan {clone!r} destroyed while holding {clone.held}")
+E           vz.core.errors.SimError: combine7: orphan Job#1 destroyed while holding [pool3[0]]
+
+src/vz/blocks/batching.py:228: SimError
+
+The above exception was the direct cause of the following exception:
+
+    @settings(max_examples=int(os.environ.get("VZ_HYP_EXAMPLES", 200)), deadline=None,
+>             suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture])
+                   ^^^
+
+tests/property/test_random_models.py:15: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/property/test_random_models.py:19: in test_random_models
+    r = m.run(**RUN)  # no exception from a valid recipe; invariants via conftest
+        ^^^^^^^^^^^^
+tests/conftest.py:13: in checked
+    result = run(self, *a, **kw)
+             ^^^^^^^^^^^^^^^^^^^
+src/vz/core/model.py:166: in run
+    self.env.run(until=until)
+.venv/lib/python3.12/site-packages/simpy/core.py:254: in run
+    self.step()
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <simpy.core.Environment object at 0x10d923290>
+
+    def step(self) -> None:
+        """Process the next event.
+    
+        Raise an :exc:`EmptySchedule` if no further events are available.
+    
+        """
+        try:
+            self._now, _, _, event = heappop(self._queue)
+        except IndexError:
+            raise EmptySchedule from None
+    
+        # Process callbacks of the event. Set the events callbacks to None
+        # immediately to prevent concurrent modifications.
+        callbacks, event.callbacks = event.callbacks, None  # type: ignore
+        try:
+            for callback in callbacks:
+                callback(event)
+        except StopSimulation:
+            # Reassociate any remaining callbacks with the event and reschedule
+            # the event to be processed when the simulation resumes.
+            event.callbacks = callbacks[callbacks.index(callback) + 1 :]
+            self.schedule(event, EventPriority(-1))
+            raise
+    
+        if not event._ok and not hasattr(event, '_defused'):
+            # The event has failed and has not been defused. Crash the
+            # environment.
+            # Create a copy of the failure exception with a new traceback.
+            exc = type(event._value)(*event._value.args)
+            exc.__cause__ = event._value
+>           raise exc
+E           vz.core.errors.SimError: combine7: orphan Job#1 destroyed while holding [pool3[0]]
+E           Failing test case: test_random_models(
+E               recipe=Recipe(
+E                   0.3,
+E                   (SplitS(copies=1, inner=(), clone_inner=(QueueS(capacity=1, discipline='fifo', on_full='block'), SeizeS(size=1, inner=(SplitS(copies=1, inner=(), clone_inner=()),)))),),
+E                   0.0,
+E                   True,
+E               ),
+E               seed=1,
+E           )
+E           Explanation:
+E               These lines were always and only run by failing test cases:
+E                   /Users/harshitsinghbhandari/Downloads/main-quests/vz/src/vz/blocks/batching.py:228
+E                   /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:210
+E                   /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/core.py:257
+E                   /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:418
+E                   /Users/harshitsinghbhandari/Downloads/main-quests/vz/.venv/lib/python3.12/site-packages/simpy/events.py:427
+
+.venv/lib/python3.12/site-packages/simpy/core.py:212: SimError
+---------------------------------- Hypothesis ----------------------------------
+WARNING: Hypothesis has spent more than five minutes working to shrink a failing test case, and stopped because it is making very slow progress.  When you re-run your tests, shrinking will resume and may take this long before aborting again.
+
+PLEASE REPORT THIS if you can provide a reproducing example, so that we can improve shrinking performance for everyone.
+============================ Hypothesis Statistics =============================
+tests/property/test_random_models.py::test_random_models:
+
+  - during generate phase (1203.61 seconds):
+    - Typical runtimes: ~ 0-1626 ms, of which ~ 0-3 ms in data generation
+    - 2341 passing, 4 failing, and 625 invalid test cases
+    - Found 1 distinct error in this phase
+
+  - during shrink phase (300.34 seconds):
+    - Typical runtimes: ~ 0-2566 ms, of which ~ 0-1 ms in data generation
+    - 221 passing, 28 failing, and 108 invalid test cases
+    - Tried 357 shrinks of which 28 were successful
+
+  - Stopped because shrinking was very slow
+
+
+================================== Hypothesis ==================================
+`git apply .hypothesis/patches/2026-12-01--e1e47aa5.patch` to add failing test cases to your code.
+=========================== short test summary info ============================
+FAILED tests/property/test_random_models.py::test_random_models - vz.core.err...
+1 failed in 1505.92s (0:25:05)
+VZ_HYP_EXAMPLES=5000 VZ_HYP_UNTIL=200 VZ_HYP_DEPTH=3 VZ_HYP_WIDTH=4 uv run     1491.63s user 5.88s system 99% cpu 25:07.40 total

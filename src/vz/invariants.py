@@ -46,8 +46,8 @@ def _check_rep(rep, rs, cap, size, gates, names):
             fail(f"pool {res} has no unit {unit}", r)
         if seq != i:
             fail(f"seq {seq} != expected {i}", r)
-        if t < last_t:
-            fail("time went backwards", r)
+        if not t >= last_t:  # also NaN
+            fail("time went backwards or is NaN", r)
         last_t = t
         if isinstance(where.get(e), tuple) and kind not in ("unbatch", "attr", "custom"):  # not movement
             fail(f"{kind} for an entity inside a batch", r)

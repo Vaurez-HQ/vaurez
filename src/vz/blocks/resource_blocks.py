@@ -21,7 +21,7 @@ class _Patient(Block):
     def __init__(self, id, timeout, kw):
         super().__init__(id, **kw)
         self.timeout = timeout
-        self._patience = None if timeout is None else as_sampler(timeout)
+        self._patience = None if timeout is None else as_sampler(timeout, id)
         self.inp = self._in("inp")
         self.out = self._out("out")
         if timeout is not None:
@@ -138,7 +138,7 @@ class Service(_Patient):
         super().__init__(id, timeout, kw)
         self.options = normalize(resources, alternatives)
         self.delay = delay
-        self._d = as_sampler(delay)
+        self._d = as_sampler(delay, id)
         self.priority = priority
         self.preempt = preempt
         self.on_preempted = on_preempted

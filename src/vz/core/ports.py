@@ -40,6 +40,11 @@ def offer(entity, src, dst=None, _seen=None, enter_data=None, sblock=None, exit_
     block's on_full: block (wait in dst.waiting), drop, or reroute to another InPort.
     `src=None` with `sblock` is a removal: it has nothing to wait in, so "block" is an error."""
     sblock = sblock or src.block
+    if entity.block is not sblock:
+        raise SimError(f"{sblock.id}: cannot send {entity!r}: it is in "
+                       f"{'no block' if entity.block is None else entity.block.id}, not here")
+    if getattr(entity, "_waiting_at", None) is not None:
+        raise SimError(f"{sblock.id}: cannot send {entity!r}: it is already offered to {entity._waiting_at!r}")
     dst = dst or src.target
     dblock, model = dst.block, sblock.model
     if not dst.waiting and admits(dblock, entity):
@@ -98,9 +103,11 @@ def transfer(entity, src, dst, enter_data=None, exit_data=None, sblock=None):
     model.record("enter", entity, dblock, dst, data=enter_data)
     if sblock.on_exit:
         sblock.on_exit(entity, sblock)
-    if dblock.on_enter:
+    # a hook may have removed it already (remove() is allowed from any hook)
+    if dblock.on_enter and entity.block is dblock:
         dblock.on_enter(entity, dblock)
-    dblock._entered(entity, dst)
+    if entity.block is dblock:
+        dblock._entered(entity, dst)
     sblock._space_freed()
 
 

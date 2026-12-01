@@ -67,7 +67,7 @@ class ResourcePool:
         self.period = period
         self.failures = failures
         self.clock = clock
-        self._ttf, self._ttr = (as_sampler(failures[0]), as_sampler(failures[1])) if failures else (None, None)
+        self._ttf, self._ttr = (as_sampler(failures[0], id), as_sampler(failures[1], id)) if failures else (None, None)
         self.unit_attrs = unit_attrs
         self.model = None
         self.units = []

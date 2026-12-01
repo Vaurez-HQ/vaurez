@@ -12,9 +12,11 @@ class Source(Block):
     While downstream blocks, the source holds the entity and arrivals pause."""
 
     def __init__(self, id, interarrival, *, entity=Entity, limit=None, **kw):
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 0):
+            raise ValueError(f"{id}: limit must be an int >= 0, or None for no limit")
         super().__init__(id, **kw)
         self.interarrival = interarrival
-        self._ia = as_sampler(interarrival)
+        self._ia = as_sampler(interarrival, id)
         self.entity = entity
         self.limit = limit
         self.out = self._out("out")
@@ -65,7 +67,7 @@ class Delay(Block):
     def __init__(self, id, delay, **kw):
         super().__init__(id, **kw)
         self.delay = delay
-        self._d = as_sampler(delay)
+        self._d = as_sampler(delay, id)
         self.inp = self._in("inp")
         self.out = self._out("out")
 
@@ -89,4 +91,6 @@ class Delay(Block):
             self._procs.pop(entity, None)
 
     def _removing(self, entity):
-        self._procs.pop(entity).interrupt()
+        p = self._procs.pop(entity, None)  # none yet if removed from on_enter
+        if p is not None and p is not self.env.active_process:  # an on_blocked hook runs inside it
+            p.interrupt()

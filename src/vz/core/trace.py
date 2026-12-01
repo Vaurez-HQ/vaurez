@@ -1,5 +1,7 @@
 """Trace: one row per event. The only record of what happened in a run."""
 import json
+import warnings
+from importlib.metadata import version
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -35,6 +37,17 @@ def dumps(obj) -> str:
     return json.dumps(obj, sort_keys=True, default=_jsonable)
 
 
+def _strict(data, kind, where) -> str:
+    """Row data is strict JSON (numbers, strings, bools, None, lists, dicts; no NaN or inf), so a trace
+    reads the same in any language and two runs of a seed are byte-identical."""
+    try:
+        return json.dumps(data, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError) as e:
+        from vz.core.errors import SimError
+        raise SimError(f"{where or 'model'}: {kind} row data {data!r} is not strict JSON ({e}); use numbers, "
+                       f"strings, bools, None, lists, and dicts, with no NaN or infinity") from None
+
+
 class Recorder:
     def __init__(self):
         self.rows = []
@@ -43,7 +56,7 @@ class Recorder:
         if kind not in KINDS:
             raise ValueError(f"unknown trace kind {kind!r}")
         self.rows.append((rep, seq, t, kind, entity, block, port, resource, unit,
-                          None if data is None else dumps(data)))
+                          None if data is None else _strict(data, kind, block or resource)))
 
     def table(self, meta: dict) -> pa.Table:
         cols = list(zip(*self.rows)) if self.rows else [()] * len(SCHEMA)
@@ -85,8 +98,28 @@ def write(table: pa.Table, path) -> None:
         pq.write_table(table, path)
 
 
+class TraceError(ValueError):
+    """A file that is not a readable vz trace. The message starts with the path."""
+
+
 def read(path) -> pa.Table:
-    return _read_jsonl(path) if _format(path) == "jsonl" else pq.read_table(path)
+    """Read a trace. Raises TraceError for a file that is missing, damaged, or not a vz trace of this
+    schema; warns when it was written by another vz version."""
+    try:
+        t = _read_jsonl(path) if _format(path) == "jsonl" else pq.read_table(path)
+        head = json.loads((t.schema.metadata or {})[b"vz"])
+    except (OSError, ValueError, KeyError, TypeError, pa.ArrowException) as e:  # JSON and Arrow errors are ValueErrors
+        reason = "no vz header (not written by vz)" if isinstance(e, KeyError) and e.args == (b"vz",) else (
+            f"{type(e).__name__}: {e}")
+        raise TraceError(f"{path}: not a readable vz trace: {reason}") from None
+    if not t.schema.remove_metadata().equals(SCHEMA):
+        raise TraceError(f"{path}: its columns differ from this vz's trace schema "
+                         f"({', '.join(t.schema.names)} vs {', '.join(SCHEMA.names)})")
+    if not isinstance(head, dict):
+        raise TraceError(f"{path}: its vz header is not a JSON object")
+    if head.get("version") != version("vz"):
+        warnings.warn(f"{path}: written by vz {head.get('version')}, this is vz {version('vz')}", stacklevel=2)
+    return t
 
 
 def rows(table: pa.Table):

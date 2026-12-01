@@ -314,5 +314,8 @@ def main(argv=None):
     rp.add_argument("--period", type=float, help="fold contents and output-rate charts onto one period")
     rp.add_argument("--bin", type=float, help="bin width within --period")
     args = p.parse_args(argv)
-    console = Console(width=160)
-    {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report}[args.cmd](args, console)
+    console = Console(width=160, markup=False)  # block ids are data: "[/]" must print, not parse
+    try:
+        {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report}[args.cmd](args, console)
+    except trace.TraceError as e:
+        raise SystemExit(f"vz: {e}") from None

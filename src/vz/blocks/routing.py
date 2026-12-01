@@ -62,6 +62,6 @@ class SelectOutput(Block):
             return next((i for i, p in enumerate(self.outs)
                          if not p.target.waiting and admits(p.target.block, entity)), 0)
         i = call(self.choose, 2, entity, self, rng=self.model.rng)
-        if not isinstance(i, int) or not 0 <= i < len(self.outs):
+        if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(self.outs):
             raise SimError(f"{self.id}: choose returned {i!r}, expected 0..{len(self.outs) - 1}")
         return i

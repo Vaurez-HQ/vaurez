@@ -1,0 +1,13 @@
+.                                                                        [100%]
+============================ Hypothesis Statistics =============================
+tests/property/test_random_models.py::test_random_models:
+
+  - during generate phase (3608.03 seconds):
+    - Typical runtimes: ~ 0-2089 ms, of which ~ 0-3 ms in data generation
+    - 5000 passing, 0 failing, and 1269 invalid test cases
+
+  - Stopped because settings.max_examples=5000
+
+
+1 passed in 3608.18s (1:00:08)
+VZ_HYP_EXAMPLES=5000 VZ_HYP_UNTIL=200 VZ_HYP_DEPTH=3 VZ_HYP_WIDTH=4 uv run     3561.71s user 15.49s system 99% cpu 1:00:09.37 total

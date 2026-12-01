@@ -1,4 +1,6 @@
 """Resource requests, grants, releases, preemption. The ONLY place seize/release/preempt are recorded."""
+import numbers
+
 from vz.core.callables import call
 from vz.core.errors import SimError
 from vz.resources.pool import ResourcePool
@@ -77,6 +79,8 @@ class Dispatcher:
         """Returns an event whose value is the list of granted units. `where(unit, entity)`: only
         matching units are granted (lowest index first) or preempted; a list gives one filter per
         option (see check_where)."""
+        if isinstance(priority, bool) or not isinstance(priority, numbers.Real) or priority != priority:
+            raise SimError(f"{block.id}: priority must be a number, got {priority!r}")
         self._seq += 1
         ev = self.model.env.event()
         self.pending.append(Request(entity, block, options, priority, preempt, preemptible, self._seq, ev, where))

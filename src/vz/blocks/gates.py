@@ -77,7 +77,7 @@ class Wait(Block):
         super().__init__(id, **kw)
         self.condition, self.timeout = condition, timeout
         self.signal_on, self.on_free = signal_on, on_free
-        self._patience = None if timeout is None else as_sampler(timeout)
+        self._patience = None if timeout is None else as_sampler(timeout, id)
         self.inp = self._in("inp")
         self.out = self._out("out")
         if timeout is not None:
