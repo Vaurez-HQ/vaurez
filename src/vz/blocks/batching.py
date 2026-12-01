@@ -123,7 +123,8 @@ class Split(Block):
     """Each entering entity (the original) gets `copies` clones, created here: an int >= 0 or
     `copies(original) -> int`. Clones copy the original's traced attributes, or come from
     `clone(original, i) -> Entity`. The original leaves through `out`, the clones through
-    `clones_out`. With 0 copies only the original leaves."""
+    `clones_out`. With 0 copies only the original leaves. The pair belongs to the Combines reachable
+    from both outputs; any other Combine lets these clones and this original pass."""
 
     def __init__(self, id, copies=1, *, clone=None, **kw):
         if not callable(copies) and not _count_ok(copies):
@@ -137,6 +138,20 @@ class Split(Block):
     def params(self):
         return {**super().params(), "copies": self.copies, "clone": self.clone}
 
+    def _setup(self):
+        super()._setup()
+
+        def reach(port):
+            seen, todo = set(), [port.target.block]
+            while todo:
+                b = todo.pop()
+                if b not in seen:
+                    seen.add(b)
+                    todo += [p.target.block for p in b.outputs if p.target is not None]
+            return seen
+        # ponytail: static wiring only; a reroute (on_full=InPort) or remove(to=...) path is not followed
+        self._combines = {b for b in reach(self.out) & reach(self.clones_out) if isinstance(b, Combine)}
+
     def _entered(self, entity, port):
         model, new = self.model, []
         n = call(self.copies, 1, entity, rng=model.rng) if callable(self.copies) else self.copies
@@ -147,7 +162,7 @@ class Split(Block):
             make = functools.partial(call, self.clone, 2, entity, i, rng=model.rng) if self.clone else (
                 lambda: type(entity)(**entity.traced_values()))
             c = model.new_entity(make, self)
-            c.clone_of = entity
+            c.clone_of, c._by = entity, self
             self.contents.append(c)
             model.record("create", c, self, data={"type": type(c).__name__, "attrs": c.traced_values(),
                                                   "clone_of": entity.id})
@@ -164,8 +179,9 @@ class Split(Block):
 class Combine(Block):
     """Holds an original and its clones as they arrive. Releases the original once every clone
     still alive has arrived (or when `need(original, arrived_clones)` is true); the arrived clones
-    are destroyed. Anything else passes straight through. Nested pairs combine innermost first: a
-    clone that was split again waits here as an original for its own live clones."""
+    are destroyed. Anything else passes straight through. Only pairs whose Split reaches this
+    Combine from both of its outputs count here. Nested pairs combine innermost first: a clone that
+    was split again waits here as an original for its own live clones."""
 
     def __init__(self, id, *, need=None, **kw):
         super().__init__(id, **kw)
@@ -180,11 +196,19 @@ class Combine(Block):
         super()._setup()
         self._waiting = {}  # original id -> [original or None, [arrived clones]]
 
+    def _pairs(self, clone) -> bool:
+        by = getattr(clone, "_by", None)
+        return by is None or self in by._combines
+
+    def _mine(self, original) -> list:
+        return [c for c in original.clones if self._pairs(c)]
+
     def _entered(self, entity, port):
         orig = entity.clone_of
-        attached = orig is not None and any(c is entity for c in orig.clones)
+        attached = orig is not None and self._pairs(entity) and any(c is entity for c in orig.clones)
+        mine = self._mine(entity)
         # A clone that was split again pairs with its own clones first: its Split is the more recent.
-        if entity.clones and (not attached or any(not getattr(c, "_ended", False) for c in entity.clones)):
+        if mine and (not attached or any(not getattr(c, "_ended", False) for c in mine)):
             self._waiting.setdefault(entity.id, [None, []])[0] = entity
             entity._combine = self
             self._check(entity)
@@ -200,15 +224,16 @@ class Combine(Block):
         entry = self._waiting.get(original.id)
         if entry is None or entry[0] is None:
             return
-        arrived = entry[1]
+        arrived, mine = entry[1], self._mine(original)
         if self.need is not None:
             go = call(self.need, 2, original, list(arrived), rng=self.model.rng)
         else:
-            go = all(getattr(c, "_ended", False) or any(c is a for a in arrived) for c in original.clones)
+            go = all(getattr(c, "_ended", False) or any(c is a for a in arrived) for c in mine)
         if not go:
             return
         del self._waiting[original.id]
-        original.clones, original._combine = [], None
+        original.clones = [c for c in original.clones if not any(c is x for x in mine)]
+        original._combine = None
         for c in arrived:
             if c.held:
                 raise SimError(f"{self.id}: {c!r} combined while holding {c.held}")

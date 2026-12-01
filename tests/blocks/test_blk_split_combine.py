@@ -33,6 +33,15 @@ def family(orig=5.0, branches=(3.0, 7.0), n=1, ia=1.0, need=None, clone=None, en
     return m, sp, cb
 
 
+def leaves(m, port, cb):
+    """Wire `port` to cb through a router that always sends it away instead: statically the original
+    can reach cb (so cb pairs with the Split), but at run time it ends elsewhere."""
+    r = m.add(SelectOutput(f"route{len(m.blocks)}", choose=lambda e, b: 1, n=2))
+    m.connect(port, r.inp)
+    m.connect(r.outs[0], cb.inp)
+    m.connect(r.outs[1], m.add(Sink(f"away{len(m.blocks)}")).inp)
+
+
 def at_cb(r, kinds=("destroy", "exit")):
     return [(t, k, e, d) for t, k, e, b, p, d in rows(r, kinds) if b == "cb"]
 
@@ -140,7 +149,7 @@ def test_orphans_waiting_and_arriving_late():
     gone = m.add(Delay("gone", 4.0))
     m.connect(src.out, sp.inp)
     m.connect(sp.out, gone.inp)
-    m.connect(gone.out, m.add(Sink("away")).inp)  # the original never comes to cb
+    leaves(m, gone.out, cb)  # the original never comes to cb
     sel = m.add(SelectOutput("sel", choose=lambda e, b: e.id - 1, n=2))
     m.connect(sp.clones_out, sel.inp)
     for i, dt in enumerate((1.0, 9.0)):
@@ -210,7 +219,7 @@ def test_two_waiting_clones_are_both_orphaned_when_the_original_ends():
     src, sp, cb = m.add(Source("src", 1.0, limit=1)), m.add(Split("split", 2)), m.add(Combine("cb"))
     m.connect(src.out, sp.inp)
     m.connect(sp.out, m.add(Delay("gone", 4.0)).inp)
-    m.connect(m.blocks["gone"].out, m.add(Sink("away")).inp)
+    leaves(m, m.blocks["gone"].out, cb)
     m.connect(sp.clones_out, cb.inp)  # both clones wait at cb from 1.0
     m.connect(cb.out, m.add(Sink("k")).inp)
     r = m.run(until=10)
@@ -222,7 +231,7 @@ def test_an_orphan_holding_units_raises():
     p = m.add(ResourcePool("p", 1))
     src, sp, cb = m.add(Source("src", 1.0, limit=1)), m.add(Split("split", 1)), m.add(Combine("cb"))
     m.connect(src.out, sp.inp)
-    m.connect(sp.out, m.add(Sink("away")).inp)  # the original ends at once
+    leaves(m, sp.out, cb)  # the original ends at once
     sz = m.add(Seize("sz", p))
     m.connect(sp.clones_out, sz.inp)
     m.connect(sz.out, cb.inp)
