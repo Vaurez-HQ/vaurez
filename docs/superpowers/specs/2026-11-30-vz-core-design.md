@@ -395,6 +395,18 @@ Plan: `docs/superpowers/plans/2026-11-30-fixes-a.md`. Finding ids refer to `docs
 - **CLI polish (F08, F11, F20, F09).** `Estimate` prints numbers of 10^sig or more as whole numbers with separators instead of `e+NN`. `vz run` prints counts as integers with separators. `vz trace` prints floats with 4 decimals. `vz report` takes `-o`, `--out`, or `--output`, and `vz trace --kind` takes several kinds per flag and is repeatable. A per-replication NaN (no data, like the mean time of a block nobody visited) is skipped when averaging, `Estimate.n` counts the replications with data, and `vz run` adds `(n/N)` when n < N. Blocks with no ports are left out of the block table. `vz trace --entity N --journey` prints one row per block visit: rep, block, in, out, duration, waited (enter to first grant there), and outcome (exit port, destroyed, dropped, or batched, with the row data).
 - **A readable report (F10).** Contents over time is one small chart per block on a shared x range (replication 0). A new output-rate chart per Sink shows departures per time unit, mean over replications. `vz report --period P --bin B` folds the contents and output-rate charts onto one period: the time-weighted mean per bin over every period after warmup and every replication. A layered SVG diagram of the graph comes first: layers are BFS distance from blocks nothing feeds (so loops do not stretch it), with no layout dependency.
 
+## Performance architecture
+
+Decided on 2026-12-01 from `docs/perf/deep-dive.md`. The plan is `docs/superpowers/plans/2026-12-01-performance.md`.
+
+- **Bit-exact always.** A seed gives the same trace rows in every version and on every engine. The check is `tests/identity`: a fixed corpus of models with a stored hash of their logical rows. Stats may differ from older versions in the last bits; the trace may not.
+- **The order of callbacks is the contract.** Events run by (time, priority, event id), ids given at scheduling, as SimPy 4.1 does it. A kernel may skip an event that has no callbacks when it is processed, if the id is still taken. Nothing else may be dropped or moved. The full contract is written in stage 5 of the plan and becomes a section here.
+- **Rows are fixed; storage is not.** The trace keeps its row kinds and columns. `kind`, `block`, `port`, and `resource` may be dictionary-encoded, and the recorder builds Arrow in chunks. Row compaction waits for the replay UI.
+- **The dispatcher skips only pure tests.** Requests with no `where` and no `preempt` are grouped by (priority, options) and tested only when one of their pools gained a unit or they are new. Requests with a `where` or with `preempt` are tested on every pass, in order, so the count and order of `where` calls stay as they were.
+- **vz owns the kernel.** SimPy leaves the dependencies and stays in the dev group as a test oracle. Custom blocks are generators over `vz` events and catch `vz.Interrupt`.
+- **Two engines.** The Python kernel is the reference. A native kernel runs the models it supports (stock blocks; Python callables through callbacks) and must match the reference row for row, including the rng: MT19937 with Python's string seeding and Python's variate algorithms. A model with a non-stock `Block` subclass runs on the Python kernel.
+- **Replications may run in parallel** (`workers`, fork), merged in replication order, equal to the serial trace. Replications must not share state.
+
 ## Out of scope for Phase 1
 
 Any web UI, canvas, live mode, spatial or 3D views, agent-based and system dynamics paradigms, optimization experiments, verticals, desktop packaging.
