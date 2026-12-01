@@ -164,7 +164,8 @@ class Split(Block):
 class Combine(Block):
     """Holds an original and its clones as they arrive. Releases the original once every clone
     still alive has arrived (or when `need(original, arrived_clones)` is true); the arrived clones
-    are destroyed. Anything else passes straight through."""
+    are destroyed. Anything else passes straight through. Nested pairs combine innermost first: a
+    clone that was split again waits here as an original for its own live clones."""
 
     def __init__(self, id, *, need=None, **kw):
         super().__init__(id, **kw)
@@ -182,15 +183,16 @@ class Combine(Block):
     def _entered(self, entity, port):
         orig = entity.clone_of
         attached = orig is not None and any(c is entity for c in orig.clones)
-        if attached and getattr(orig, "_ended", False):
+        # A clone that was split again pairs with its own clones first: its Split is the more recent.
+        if entity.clones and (not attached or any(not getattr(c, "_ended", False) for c in entity.clones)):
+            self._waiting.setdefault(entity.id, [None, []])[0] = entity
+            entity._combine = self
+            self._check(entity)
+        elif attached and getattr(orig, "_ended", False):
             self._orphan(entity)
         elif attached:
             self._waiting.setdefault(orig.id, [None, []])[1].append(entity)
             self._check(orig)
-        elif entity.clones:
-            self._waiting.setdefault(entity.id, [None, []])[0] = entity
-            entity._combine = self
-            self._check(entity)
         else:
             self.env.process(self._send(entity))
 
@@ -216,6 +218,10 @@ class Combine(Block):
             end(c)
         self.env.process(self._send(original))
         self._space_freed()
+
+    def _waiting_clone(self, clone):
+        entry = self._waiting.get(clone.clone_of.id)
+        return entry is not None and any(c is clone for c in entry[1])
 
     def _orphan(self, clone):
         """`clone`'s original has ended, so nothing will ever combine it: destroy it here."""

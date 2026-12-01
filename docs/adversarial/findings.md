@@ -42,7 +42,7 @@ Ranked by harm (silent wrong result > hang > crash > bad message) times how like
 
 ## Decisions needed
 
-1. **D03, zero-time loops:** raise a SimError after N events at one t (default about 1M, naming the blocks involved), or leave it to the user? Cost is one compare per event. Recommended: raise.
+1. **D03, zero-time loops:** raise a SimError after N events at one t (default about 1M, naming the blocks involved), or leave it to the user? Cost is one compare per event. Recommended: raise. **Decided 2026-12-01: yes.**
 2. **D09, deadlock:** detect at the end of a run (pending requests whose units are held by entities that are themselves waiting) and report it as a warning in `vz run`, raise, or do nothing? Recommended: an end-of-run diagnostic, not an error, since a stuck entity at `until` can be legitimate. **Decided 2026-12-01: yes.**
 3. **D12, non-JSON values:** refuse them with a SimError (traces stay strict JSON and bit-exact), or store a deterministic form such as the type name? Recommended: refuse. **Decided 2026-12-01: refuse.**
 4. **D16, trace versions:** refuse a schema mismatch and warn on a version mismatch? Recommended: yes, both. **Decided 2026-12-01: yes.**

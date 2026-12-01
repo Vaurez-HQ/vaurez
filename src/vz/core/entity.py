@@ -51,9 +51,9 @@ def end(entity):
     rest when they reach one."""
     entity._ended = True
     for c in list(entity.clones):
-        orphan = getattr(c.block, "_orphan", None)
-        if orphan is not None and not getattr(c, "_ended", False):
-            orphan(c)
+        waiting = getattr(c.block, "_waiting_clone", None)  # a Combine holding it as a clone
+        if waiting is not None and not getattr(c, "_ended", False) and waiting(c):
+            c.block._orphan(c)
     orig = entity.clone_of
     comb = getattr(orig, "_combine", None) if orig is not None else None
     if comb is not None:
