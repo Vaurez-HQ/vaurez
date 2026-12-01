@@ -73,3 +73,11 @@ def test_ws_bad_message_keeps_connection(client):
 def test_series_points_bounds(client):
     r = client.get("/api/series", params={"rep": 0, "t0": 0, "t1": 10, "points": 0})
     assert r.status_code == 422
+
+
+def test_ws_non_json_keeps_connection(client):
+    with client.websocket_connect("/ws/rows") as ws:
+        ws.send_text("not json {")
+        assert "error" in ws.receive_json()
+        ws.send_json({"rep": 0, "after_seq": -1, "count": 5})
+        assert len(ws.receive_json()["rows"]) == 5

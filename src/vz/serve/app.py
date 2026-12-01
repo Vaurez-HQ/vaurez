@@ -1,9 +1,10 @@
-from bisect import bisect_right
+import json
 from pathlib import Path
 
 import pyarrow as pa
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from vz.serve.series import entity_journey, series
 from vz.serve.state import Index, reps
@@ -47,15 +48,15 @@ def create_app(table: pa.Table, static_dir: Path | None) -> FastAPI:
         await ws.accept()
         try:
             while True:
-                msg = await ws.receive_json()
+                text = await ws.receive_text()
                 try:
-                    idx = index(int(msg["rep"]))
+                    msg = json.loads(text)
+                    idx = await run_in_threadpool(index, int(msg["rep"]))
                     after, count = int(msg["after_seq"]), min(max(int(msg["count"]), 1), 20000)
                 except (KeyError, TypeError, ValueError, HTTPException, AttributeError) as e:
                     await ws.send_json({"error": f"bad message: {e!r}"})
                     continue
-                # ponytail: rebuilds the seq list per pull; cache it on Index if pulls get hot
-                i = bisect_right([r[0] for r in idx.rows], after)
+                i = max(after + 1, 0)  # rows[i][0] == i
                 await ws.send_json({"rows": idx.rows[i:i + count], "done": i + count >= len(idx.rows)})
         except WebSocketDisconnect:
             pass
