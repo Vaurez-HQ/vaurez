@@ -159,7 +159,7 @@ One Python table, `vz.modelfile.CATALOG`: for each block type and for pools, the
 
 ## Built (decisions and deviations)
 
-- **The proof holds.** All eight models (`examples/{mm1,clinic,assembly}` and the five dogfood models) have a `.vz.json` beside the `.py`. `tests/modelfile/test_pairs.py` runs each pair for 2 replications and compares every trace row; a second test fails if a `.py` example has no file. No model needed a construct the format lacks.
+- **The proof holds.** All eight models (`examples/{mm1,clinic,assembly}` and the five dogfood models) have a `.vz.json` beside the `.py`. `tests/modelfile/test_pairs.py` runs each pair for 2 replications and compares every trace row; a second test fails when the `.py` examples and the `PAIRS` list differ, so a new `.py` example must get a file and a row. No model needed a construct the format lacks.
 - **Ports are looked up by name** in a block's `inputs` and `outputs`, not by attribute. Connections use the names `Model.graph()` writes: `out0`, `out1`, `timeout_out`, `clones_out`.
 - **Pools with quantities.** `resources` is a pool id or `{pool id: quantity}`; a Python list of pools `[a, b]` is `{"a": 1, "b": 1}` in the same order. `alternatives` is a list of those.
 - **Code is field-level.** A list mixing plain items and code is one `{"code": "[...]"}` for the whole field (call center's `where`).
@@ -168,6 +168,12 @@ One Python table, `vz.modelfile.CATALOG`: for each block type and for pools, the
 - **What `code` can reach when it runs.** Vars exist (inventory binds `model.vars[...]` at the top of `code`); pools and blocks do not yet, so `code` reaches them inside functions, at run time (`model.blocks["dock"]`, `model.pools["agents"]`). A `.py` model that builds blocks in a loop (call center) is written out block by block.
 - **Entity types.** `entities` takes types whose attributes are all traced. A class with an untraced attribute (inventory's `Customer.filled`) is written in `code`.
 - **Names refused.** Entity attribute names that shadow engine names (`id`, `block`, `held`, ...), and entity type names that are Python keywords or shadow a namespace name (`model`, `dist`, a block class), are problems.
-- **Numbers** are type-checked by the static check and range-checked by the constructor at build.
+- **Numbers** are type-checked by the static check and range-checked by the constructor at build. A number must be finite (`NaN` and infinities are refused, in a file or in a document built in memory).
+- **Ids are Python identifiers**, not keywords, for blocks and pools alike. So a port reference has exactly one dot: `"block.port"`.
+- **Strict JSON.** `load` refuses a duplicate key (the last one would win silently) and the non-standard constants `NaN`, `Infinity`, `-Infinity`. A UTF-8 byte order mark is fine.
+- **Entity attr defaults** are a number, string, bool, `null`, or a list of those. An object is refused: a default is never code or a distribution.
+- **Run values are range-checked:** `until` > 0, `warmup` >= 0 and below `until` when both are given, `replications` an int >= 1.
+- **Dist args are checked:** each is a number and the count matches the distribution (`tri` takes 3); `empirical` takes one non-empty list of numbers.
+- **A build never changes the document**, and `code` may not redefine a declared entity type. Any exception from the document's code, including `SystemExit`, is a located problem.
 - **Header text.** A callable's text reaches the trace header only for callables the document itself made, not for shared vz objects. The proof compares rows, not headers.
 - **CLI.** A bad model file exits `vz run` with status 1, like a bad `.py` model. The CLI tests are in `tests/modelfile/test_run_cli.py`.
