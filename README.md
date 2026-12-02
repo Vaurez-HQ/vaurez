@@ -107,6 +107,15 @@ and `{"code": "<expression>"}` in any field. Opening a file runs its code, as `v
 does. Every example and dogfood model has a `.vz.json` twin. Format and rules:
 [docs/superpowers/specs/2026-12-02-model-file-design.md](docs/superpowers/specs/2026-12-02-model-file-design.md).
 
+## Editing a model on screen
+
+```sh
+npm --prefix ui ci && npm --prefix ui run build
+uv run vz edit my_model.vz.json --open    # the file is made on the first save if it is not there
+```
+
+A palette of blocks and pools, a canvas, and a settings panel for whatever is selected. Problems show while you edit: a missing setting, a port with nothing connected, a Python syntax error. The editor never runs the code in the file; `vz run` does. Design: `docs/superpowers/specs/2026-12-02-editor-design.md`.
+
 ## How correctness is checked
 
 - Trace invariants on every run in the test suite (conservation, capacity, ordering, resources).

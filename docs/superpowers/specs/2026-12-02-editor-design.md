@@ -1,7 +1,7 @@
 # vz editor: design spec (Phase 3b)
 
 Date: 2026-12-02
-Status: approved in discussion 2026-12-02 (screen layout, pools on the canvas, three slices); slice 1 plan `docs/superpowers/plans/2026-12-02-editor-shell.md`
+Status: approved in discussion 2026-12-02 (screen layout, pools on the canvas, three slices); slice 1 built 2026-12-02 on branch `canvas-editor`, plan `docs/superpowers/plans/2026-12-02-editor-shell.md`
 Builds on: `docs/superpowers/specs/2026-12-02-model-file-design.md` (3a), `docs/canvas/phase3-map.md` (parts B, C, D), `docs/canvas/model-file-followups.md`
 
 ## Intent
@@ -151,3 +151,23 @@ A problem is `{"where", "message"}` as in 3a. The screen maps a problem to a nod
 - Node size and look, the palette's order and grouping.
 - The debounce time and the history depth.
 - Whether the id clash on rename is refused in the field or shown as a problem.
+
+## Built: slice 1 (decisions and deviations)
+
+- **Checked in a real browser** (playwright-cli): MM1 built from an empty file, saved, and run with `vz run`; the hospital ED file opened, edited (rename, delete, undo, palette drag), and saved; a save over a file changed on disk refused, then overwritten on request.
+- **Round trip.** The hospital ED file, opened, one node moved, and saved, is the same document plus positions, and gives the same 13,237 trace rows as the `.py` model.
+- **File text.** A save writes one top-level key per line and, under `entities`, `vars`, `pools`, `blocks`, and `connections`, one object per line, so a diff shows the block that changed.
+- **New blocks start valid.** A Source lands with `interarrival: 1`, a Delay with `delay: 1`, a SelectOutput with `probs: [0.5, 0.5]`, a Custom with `process: None`. A new pool has capacity 1.
+- **An id clash on rename is refused in the field** (also a name that is not an identifier). A Python keyword passes the field and shows as a problem.
+- **A file whose lists are not lists of objects with distinct ids is not opened on the canvas.** The page says why and lists the problems; it is fixed in a text editor.
+- **Positions for a file without them** are held in the editor from the moment it opens and written with the first save. Save is off until there is an edit, so opening and closing a file never writes it.
+- **Several nodes can be selected and deleted or moved together** (React Flow's own shift-click and shift-drag). The panel shows the model while more than one is selected. Copy and paste stay in slice 3.
+- **Two React Flow traps met:** `useUpdateNodeInternals` returns a new function per render (as an effect dependency it loops), and the `fitView` prop did nothing here, so the canvas fits once itself when the nodes are measured.
+- **Dev:** `VZ_API=http://127.0.0.1:8766 npm --prefix ui run dev` points the Vite dev server at `vz edit`.
+
+### Left open after slice 1
+
+- The page picks the editor or the replay by asking `/api/model` (one extra request for the replay). 3c's single app removes it.
+- A timeout written as code that evaluates to `None` still shows a `timeout_out` port.
+- Keyboard undo is the canvas's only outside a text box; inside one it is the text's own.
+- The look is plain on purpose. Harshit's notes on the running editor go into slice 3.

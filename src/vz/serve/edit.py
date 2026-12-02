@@ -79,6 +79,25 @@ def check(doc) -> dict:
     return {"problems": found, "ports": ports}
 
 
+_ROWS = ("entities", "vars", "pools", "blocks", "connections")
+
+
+def dumps(doc: dict) -> str:
+    """The file text for a document: a top-level key per line, and under the keys that hold lists
+    of objects, an object per line. So a diff shows the block that changed."""
+    def one(v):
+        return json.dumps(v, ensure_ascii=False, allow_nan=False)
+
+    parts = []
+    for key, value in doc.items():
+        if key in _ROWS and isinstance(value, list) and value:
+            value_text = "[\n" + ",\n".join(f"    {one(item)}" for item in value) + "\n  ]"
+        else:
+            value_text = one(value)
+        parts.append(f"  {one(key)}: {value_text}")
+    return "{\n" + ",\n".join(parts) + "\n}\n" if parts else "{}\n"
+
+
 def read(path: Path) -> dict:
     """The document at `path`, or a new empty model if nothing is there yet."""
     if not path.exists():
@@ -130,7 +149,7 @@ def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> 
         if not isinstance(body, dict) or not isinstance(body.get("doc"), dict):
             raise HTTPException(422, "expected {doc: a model document, stamp}")
         try:
-            text = json.dumps(body["doc"], indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+            text = dumps(body["doc"])
         except ValueError as ex:
             raise HTTPException(422, f"not a JSON document: {ex}") from None
         if not body.get("force") and stamp() != body.get("stamp"):

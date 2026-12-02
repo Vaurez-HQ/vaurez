@@ -184,3 +184,15 @@ def test_edit_no_ui_build(mm1, tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         main(["edit", str(mm1)])
     assert "npm --prefix ui" in str(e.value)
+
+
+def test_the_file_text_is_one_object_per_line():
+    from vz.serve.edit import dumps
+    text = dumps(MM1)
+    assert json.loads(text) == MM1 and list(json.loads(text)) == list(MM1)
+    assert '\n    {"id": "queue", "type": "Queue"},\n' in text and text.startswith('{\n  "vz_model": 1,\n')
+    for d in ({}, {"blocks": []}, {"blocks": [1, "é"], "code": "a\nb"}):
+        assert json.loads(dumps(d)) == d
+    for path in ROOT.glob("examples/**/*.vz.json"):
+        d = json.loads(path.read_text())
+        assert json.loads(dumps(d)) == d

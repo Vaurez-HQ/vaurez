@@ -23,8 +23,8 @@ From the build of `docs/superpowers/plans/2026-12-02-model-file.md`, 2026-12-02.
 - `null` for Custom `process` (today a clock-only Custom needs `{"code": "None"}`).
 - A structured `path` on each problem (`["blocks", 2, "delay"]`), so the editor can map a problem to a field.
 - Port information per block type in the catalog. Port names depend on settings (`n`, `inputs`, `timeout`).
-- Catalog: declare the special shapes (`on_full` port, `release` pool list) and expose defaults.
-- Positions for pools, if pools sit on the canvas.
+- Catalog: declare the special shapes (`on_full` port, `release` pool list) and expose defaults. (Defaults and ports done in 3b slice 1: `modelfile.describe()`, `modelfile.ports()`. The special shapes are slice 2.)
+- Positions for pools, if pools sit on the canvas. (Done in 3b slice 1: optional `x`, `y` on pools.)
 - Infinity: a file cannot write it. Leave the field out, or use code.
 
 ## Small things left open
