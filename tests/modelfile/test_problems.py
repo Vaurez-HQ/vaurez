@@ -203,6 +203,12 @@ def test_duplicate_entity_type():
 def test_bad_entity_type(entity, where):
     assert bad(lambda d: d.update(entities=[entity])) == {where}
 
+# Names the engine sets or reads on an entity; a traced attr with one of them corrupts the trace.
+@pytest.mark.parametrize("attr", ["id", "block", "created_at", "held", "members", "clone_of", "clones",
+                                  "traced_values", "_model", "_combine"])
+def test_entity_attr_may_not_shadow_an_engine_name(attr):
+    assert bad(lambda d: d.update(entities=[{"name": "Box", "attrs": {attr: 0}}])) == {"entities.Box.attrs"}
+
 def test_duplicate_var_name():
     assert bad(lambda d: d.update(vars=[{"name": "on_hand", "initial": 5}, {"name": "on_hand"}])) \
         == {"vars.on_hand"}

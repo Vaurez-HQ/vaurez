@@ -43,8 +43,9 @@ def test_a_file_that_is_not_a_model_names_the_path(tmp_path, text):
     assert e.value.problems[0]["where"] == str(p)
 
 def test_a_missing_file_names_the_path(tmp_path):
-    with pytest.raises(ModelFileError):
+    with pytest.raises(ModelFileError) as e:
         load(tmp_path / "nope.vz.json")
+    assert e.value.problems[0]["where"] == str(tmp_path / "nope.vz.json")
 
 
 # Beyond the brief: the decisions on pools, quantities, vars, and values Task 3 will handle.

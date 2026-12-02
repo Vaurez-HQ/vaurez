@@ -74,6 +74,10 @@ _CLASSES = {**{name: getattr(blocks, name) for name in blocks.__all__}, "Resourc
 _DEFAULTS = {name: _defaults(cls) for name, cls in _CLASSES.items()}
 _TOP = ("vz_model", "name", "seed", "run", "entities", "vars", "code", "pools", "blocks", "connections")
 _RUN = ("until", "warmup", "replications")
+# Names the engine sets or reads on an entity, which a traced attr would shadow: the class's own,
+# plus what Entity.__init__, Model.new_entity, and Batch set on instances.
+# ponytail: instance names retyped here; a new public one the engine sets must be added by hand.
+_ENTITY_NAMES = {*vars(Entity), "id", "block", "created_at", "held", "members"}
 _CONNECTION = ("from", "out", "to", "in")
 
 # What a checker knows besides the value: the parameter's name and options, and the declared names.
@@ -269,6 +273,8 @@ def problems(doc) -> list:
         attrs = item.get("attrs", {})
         if not isinstance(attrs, dict) or not all(isinstance(a, str) and a.isidentifier() for a in attrs):
             add(f"{where}.attrs", "must be an object of attribute name: default")
+        elif taken_names := sorted(a for a in attrs if a in _ENTITY_NAMES or a.startswith("_")):
+            add(f"{where}.attrs", f"{', '.join(taken_names)}: the engine uses these names on an entity")
     for where, item in named("vars", ("name", "initial"), bool):
         if "initial" in item and not _num(item["initial"]):
             add(f"{where}.initial", "must be a number")
