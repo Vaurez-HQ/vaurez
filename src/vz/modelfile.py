@@ -1,14 +1,19 @@
-"""A model as a JSON document: the catalog of block fields and a static check against it."""
+"""A model as a JSON document: the catalog of block fields, a static check against it, and the
+loader that builds the same Model the Python API builds."""
 import inspect
 import json
 from collections import namedtuple
+from pathlib import Path
 
 import vz.blocks as blocks
+from vz import dist
 from vz.blocks.queue import DISCIPLINES
 from vz.blocks.resource_blocks import PREEMPTED, RELEASE
 from vz.blocks.routing import POLICIES
 from vz.core.block import ON_FULL
+from vz.core.entity import Entity, traced
 from vz.core.errors import SimError
+from vz.core.model import Model
 from vz.resources.pool import CLOCKS, ResourcePool
 
 Field = namedtuple("Field", "kind options", defaults=((),))
@@ -297,3 +302,138 @@ def problems(doc) -> list:
             elif key in ("from", "to") and value not in block_ids:
                 add(f"connections[{i}].{key}", f"no block {value!r}")
     return out
+
+
+_BUILD_ERRORS = (ValueError, TypeError, SimError)
+
+
+def _time_value(v):
+    if isinstance(v, dict) and "dist" in v:
+        return getattr(dist, v["dist"])(*v["args"])
+    if isinstance(v, dict):
+        return dist.rate_schedule([tuple(step) for step in v["rate_schedule"]], v.get("period"))
+    return v
+
+
+def resolve(value, field, ns):
+    """One checked document value as the Python value the constructor takes. `ns` holds the
+    `model` being built and its `entities` (type name -> class). Raises ValueError on a value
+    that cannot be made; a dist's own refusal comes through as it is."""
+    if isinstance(value, dict) and (set(value) == {"code"} or (field.kind == "choice" and set(value) == {"port"})):
+        raise ValueError(f"{next(iter(value))} values are not supported yet")
+    if value is None:
+        return None
+    pools = ns["model"].pools
+
+    def pool(id):
+        if id not in pools:
+            raise ValueError(f"pool {id!r} was not built")
+        return pools[id]
+
+    def quantities(v):
+        return {pool(p): q for p, q in v.items()} if isinstance(v, dict) else pool(v)
+
+    kind = field.kind
+    if kind == "time":
+        return _time_value(value)
+    if kind == "failures":
+        return tuple(_time_value(t) for t in value)
+    if kind == "schedule":
+        return [tuple(step) for step in value]
+    if kind == "pools" or (kind == "choice" and isinstance(value, list)):
+        # one id or a list; always a list, since Wait's signal_on takes only a list
+        return [pool(p) for p in (value if isinstance(value, list) else [value])]
+    if kind == "pool":
+        return pool(value)
+    if kind == "quantities":
+        return quantities(value)
+    if kind == "alternatives":
+        return [quantities(a) for a in value]
+    if kind == "entity":
+        return ns["entities"][value]
+    return value
+
+
+def build(doc: dict) -> Model:
+    """The Model a document describes. Raises ModelFileError with every problem from `problems`,
+    or, if there are none, with every problem met while building (a constructor's refusal, a
+    port that does not exist, a connection the model refuses)."""
+    found = problems(doc)
+    if found:
+        raise ModelFileError(found)
+
+    def fail(where, ex):
+        found.append({"where": where, "message": str(ex).removeprefix(f"{where}: ")})
+
+    model = Model(seed=doc.get("seed", 0))
+    model.run_defaults = dict(doc.get("run", {}))
+    if "code" in doc:
+        fail("code", "a code block is not supported yet")
+    for v in doc.get("vars", []):
+        try:
+            model.var(v["name"], v.get("initial", 0))
+        except _BUILD_ERRORS as ex:
+            fail(f"vars.{v['name']}", ex)
+    entities = {e["name"]: type(e["name"], (Entity,), {a: traced(d) for a, d in e.get("attrs", {}).items()})
+                for e in doc.get("entities", [])}
+    ns = {"model": model, "entities": entities}
+
+    def make(item, type_name, skip):
+        kwargs, ok = {}, True
+        for key, value in item.items():
+            if key not in skip:
+                try:
+                    kwargs[key] = resolve(value, CATALOG[type_name][key], ns)
+                except _BUILD_ERRORS as ex:
+                    fail(f"{item['id']}.{key}", ex)
+                    ok = False
+        if ok:
+            try:
+                model.add(_CLASSES[type_name](item["id"], **kwargs))
+            except _BUILD_ERRORS as ex:
+                fail(item["id"], ex)
+
+    for item in doc.get("pools", []):
+        make(item, "ResourcePool", ("id",))
+    for item in doc.get("blocks", []):
+        make(item, item["type"], ("id", "type", "x", "y"))
+
+    def port(i, c, end, ports):
+        """The port named by connection `c` at `end` ("out" or "in"); None, reported, if it does not exist."""
+        block = model.blocks.get(c["from" if end == "out" else "to"])
+        if block is None:
+            return None  # that block's own problem is already reported
+        # by name, as the trace graph names ports, so SelectOutput's out0, out1, ... work too
+        found_port = next((p for p in getattr(block, ports) if p.name == c[end]), None)
+        if found_port is None:
+            names = [p.name for p in getattr(block, ports)]
+            fail(f"connections[{i}].{end}", f"{block.id} has no port {c[end]!r}; it has {names}")
+        return found_port
+
+    used = set()  # (block, out) pairs, so an output named twice is caught even if a block failed
+    for i, c in enumerate(doc.get("connections", [])):
+        if (c["from"], c["out"]) in used:
+            fail(f"connections[{i}]", f"{c['from']}.{c['out']} is already connected")
+            continue
+        used.add((c["from"], c["out"]))
+        out, inp = port(i, c, "out", "outputs"), port(i, c, "in", "inputs")
+        if out is not None and inp is not None:
+            try:
+                model.connect(out, inp)
+            except _BUILD_ERRORS as ex:
+                fail(f"connections[{i}]", ex)
+    if found:
+        raise ModelFileError(found)
+    return model
+
+
+def load(path) -> Model:
+    """Read a `.vz.json` file and build it. A file that cannot be read, is not JSON, or is not
+    an object is one problem whose `where` is the path."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as ex:
+        raise ModelFileError([{"where": str(path), "message": f"cannot read a model: {ex}"}]) from None
+    if not isinstance(doc, dict):
+        raise ModelFileError([{"where": str(path), "message": "a model file must hold a JSON object"}])
+    return build(doc)
