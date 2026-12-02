@@ -111,10 +111,13 @@ does. Every example and dogfood model has a `.vz.json` twin. Format and rules:
 
 ```sh
 npm --prefix ui ci && npm --prefix ui run build
-uv run vz edit my_model.vz.json --open    # the file is made on the first save if it is not there
+uv run vz edit --open                     # this folder: a start screen with its models, New, and Recent
+uv run vz edit my_model.vz.json --open    # straight into one file (made on the first save if it is not there)
 ```
 
-A palette of blocks and pools, a canvas, and a settings panel for whatever is selected. **Run** runs the model on the screen in its own process (with progress and Cancel), then opens the **Replay** tab on that run; **Results** shows the report (`pip install "vz[report]"`) and a link to download the trace. Problems show while you edit: a missing setting, a port with nothing connected, a Python syntax error. The editor's own process never runs the code in the file. Pressing Run does, in a child process, and asks first when the model holds Python. Design: `docs/superpowers/specs/2026-12-02-editor-design.md`, `docs/superpowers/specs/2026-12-02-run-and-results-design.md`.
+The editor works inside one folder (where it was started, or the file's own) and touches only the `.vz.json` files in it. **File** has New, Open, Save, Save as, Rename, and the downloads of the last run's trace and report. **Auto save** is a toggle. Unsaved edits are kept as a draft in the browser and offered back after a crash or a closed tab, and a file changed on disk by something else is never overwritten without asking. Right-click a block, a connection, or the canvas for a menu; press `?` for the shortcuts.
+
+A palette of blocks and pools, a canvas, and a settings panel for whatever is selected. **Run** runs the model on the screen in its own process (with progress and Cancel), then opens the **Replay** tab on that run; **Results** shows the report (`pip install "vz[report]"`) and a link to download the trace. Problems show while you edit: a missing setting, a port with nothing connected, a Python syntax error. The editor's own process never runs the code in the file. Pressing Run does, in a child process, and asks first when the model holds Python. Design: `docs/superpowers/specs/2026-12-02-editor-design.md`, `docs/superpowers/specs/2026-12-02-run-and-results-design.md`, `docs/superpowers/specs/2026-12-02-editor-basics-design.md`. Browser tests: `npm --prefix ui run e2e` (after the UI build).
 
 ## How correctness is checked
 

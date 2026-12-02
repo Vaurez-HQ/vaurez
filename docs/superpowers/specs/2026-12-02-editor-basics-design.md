@@ -73,3 +73,27 @@ The file in play is in the URL: `/?file=sub/shop.vz.json`. No `file`: the start 
 ## Not in this round
 
 Everything in round 2 and later of the gap audit. No examples gallery, no minimap, no find, no resizable panels.
+
+## Built (2026-12-02, branch `editor-basics`)
+
+All of the above, by three implementers one after another and one whole-branch review. Differences from the text above, and calls made on the way:
+
+- Moving between files is a page load. Leaving with unsaved edits asks, and the edits stay as a draft either way.
+- Drafts are written on every edit, not on a timer. Editing past a draft on offer replaces it.
+- A restored draft keeps the stamp it was made from, so saving it over a file that changed since asks first.
+- Saves go one at a time. Auto save waits while any failed-save notice shows.
+- A run belongs to the file it came from: `GET /api/run` carries `replay_of`, and another file does not show that run.
+- `GET /api/model` carries `root`, so opening a file does not list the folder. The list looks into at most 2000 folders and returns at most 500 files.
+- The canvas keys work only on the Edit tab. A right-click on an unselected block selects it.
+- On the Replay tab, connections on the editor's positions are right-angle lines that can cross a block.
+- A folder named like a model, a name under a file, and a name too long for the disk are refused with 400.
+
+## Left open
+
+- Renaming through a symlink inside the folder renames its target and leaves the link dangling.
+- On a case-insensitive disk, `A.vz.json` and `a.vz.json` are one file with two drafts; a rename that only changes case is refused.
+- Create and rename check, then write: a file made in that instant is replaced.
+- Two browser tabs on one file: the second to save gets the stale-file prompt; drafts are shared and the last edit wins.
+- Changed on disk is noticed on focus only (no watcher).
+- While another file's run is going, this file's Run button shows that run's progress.
+- The browser suite runs one test at a time and is not part of pytest or CI.

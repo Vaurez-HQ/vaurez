@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import App from '../App'
 import { layout } from '../layout'
-import { cancelRun, checkModel, getRun, getStamp, hasReplay, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
+import { cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Canvas } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { Menu } from './Menu'
@@ -116,7 +116,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const ranAt = useMemo(() => ranDoc ? Object.fromEntries(blocks(ranDoc).filter((b) => typeof b.x === 'number' && typeof b.y === 'number').map((b) => [b.id, { x: b.x!, y: b.y! }])) : undefined, [ranDoc])
   const started = useRef<Doc | null>(null) // the document of the run now going
   const [hidden, setHidden] = useState(0) // the failed run whose message was dismissed
-  const [restore, setRestore] = useState<{ doc: Doc; changed: boolean } | null>(null) // a draft from before, on offer
+  const [restore, setRestore] = useState<{ doc: Doc; stamp: string | null; changed: boolean } | null>(null) // a draft from before, on offer
   const [auto, setAuto] = useState(() => loadPrefs().autosave)
   const leaving = useRef(false) // asked already: no second warning from the browser
   const menu = useRef<HTMLDetailsElement>(null)
@@ -142,10 +142,14 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   // Drafts: unsaved edits go to local storage on every edit; saved (or undone back to saved) clears
   // it. A draft on offer is left alone until Restore or Discard.
   // ponytail: written on every edit; a timer if writing a big model makes typing slow
+  // Editing past the offer replaces the old draft: the newest edits are the ones a crash must keep.
+  const undrafted = useRef(false) // told once that the browser would not keep a draft
   useEffect(() => {
-    if (!doc || restore) return
-    if (dirty) writeDraft(root, opened.file, doc, stamp)
-    else clearDraft(root, opened.file)
+    if (!doc || (restore && !dirty)) return
+    if (!dirty) return clearDraft(root, opened.file)
+    if (writeDraft(root, opened.file, doc, stamp) || undrafted.current) return
+    undrafted.current = true
+    setNotice({ text: 'This browser would not keep a draft (its storage is full or off). Save to keep your edits.' })
   }, [doc, dirty, stamp, restore, root, opened.file])
 
   // Check after every edit, a moment after the last one. An answer to an older document is dropped.
@@ -157,13 +161,23 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   }, [doc])
 
   // A failed save always sets `stale` (true or false): auto save waits while that notice shows.
+  // Saves go one at a time, each with the stamp the one before it got back: two at once would
+  // send the same stamp, and the second would look like a file changed on disk.
+  const live = useRef({ doc, stamp, dirty })
+  useEffect(() => { live.current = { doc, stamp, dirty } })
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
   const save = useCallback((force = false): Promise<boolean> => {
-    if (!doc) return Promise.resolve(false)
-    return saveModel(opened.file, doc, stamp, force).then(
-      (r) => { setSaved(doc); setStamp(r.stamp); setNotice(null); return true },
-      (e: Error & { status?: number }) => { setNotice({ text: `Not saved: ${e.message}`, stale: e.status === 409 }); return false },
-    )
-  }, [doc, stamp, opened.file])
+    const next = queue.current.then(() => {
+      const { doc, stamp } = live.current
+      if (!doc) return false
+      return saveModel(opened.file, doc, stamp, force).then(
+        (r) => { live.current.stamp = r.stamp; setSaved(doc); setStamp(r.stamp); setNotice(null); return true },
+        (e: Error & { status?: number }) => { setNotice({ text: `Not saved: ${e.message}`, stale: e.status === 409 }); return false },
+      )
+    })
+    queue.current = next
+    return next
+  }, [opened.file])
   const reload = () => {
     if (dirty && !confirm('Drop your unsaved edits and load the file from disk?')) return
     clearDraft(root, opened.file)
@@ -182,7 +196,9 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   useEffect(() => {
     const look = () => {
       if (document.visibilityState !== 'visible') return
-      getStamp(opened.file).then(({ stamp: now }) => {
+      // after any save now going, and against the stamp and edits of the moment the answer comes
+      queue.current.then(() => getStamp(opened.file)).then(({ stamp: now }) => {
+        const { stamp, dirty } = live.current
         if (now === stamp) return
         if (now === null) setNotice({ text: `${opened.name} is not on disk any more. Overwrite writes it again.`, stale: true })
         else if (dirty) setNotice({ text: `${opened.name} changed on disk.`, stale: true })
@@ -192,7 +208,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     window.addEventListener('focus', look)
     document.addEventListener('visibilitychange', look)
     return () => { window.removeEventListener('focus', look); document.removeEventListener('visibilitychange', look) }
-  }, [opened.file, opened.name, stamp, dirty, load])
+  }, [opened.file, opened.name, load])
 
   // Moving to another file is a page load (the file is in the URL). Asked first when there are
   // unsaved edits; they stay as a draft either way.
@@ -203,7 +219,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     const to = askName('Save as: file name', opened.file)
     if (!to || !doc) return
     saveModel(to, doc, null, false, true).then(
-      () => { clearDraft(root, opened.file); navigate(fileUrl(to)) },
+      () => { if (!restore) clearDraft(root, opened.file); navigate(fileUrl(to)) }, // a draft still on offer is not this document
       (e: Error) => alert(`Not saved: ${e.message}`),
     )
   }
@@ -285,9 +301,9 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
 
   // A run may be going, or finished, from before this page loaded.
   useEffect(() => {
-    getRun().then(setRun, () => {})
-    hasReplay().then((yes) => { if (yes) setShown((cur) => cur ?? 0) })
-  }, [])
+    // The kept run is this file's or it is not shown: a run belongs to the file it came from.
+    getRun().then((r) => { setRun(r); if (r.replay_of === opened.file) setShown((cur) => cur ?? 0) }, () => {})
+  }, [opened.file])
   // While a run is on, ask how it is going a few times a second. Each answer is a new object,
   // which sets up the next ask; any other state ends the chain.
   useEffect(() => {
@@ -295,7 +311,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     const timer = setTimeout(() => getRun().then(
       (next) => {
         setRun(next)
-        if (next.state === 'done') { setShown(next.id); setRanDoc(started.current); setTab('replay') }
+        if (next.state === 'done' && started.current) { setShown(next.id); setRanDoc(started.current); setTab('replay') } // not another file's run
       },
       (e: Error) => setRun({ state: 'failed', id: run.id, error: `lost the server: ${e.message}` }),
     ), 300)
@@ -411,7 +427,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       {restore && (
         <div className="note">
           This file has unsaved edits from before{restore.changed ? ', and the file has changed on disk since they were made' : ''}.
-          <button onClick={() => { change(restore.doc); setRestore(null) }}>Restore</button>
+          <button onClick={() => { change(restore.doc); if (restore.changed) setStamp(restore.stamp); setRestore(null) }}>Restore</button>
           <button onClick={() => { clearDraft(root, opened.file); setRestore(null) }}>Discard</button>
         </div>
       )}

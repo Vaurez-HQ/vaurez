@@ -73,8 +73,8 @@ test('drafts: not JSON, or not a document the editor can show, is dropped; a ful
 test('offer: nothing when no draft or it matches the file; says when the file changed since', () => {
   expect(offer(null, doc(1), '5')).toBeNull()
   expect(offer({ doc: doc(1), stamp: '5' }, doc(1), '5')).toBeNull()
-  expect(offer({ doc: doc(2), stamp: '5' }, doc(1), '5')).toEqual({ doc: doc(2), changed: false })
-  expect(offer({ doc: doc(2), stamp: '4' }, doc(1), '5')).toEqual({ doc: doc(2), changed: true })
+  expect(offer({ doc: doc(2), stamp: '5' }, doc(1), '5')).toEqual({ doc: doc(2), stamp: '5', changed: false })
+  expect(offer({ doc: doc(2), stamp: '4' }, doc(1), '5')).toEqual({ doc: doc(2), stamp: '4', changed: true })
 })
 
 test('fileName: trims, adds the suffix, refuses what cannot be a name here', () => {

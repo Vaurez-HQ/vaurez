@@ -52,9 +52,9 @@ export const clearDraft = (root: string, file: string) => drop(draftKey(root, fi
 
 // What to offer on open: the draft when it differs from the file, and whether the file has changed
 // on disk since the draft was made from it.
-export function offer(draft: Draft | null, disk: Doc, stamp: string | null): { doc: Doc; changed: boolean } | null {
+export function offer(draft: Draft | null, disk: Doc, stamp: string | null): { doc: Doc; stamp: string | null; changed: boolean } | null {
   if (!draft || JSON.stringify(draft.doc) === JSON.stringify(disk)) return null
-  return { doc: draft.doc, changed: draft.stamp !== stamp }
+  return { doc: draft.doc, stamp: draft.stamp, changed: draft.stamp !== stamp } // the draft's stamp: saving a restored draft over a changed file must ask
 }
 
 // A name typed by a person, as a file in the folder: trimmed, `.vz.json` added. Null when it cannot

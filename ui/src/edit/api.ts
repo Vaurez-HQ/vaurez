@@ -5,7 +5,7 @@ export interface Catalog { types: Record<string, FieldSpec[]>; dists: Record<str
 export interface Ports { inputs: string[]; outputs: string[] }
 export interface Check { problems: Problem[]; ports: Record<string, Ports> }
 // `file`: the name relative to the working folder; `path`: the absolute path; `name`: the file name.
-export interface Opened extends Check { path: string; file: string; name: string; doc: Doc; stamp: string | null; catalog: Catalog }
+export interface Opened extends Check { root: string; path: string; file: string; name: string; doc: Doc; stamp: string | null; catalog: Catalog }
 export interface Files { root: string; files: { file: string; name: string; modified: number }[] }
 
 async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -33,9 +33,8 @@ export const previewDist = (value: unknown) => send<Preview>('POST', '/api/previ
 export interface RunStatus {
   state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; id: number
   elapsed?: number; rep?: number; reps?: number; rows?: number; problems?: Problem[]; error?: string; node?: string | null
+  replay_of?: string | null // the file the kept run came from
 }
 export const startRun = (doc: Doc, file: string) => send<RunStatus>('POST', '/api/run', { doc, file }) // file: names the trace download
 export const getRun = () => send<RunStatus>('GET', '/api/run')
 export const cancelRun = () => send<RunStatus>('DELETE', '/api/run')
-// Is there a finished run to replay?
-export const hasReplay = () => fetch('/api/meta').then((r) => r.ok, () => false)

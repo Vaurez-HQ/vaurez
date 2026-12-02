@@ -151,6 +151,11 @@ def inside(root: Path, file) -> Path:
     if not path.is_relative_to(root) or not path.name.endswith(SUFFIX) or any(
             p.startswith(".") for p in path.relative_to(root).parts):
         raise HTTPException(400, f"not a model file name in this folder: {file!r}")
+    try:
+        if path.is_dir() or any(p.is_file() for p in path.parents if root in p.parents):
+            raise HTTPException(400, f"a folder, or under a file, so not a model file: {file!r}")
+    except OSError as ex:  # a name too long for the disk
+        raise HTTPException(400, f"not a usable file name: {ex.strerror}") from None
     return path
 
 
@@ -159,7 +164,9 @@ def files(root: Path, most=500) -> list[dict]:
     root = root.resolve()
 
     def found():
-        for at, dirs, names in os.walk(root):  # symlinked folders are not followed
+        # ponytail: at most 2000 folders are looked into, so a start in a home folder cannot stall the
+        # page; a model deeper than that is opened by `vz edit FILE`
+        for at, dirs, names in itertools.islice(os.walk(root), 2000):  # symlinked folders are not followed
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "node_modules")
             for n in sorted(names):
                 rel = (Path(at) / n).relative_to(root).as_posix()
@@ -189,7 +196,7 @@ def _stamp(path: Path):
     """What the file on disk is now: None when it does not exist."""
     try:
         return str(path.stat().st_mtime_ns)  # a string: the number is past what JavaScript keeps exactly
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
 
 
@@ -206,16 +213,17 @@ class Runs:
         self.replay = None  # Replay of the last run that finished
         self.trace_path = None
         self.trace_name = "trace"  # the download name: the stem of the file the run came from
+        self.replay_of = None  # that file, as the page named it: a run belongs to the file it came from
         self.report = None  # its HTML report, built on first ask
 
     def status(self) -> dict:
         with self._lock:
-            out = dict(self._status)
+            out = {**self._status, "replay_of": self.replay_of}
         if out["state"] == "running":
             out["elapsed"] = time.monotonic() - self._started
         return out
 
-    def start(self, doc: dict, name: str = "trace") -> dict:
+    def start(self, doc: dict, name: str = "trace", file=None) -> dict:
         with self._lock:
             if self._status["state"] == "running":
                 raise HTTPException(409, "a run is already going")
@@ -227,7 +235,7 @@ class Runs:
                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self._started = time.monotonic()
             self._status = {"state": "running", "id": id}
-            threading.Thread(target=self._follow, args=(self._proc, id, out_path, name), daemon=True).start()
+            threading.Thread(target=self._follow, args=(self._proc, id, out_path, name, file), daemon=True).start()
         return self.status()
 
     def cancel(self) -> dict:
@@ -242,7 +250,7 @@ class Runs:
             if self._proc is not None and self._proc.poll() is None:
                 self._proc.kill()
 
-    def _follow(self, proc, id, out_path, name):
+    def _follow(self, proc, id, out_path, name, file):
         """Read the run's lines until it ends, then record how it ended."""
         errors = []
         reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)  # drained, or a chatty model blocks
@@ -282,7 +290,7 @@ class Runs:
                 return  # cancelled meanwhile
             if replay is not None:
                 old = self.trace_path
-                self.replay, self.trace_path, self.trace_name, self.report = replay, out_path, name, None
+                self.replay, self.trace_path, self.trace_name, self.replay_of, self.report = replay, out_path, name, file, None
                 if old is not None and old != out_path:
                     old.unlink(missing_ok=True)
             self._status = {"id": id, "elapsed": elapsed, **ended}
@@ -305,6 +313,11 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
         return await call_next(request)
 
     allow_local_hosts(app, host)
+
+    @app.exception_handler(OSError)
+    def disk_said_no(request: Request, ex: OSError):
+        """A name the disk refuses (under a file, no permission) is the request's fault, not a crash."""
+        return JSONResponse({"detail": f"{ex.strerror or ex}"}, status_code=400)
 
     def write(path: Path, text: str):
         """Written whole beside the target, then renamed over it: a crash leaves the old file or the new one."""
@@ -330,7 +343,7 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
             doc = read(path)
         except ModelFileError as ex:
             raise HTTPException(422, str(ex)) from None
-        return {"path": str(path), "file": path.relative_to(root).as_posix(), "name": path.name, "doc": doc,
+        return {"root": str(root), "path": str(path), "file": path.relative_to(root).as_posix(), "name": path.name, "doc": doc,
                 "stamp": at, "catalog": modelfile.describe(), **check(doc)}
 
     @app.get("/api/stamp")
@@ -382,7 +395,7 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
             raise HTTPException(422, "expected {doc: a model document}")
         file = body.get("file")  # optional: names the trace download
         name = Path(file).name.removesuffix(SUFFIX) if isinstance(file, str) else ""
-        return runs.start(body["doc"], name or "trace")
+        return runs.start(body["doc"], name or "trace", file if isinstance(file, str) else None)
 
     @app.get("/api/run")
     def get_run():

@@ -189,3 +189,82 @@ test('a file changed on disk while there are unsaved edits: the prompt, then Ove
   await expect(page.getByText('saved', { exact: true })).toBeVisible()
   expect(read(file).blocks.map((b: { id: string }) => b.id)).toContain('hold')
 })
+
+// The gaps the whole-branch review named.
+const hold = async (page: Page) => {
+  await page.getByRole('button', { name: 'Hold', exact: true }).click()
+  await expect(nodes(page)).toHaveCount(5)
+}
+const outside = (file: string) => writeFileSync(path(file), JSON.stringify({ ...read(file), name: 'changed elsewhere' }))
+
+test('auto save meeting a file changed on disk stops and asks', async ({ page }) => {
+  const file = mm1('auto-stale.vz.json')
+  await open(page, file, 4)
+  await page.getByLabel('Auto save').check()
+  outside(file)
+  await hold(page)
+  await expect(page.getByText(/Not saved: .*changed on disk/)).toBeVisible()
+  await page.waitForTimeout(1500) // a second auto save would have had its turn by now
+  expect(read(file).name).toBe('changed elsewhere')
+  expect(read(file).blocks).toHaveLength(4)
+})
+
+test('a restored draft does not overwrite a file that changed since it was made', async ({ page }) => {
+  const file = mm1('draft-stale.vz.json')
+  await open(page, file, 4)
+  await hold(page)
+  page.on('dialog', (d) => void d.accept())
+  outside(file)
+  await page.reload()
+  await expect(page.getByText('the file has changed on disk since they were made')).toBeVisible()
+  await page.getByRole('button', { name: 'Restore' }).click()
+  await expect(nodes(page)).toHaveCount(5)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Overwrite' })).toBeVisible()
+  expect(read(file).blocks).toHaveLength(4)
+})
+
+test('edits made past the draft offer are drafted', async ({ page }) => {
+  const file = mm1('draft-past.vz.json')
+  await open(page, file, 4)
+  await hold(page)
+  page.on('dialog', (d) => void d.accept())
+  await page.reload()
+  await expect(page.getByText('This file has unsaved edits from before')).toBeVisible()
+  await page.getByRole('button', { name: 'Sink', exact: true }).click() // ignoring the offer
+  await expect(nodes(page)).toHaveCount(5)
+  const draft = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.endsWith(':draft-past.vz.json'))![1])
+  expect(JSON.parse(draft).doc.blocks.map((b: { type: string }) => b.type)).toContain('Sink')
+})
+
+test('leaving with unsaved edits asks, and No stays', async ({ page }) => {
+  await open(page, mm1('leave.vz.json'), 4)
+  await hold(page)
+  page.once('dialog', (d) => { expect(d.message()).toContain('unsaved edits'); void d.dismiss() })
+  await fileMenu(page, 'Open')
+  await expect(page).toHaveURL(/file=leave\.vz\.json/)
+  await expect(nodes(page)).toHaveCount(5)
+})
+
+test('Save as onto a file that exists is refused', async ({ page }) => {
+  await open(page, mm1('taken-from.vz.json'), 4)
+  mm1('taken.vz.json')
+  const before = readFileSync(path('taken.vz.json'), 'utf8')
+  await hold(page)
+  const said: string[] = []
+  page.on('dialog', (d) => { said.push(d.message()); void d.accept(d.type() === 'prompt' ? 'taken' : undefined) })
+  await fileMenu(page, 'Save as')
+  await expect.poll(() => said.some((m) => m.includes('already exists'))).toBe(true)
+  await expect(page).toHaveURL(/file=taken-from\.vz\.json/)
+  expect(readFileSync(path('taken.vz.json'), 'utf8')).toBe(before)
+})
+
+test('a run belongs to its file: another file does not show it', async ({ page }) => {
+  await open(page, mm1('ran.vz.json'), 4)
+  await page.getByRole('button', { name: 'Run' }).click()
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 60_000 })
+  await open(page, mm1('not-ran.vz.json'), 4)
+  await expect(page.getByRole('button', { name: 'Replay' })).toBeDisabled()
+  await open(page, 'ran.vz.json', 4)
+  await expect(page.getByRole('button', { name: 'Replay' })).toBeEnabled()
+})

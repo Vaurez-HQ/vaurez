@@ -1,6 +1,8 @@
 # Editor gaps: what a complete editor needs before 2D
 
-Audit of `vz edit` on main, 2026-12-02, read from the code in `ui/src/edit/` and `src/vz/serve/edit.py`. Nothing here is built. Mark each row `do`, `later`, or `no`.
+Audit of `vz edit` on main, 2026-12-02, read from the code in `ui/src/edit/` and `src/vz/serve/edit.py`.
+
+**Round 1 is built** (branch `editor-basics`, spec `docs/superpowers/specs/2026-12-02-editor-basics-design.md`): F1 to F9, F12, C1, C2, C5, C10, C13, P1, S1, S2, S3, S7, R5. Rounds 2 and later are open. The "Today" column below is the state before round 1.
 
 Today the editor has: one file per server start, Save (button and Ctrl+S), undo and redo, copy, paste, duplicate, delete, drag and connect, a settings panel, a problems bar, Run with cancel, and the Replay and Results tabs.
 

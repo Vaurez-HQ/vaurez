@@ -18,8 +18,8 @@ A discrete-event simulator on SimPy, built to compete with AnyLogic. Phase 1 is 
 | `src/vz/dist.py` | distributions, `as_sampler`, `rate_schedule` |
 | `src/vz/stats.py`, `report.py`, `cli.py`, `invariants.py` | summaries, HTML report, `vz` CLI, trace invariants |
 | `src/vz/modelfile.py` | model files (`.vz.json`): `CATALOG` of block fields, `problems` (static check, runs no code), `build` and `load` (the same `Model` the Python API builds) |
-| `src/vz/serve/` | `vz serve`: FastAPI app (`app.py`), state replay and snapshots (`state.py`), chart series (`series.py`); serves the built UI from `static/` (gitignored). `vz edit`: the editor server (`edit.py`: open, check without running code, save, and run: one child process per run, `runner.py`, then the replay routes and the report on the last run) |
-| `ui/` | Replay UI and, in `ui/src/edit/`, the model editor (`doc.ts`: every edit as a pure function on the document): React, TypeScript, Vite, React Flow, elkjs, uPlot; vitest tests; builds into `src/vz/serve/static/` |
+| `src/vz/serve/` | `vz serve`: FastAPI app (`app.py`), state replay and snapshots (`state.py`), chart series (`series.py`); serves the built UI from `static/` (gitignored). `vz edit`: the editor server (`edit.py`: serves one working folder and only the `.vz.json` files in it, `inside` is the gate; list, open, check without running code, save, save as, rename, and run: one child process per run, `runner.py`, then the replay routes and the report on the last run) |
+| `ui/` | Replay UI and, in `ui/src/edit/`, the model editor (`doc.ts`: every edit as a pure function on the document): React, TypeScript, Vite, React Flow, elkjs, uPlot; vitest tests; Playwright browser tests in `ui/e2e/`; builds into `src/vz/serve/static/` |
 | `src/vz/validation/` | analytical cases behind `vz validate` |
 | `tests/` | `blocks/` (one suite per block), `unit/`, `golden/`, `analytical/`, `oracle/` (Ciw), `property/` (hypothesis), `determinism/`, `invariants/`, `adversarial/`, `modelfile/` |
 | `examples/`, `examples/dogfood/` | small examples; five dogfood models, each with its EXPECTED numbers written before it ran; each `.py` has a `.vz.json` twin that gives the same trace rows (`tests/modelfile/test_pairs.py`) |
@@ -37,11 +37,13 @@ uv sync                                 # install (dev)
 uv run pytest -q                        # full suite, about 90 s; invariants checked on every Model.run
 npm --prefix ui ci && npm --prefix ui run build   # build the replay UI (needed by `vz serve`)
 npm --prefix ui run test                # UI unit tests (vitest)
+npm --prefix ui run e2e                 # browser tests (Playwright; build the UI first; starts its own `vz edit` on port 8790)
 uv run pytest tests/adversarial         # attack tests
 uv run vz validate                      # analytical cases on 3 fixed seeds: expect 0 FAIL
 uv run vz run examples/mm1.py --until 1000 --reps 5
 uv run vz run examples/mm1.vz.json --until 1000 --reps 5   # the same model as a file
 uv run vz edit examples/mm1.vz.json --open                  # the model editor (needs the UI build)
+uv run vz edit examples --open                              # the same, on a folder: the start screen
 VZ_HYP_EXAMPLES=5000 VZ_HYP_UNTIL=200 VZ_HYP_DEPTH=3 VZ_HYP_WIDTH=4 \
   uv run pytest tests/property --hypothesis-seed=20261201   # overnight-scale property run, about 25 min
 ```

@@ -92,7 +92,7 @@ def test_runner_reports_problems_and_errors(tmp_path, capsys):
 
 
 def test_a_run_then_the_replay_the_report_and_the_trace(client, tmp_path):
-    assert client.get("/api/run").json() == {"state": "idle", "id": 0}
+    assert client.get("/api/run").json() == {"state": "idle", "id": 0, "replay_of": None}
     for url in ("/api/meta", "/api/run/report", "/api/run/trace", "/api/state?rep=0&t=1"):
         assert client.get(url).status_code == 404
     status = run(client, doc(run={"until": 300, "replications": 2}))
@@ -137,7 +137,7 @@ def test_cancel_and_one_run_at_a_time(client):
     assert client.get("/api/run").json()["state"] == "running"
     assert client.delete("/api/run").json()["state"] == "cancelled"
     time.sleep(0.3)
-    assert client.get("/api/run").json() == {"state": "cancelled", "id": 1}
+    assert client.get("/api/run").json() == {"state": "cancelled", "id": 1, "replay_of": None}
     assert client.get("/api/meta").status_code == 404
     assert client.delete("/api/run").json()["state"] == "cancelled"  # nothing to cancel: no error
     assert run(client, doc(run={"until": 50}))["state"] == "done"
@@ -159,3 +159,9 @@ def test_run_refuses_what_is_not_a_document(client, body):
 def test_run_from_another_origin_is_refused(client):
     assert client.post("/api/run", json={"doc": doc()}, headers={"origin": "http://evil.example"}).status_code == 403
     assert client.get("/api/run").json()["state"] == "idle"
+
+
+def test_the_status_names_the_file_the_kept_run_came_from(client):
+    assert client.get("/api/run").json()["replay_of"] is None
+    client.post("/api/run", json={"doc": doc(run={"until": 20}), "file": "sub/a.vz.json"})
+    assert finish(client)["replay_of"] == "sub/a.vz.json"

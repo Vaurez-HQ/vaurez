@@ -363,3 +363,26 @@ def test_edit_a_file_opens_it(mm1, served):
     with pytest.raises(SystemExit) as e:
         main(["edit", str(mm1.parent / "m.json")])
     assert ".vz.json" in str(e.value)
+
+
+def test_a_folder_named_like_a_model_is_not_a_model(tmp_path):
+    (tmp_path / "d.vz.json").mkdir()
+    (tmp_path / "d.vz.json" / "keep.txt").write_text("x")
+    c = client(tmp_path)
+    assert c.get("/api/model", params={"file": "d.vz.json"}).status_code == 400
+    assert c.post("/api/rename", json={"from": "d.vz.json", "to": "e.vz.json"}).status_code == 400
+    assert (tmp_path / "d.vz.json" / "keep.txt").exists() and not (tmp_path / "e.vz.json").exists()
+
+
+@pytest.mark.parametrize("file", ["a" * 300 + ".vz.json", "m.vz.json/under.vz.json"])
+def test_a_name_the_disk_refuses_is_a_400(tmp_path, file):
+    (tmp_path / "m.vz.json").write_text(json.dumps(doc()))
+    c = client(tmp_path)
+    assert c.get("/api/model", params={"file": file}).status_code == 400
+    assert c.get("/api/stamp", params={"file": file}).status_code == 400
+    assert c.put("/api/model", params={"file": file}, json={"doc": doc(), "stamp": None, "force": True}).status_code == 400
+    assert json.loads((tmp_path / "m.vz.json").read_text()) == doc()
+
+
+def test_open_names_the_folder(mm1):
+    assert client(mm1.parent).get("/api/model", params={"file": mm1.name}).json()["root"] == str(mm1.parent.resolve())
