@@ -202,7 +202,8 @@ class Model:
                     if qty > pool.size:
                         raise SimError(f"{b.id}: asks for {qty} units of {pool.id!r}, which never has more than {pool.size}")
 
-    def run(self, until, replications=1, warmup=0.0) -> "RunResult":
+    def run(self, until, replications=1, warmup=0.0, on_rep=None) -> "RunResult":
+        """`on_rep(rep)`, if given, is called as each replication starts (for progress)."""
         if not 0 <= warmup < until:
             raise ValueError("need 0 <= warmup < until")
         if isinstance(replications, bool) or not isinstance(replications, int) or replications < 1:
@@ -210,6 +211,8 @@ class Model:
         self._elaborate()
         self._rec = trace.Recorder()
         for rep in range(replications):
+            if on_rep is not None:
+                on_rep(rep)
             self.rep = rep
             self.env = simpy.Environment()
             self._t0, self._n0 = 0.0, 0
