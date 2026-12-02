@@ -96,3 +96,24 @@ A note shows on Replay and Results when the model has changed since that run.
 
 - The trust answer is per tab. A stricter rule (ask per change to the code) is possible.
 - A run orphaned by a server crash keeps running until it ends.
+
+## Built (decisions and deviations)
+
+- **Checked in a real browser** on the hospital ED file: run settings set in the model panel, Run, the trust question, the replay opening on the run, playback at "whole run in 60 s", the Results tab, a failing run (a rule that divides by zero: the bar names `lab` and "Show lab" selects it), a run that never ends cancelled, and the last good run still on the Replay tab with the "model has changed" note. A page reload keeps the run: the tabs and a run still going come back.
+- **Three bugs the tests did not catch, found in the browser, all fixed:**
+  - the replay inside the editor shared React Flow's store with the canvas and crashed; it now has its own;
+  - a field switched to Python started as JSON text, which is not a distribution in Python; it now starts as the Python that means the same (`dist.expo(45)`, `model.pools["staff"]`), `toPython` in `ui/src/edit/values.ts`;
+  - the "model has changed" note compared against the last run started, not the run on show.
+- **Dots are never under 4 screen pixels**, however far the view is zoomed out, on top of the larger radius.
+- **Chart axes are small**, so a chart of 84 px still has room for its line.
+- **`MAX_PULL`** (100,000) is the server's cap per pull, in `src/vz/serve/app.py`; the page's `MAX_FETCH` matches it.
+- **The replay server code is shared:** `Replay` and `add_replay_routes` in `src/vz/serve/app.py`. `vz serve` gives them one trace; `vz edit` gives them the last run's.
+- **The report is built once per run**, on the first visit to Results. Without plotly the tab shows the install hint (HTTP 501).
+
+### Left open after 3c
+
+- Results is the standalone report in a frame; it repeats the model diagram and does not share the app's look.
+- Only the last run is kept, in a temporary folder.
+- Progress is per replication, not within one.
+- The replay tab's flowchart is laid out automatically; it does not use the positions from the editor.
+- Playwright scripts used for the browser checks are not in the repo; there is no automated browser test.

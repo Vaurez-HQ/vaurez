@@ -69,3 +69,14 @@ select.missing { text-decoration: none; border-color: #dc2626; }
 .preview svg { width: 100%; height: 36px; display: block; }
 .preview rect { fill: #818cf8; }
 .field textarea.mono { white-space: pre; overflow-x: auto; }
+.grow { flex: 1; }
+.tabs { display: inline-flex; }
+.tabs button { border: 1px solid #c7ccd6; background: #fff; padding: 3px 12px; margin-left: -1px; cursor: pointer; }
+.tabs button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.tabs button:last-child { border-radius: 0 6px 6px 0; }
+.tabs button.on { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.tabs button:disabled { color: #a3a9b5; cursor: default; }
+.run { background: #16a34a; border: 1px solid #15803d; color: #fff; border-radius: 6px; padding: 3px 16px; cursor: pointer; font-weight: 600; }
+.run:disabled { background: #a7d7b8; border-color: #a7d7b8; cursor: default; }
+.tab { flex: 1; min-height: 0; border: 0; width: 100%; }
+.err { white-space: pre-wrap; }

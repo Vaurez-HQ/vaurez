@@ -21,3 +21,13 @@ export const saveModel = (doc: Doc, stamp: string | null, force = false) => send
 
 export type Preview = { bins: number[]; lo: number; hi: number; mean: number; error?: undefined } | { error: string }
 export const previewDist = (value: unknown) => send<Preview>('POST', '/api/preview', value)
+
+export interface RunStatus {
+  state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; id: number
+  elapsed?: number; rep?: number; reps?: number; rows?: number; problems?: Problem[]; error?: string; node?: string | null
+}
+export const startRun = (doc: Doc) => send<RunStatus>('POST', '/api/run', { doc })
+export const getRun = () => send<RunStatus>('GET', '/api/run')
+export const cancelRun = () => send<RunStatus>('DELETE', '/api/run')
+// Is there a finished run to replay?
+export const hasReplay = () => fetch('/api/meta').then((r) => r.ok, () => false)

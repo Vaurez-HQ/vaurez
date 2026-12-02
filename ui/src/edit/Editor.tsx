@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
+import App from '../App'
 import { layout } from '../layout'
-import { checkModel, openModel, saveModel, type Check, type Opened } from './api'
+import { cancelRun, checkModel, getRun, hasReplay, openModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Canvas, DRAG_TYPE } from './Canvas'
-import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { Panel } from './Panel'
 
 // What a new block starts with, so it is valid the moment it lands: the fields its type cannot do without.
@@ -60,6 +61,12 @@ function Screen({ opened }: { opened: Opened }) {
   const clip = useRef<{ clip: Clip; times: number } | null>(null)
   const [notice, setNotice] = useState<{ text: string; stale?: boolean } | null>(null)
   const canvas = useRef<HTMLDivElement>(null)
+  const [tab, setTab] = useState<'edit' | 'replay' | 'results'>('edit')
+  const [run, setRun] = useState<RunStatus>({ state: 'idle', id: 0 })
+  const [shown, setShown] = useState<number | null>(null) // the finished run that Replay and Results show
+  const [ranDoc, setRanDoc] = useState<Doc | null>(null) // the document that run was made from
+  const started = useRef<Doc | null>(null) // the document of the run now going
+  const [hidden, setHidden] = useState(0) // the failed run whose message was dismissed
 
   const load = useCallback((o: Opened) => {
     placed(o.doc).catch(() => o.doc).then((doc) => {
@@ -121,7 +128,38 @@ function Screen({ opened }: { opened: Opened }) {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
+  // A run may be going, or finished, from before this page loaded.
+  useEffect(() => {
+    getRun().then(setRun, () => {})
+    hasReplay().then((yes) => { if (yes) setShown((cur) => cur ?? 0) })
+  }, [])
+  // While a run is on, ask how it is going a few times a second. Each answer is a new object,
+  // which sets up the next ask; any other state ends the chain.
+  useEffect(() => {
+    if (run.state !== 'running') return
+    const timer = setTimeout(() => getRun().then(
+      (next) => {
+        setRun(next)
+        if (next.state === 'done') { setShown(next.id); setRanDoc(started.current); setTab('replay') }
+      },
+      (e: Error) => setRun({ state: 'failed', id: run.id, error: `lost the server: ${e.message}` }),
+    ), 300)
+    return () => clearTimeout(timer)
+  }, [run])
+
   if (!h || !doc) return <div>loading</div>
+
+  const go = () => {
+    // Running a model runs its Python. Asked once per file in this tab.
+    const trusted = `vz-trust:${opened.path}`
+    if (hasCode(doc) && sessionStorage.getItem(trusted) !== 'yes') {
+      if (!confirm('This model holds Python code. Running the model runs that code on this computer.\n\nRun it?')) return
+      sessionStorage.setItem(trusted, 'yes')
+    }
+    startRun(doc).then((status) => { started.current = doc; setRun(status) }, (e: Error) => setNotice({ text: `Could not run: ${e.message}` }))
+  }
+  const failed = run.state === 'failed' && hidden !== run.id
+  const stale = tab !== 'edit' && ranDoc !== null && ranDoc !== doc
 
   const add = (type: string, x: number, y: number) => {
     const next = type === POOL ? addPool(doc, x, y) : addBlock(doc, type, x, y, STARTS[type])
@@ -144,11 +182,31 @@ function Screen({ opened }: { opened: Opened }) {
     <div className="app">
       <div className="bar">
         <b>{opened.name}</b>
-        <span className={dirty ? 'dirty' : 'muted'}>{dirty ? 'unsaved edits' : 'saved'}</span>
-        <button onClick={() => save()} disabled={!dirty && stamp !== null}>Save</button>
-        <button onClick={() => setH(undo(h))} disabled={!h.past.length}>Undo</button>
-        <button onClick={() => setH(redo(h))} disabled={!h.future.length}>Redo</button>
-        <span className="muted">{check.problems.length ? `${check.problems.length} problem${check.problems.length > 1 ? 's' : ''}` : 'no problems'}</span>
+        <span className="tabs">
+          <button className={tab === 'edit' ? 'on' : ''} onClick={() => setTab('edit')}>Edit</button>
+          <button className={tab === 'replay' ? 'on' : ''} disabled={shown === null} title={shown === null ? 'run the model first' : undefined} onClick={() => setTab('replay')}>Replay</button>
+          <button className={tab === 'results' ? 'on' : ''} disabled={shown === null} title={shown === null ? 'run the model first' : undefined} onClick={() => setTab('results')}>Results</button>
+        </span>
+        {tab === 'edit' && (
+          <>
+            <span className={dirty ? 'dirty' : 'muted'}>{dirty ? 'unsaved edits' : 'saved'}</span>
+            <button onClick={() => save()} disabled={!dirty && stamp !== null}>Save</button>
+            <button onClick={() => setH(undo(h))} disabled={!h.past.length}>Undo</button>
+            <button onClick={() => setH(redo(h))} disabled={!h.future.length}>Redo</button>
+            <span className="muted">{check.problems.length ? `${check.problems.length} problem${check.problems.length > 1 ? 's' : ''}` : 'no problems'}</span>
+          </>
+        )}
+        {stale && <span className="dirty">the model has changed since this run</span>}
+        {tab === 'results' && <a href="/api/run/trace">Download the trace</a>}
+        <span className="grow" />
+        {run.state === 'running'
+          ? (
+            <>
+              <span className="muted">Running{run.reps ? `: run ${(run.rep ?? 0) + 1} of ${run.reps}` : ''}, {Math.floor(run.elapsed ?? 0)} s</span>
+              <button onClick={() => cancelRun().then(setRun, () => {})}>Cancel</button>
+            </>
+          )
+          : <button className="run" onClick={go} disabled={check.problems.length > 0} title={check.problems.length ? 'fix the problems first' : 'run the model on the screen'}>Run</button>}
       </div>
       {notice && (
         <div className="err">
@@ -157,7 +215,17 @@ function Screen({ opened }: { opened: Opened }) {
           <button onClick={() => setNotice(null)}>Dismiss</button>
         </div>
       )}
-      <div className="main">
+      {failed && (
+        <div className="err">
+          <div>
+            The run failed{run.error ? `: ${run.error}` : '.'}
+            {run.problems && <ul>{run.problems.map((p, i) => <li key={i}><b>{p.where}</b> {p.message}</li>)}</ul>}
+          </div>
+          {run.node && <button onClick={() => { setTab('edit'); setSelected(run.node!) }}>Show {run.node}</button>}
+          <button onClick={() => setHidden(run.id)}>Dismiss</button>
+        </div>
+      )}
+      <div className="main" style={{ display: tab === 'edit' ? undefined : 'none' }}>
         <div className="palette">
           {[...Object.keys(opened.catalog.types).filter((t) => t !== 'ResourcePool'), POOL].map((type) => (
             <div key={type} className={`chip${type === POOL ? ' pool' : ''}`} draggable title="drag onto the canvas, or click"
@@ -176,11 +244,15 @@ function Screen({ opened }: { opened: Opened }) {
         </div>
         <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />
       </div>
-      {check.problems.length > 0 && (
+      {tab === 'edit' && check.problems.length > 0 && (
         <div className="problems">
           {check.problems.map((p, i) => <div key={i} onClick={() => goTo(p.where)}><b>{p.where}</b> {p.message}</div>)}
         </div>
       )}
+      {/* Keyed by the run, so a new run starts the replay and the report afresh. The replay gets its
+          own React Flow store: inside the editor's it would share nodes with the canvas. */}
+      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} /></ReactFlowProvider></div>}
+      {tab === 'results' && shown !== null && <iframe className="tab" key={shown} src={`/api/run/report?run=${shown}`} title="Results" />}
     </div>
   )
 }

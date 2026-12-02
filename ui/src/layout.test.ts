@@ -65,3 +65,10 @@ test('counters on the clinic at row 1199: Seize counts held units, Service count
   expect(c.consult).toMatchObject({ contents: 2, busy: 1, total: 2 })
   expect(c.scan_read).toMatchObject({ contents: 1, busy: 1, total: 2 })
 })
+
+test('the whole-run speed plays any run in a minute', async () => {
+  const { wholeRunSpeed, SPEEDS } = await import('./Controls')
+  expect(wholeRunSpeed(10000)).toBeCloseTo(166.667, 2)
+  expect(wholeRunSpeed(60)).toBe(1)
+  expect(SPEEDS.at(-1)).toBe(1024)
+})

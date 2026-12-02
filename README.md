@@ -114,7 +114,7 @@ npm --prefix ui ci && npm --prefix ui run build
 uv run vz edit my_model.vz.json --open    # the file is made on the first save if it is not there
 ```
 
-A palette of blocks and pools, a canvas, and a settings panel for whatever is selected. Problems show while you edit: a missing setting, a port with nothing connected, a Python syntax error. The editor never runs the code in the file; `vz run` does. Design: `docs/superpowers/specs/2026-12-02-editor-design.md`.
+A palette of blocks and pools, a canvas, and a settings panel for whatever is selected. **Run** runs the model on the screen in its own process (with progress and Cancel), then opens the **Replay** tab on that run; **Results** shows the report (`pip install "vz[report]"`) and a link to download the trace. Problems show while you edit: a missing setting, a port with nothing connected, a Python syntax error. The editor's own process never runs the code in the file. Pressing Run does, in a child process, and asks first when the model holds Python. Design: `docs/superpowers/specs/2026-12-02-editor-design.md`, `docs/superpowers/specs/2026-12-02-run-and-results-design.md`.
 
 ## How correctness is checked
 

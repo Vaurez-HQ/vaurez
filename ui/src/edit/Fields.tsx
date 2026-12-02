@@ -1,6 +1,6 @@
 import type { Catalog, FieldSpec, Ports } from './api'
 import { isCode, pools as poolItems, type Doc } from './doc'
-import { asNumbers, asPairs, asPoolList, asQuantities, fromQuantities, inputPorts } from './values'
+import { asNumbers, asPairs, asPoolList, asQuantities, fromQuantities, inputPorts, toPython } from './values'
 import { asNumber, empty, Json, Numbers, Pairs, PoolChecks, Preview, Quantities, Text, type Set } from './Widgets'
 
 // What a field's widget may need besides its value.
@@ -197,7 +197,7 @@ export function Field({ spec, value, set, ctx, problems }: { spec: FieldSpec; va
       <div className="field-name">
         <span>{spec.name}{spec.required && ' *'}</span>
         {spec.kind !== 'code' && (
-          <button className={`py${code ? ' on' : ''}`} title="write this field as a Python expression" onClick={() => set(code ? undefined : { code: value === undefined || value === null ? 'None' : JSON.stringify(value) })}>py</button>
+          <button className={`py${code ? ' on' : ''}`} title="write this field as a Python expression" onClick={() => set(code ? undefined : { code: toPython(value, spec.kind) })}>py</button>
         )}
       </div>
       {code || alwaysCode

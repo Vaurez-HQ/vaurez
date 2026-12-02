@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { liveValues, upTo, upToLive } from './charts'
+import { caption, charts, liveValues, upTo, upToLive } from './charts'
 
 test('upTo drops points after t and keeps columns aligned', () => {
   const s = { t: [0, 1, 2, 3], y: [[5, 6, 7, 8], [1, 2, 3, 4]] }
@@ -16,9 +16,24 @@ test('upToLive appends the live value at t and does not duplicate a grid point',
   expect(upToLive(s, 14, null).t).toEqual([0, 10])
 })
 
-test('liveValues reads contents, busy, and out from the state', () => {
-  const st: any = { where: { 1: 'q', 2: 'q', 3: 's', 4: null, 5: ['batch', 9] }, pools: { doc: { busy: { 0: 1, 1: 2 } } }, out: { k: 3 } }
-  expect(liveValues('Contents', ['q', 's', 'z'], st)).toEqual([2, 1, 0])
-  expect(liveValues('Busy', ['doc'], st)).toEqual([2])
-  expect(liveValues('Cumulative out', ['k', 'x'], st)).toEqual([3, 0])
+test('charts: one per pool, per block that holds anything, per exit, per variable', () => {
+  const s = { t: [0, 1], contents: { src: [0, 0], q: [0, 2] }, busy: { doc: [0, 1] }, capacity: { doc: [2, 2] }, out: { done: [0, 5] }, vars: { on_hand: [9, 8] } }
+  const cs = charts(s)
+  expect(cs.map((c) => `${c.kind}:${c.name}`)).toEqual(['pool:doc', 'contents:q', 'out:done', 'var:on_hand'])
+  expect(cs[0]).toMatchObject({ labels: ['busy', 'capacity'], series: { t: [0, 1], y: [[0, 1], [2, 2]] } })
+  expect(charts({ t: [] })).toEqual([])
+})
+
+test('liveValues and caption read the replay state', () => {
+  const st: any = { where: { 1: 'q', 2: 'q', 3: 's', 4: null, 5: ['batch', 9] }, pools: { doc: { busy: { 0: 1, 1: 2 }, capacity: 3, failed: [2] }, ok: { busy: {}, capacity: 1, failed: [] } }, out: { k: 3 }, vars: { v: 1.5 } }
+  expect(liveValues({ kind: 'contents', name: 'q' }, st)).toEqual([2])
+  expect(liveValues({ kind: 'contents', name: 'z' }, st)).toEqual([0])
+  expect(liveValues({ kind: 'pool', name: 'doc' }, st)).toEqual([2, 3])
+  expect(liveValues({ kind: 'out', name: 'k' }, st)).toEqual([3])
+  expect(liveValues({ kind: 'out', name: 'x' }, st)).toEqual([0])
+  expect(liveValues({ kind: 'var', name: 'v' }, st)).toEqual([1.5])
+  expect(caption({ kind: 'pool', name: 'doc' }, st)).toBe('doc: 2 of 3 busy, 1 failed')
+  expect(caption({ kind: 'pool', name: 'ok' }, st)).toBe('ok: 0 of 1 busy')
+  expect(caption({ kind: 'contents', name: 'q' }, st)).toBe('q: 2 inside')
+  expect(caption({ kind: 'out', name: 'k' }, null)).toBe('k')
 })

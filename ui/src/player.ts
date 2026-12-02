@@ -1,8 +1,17 @@
 import type { Layout, Pt } from './layout'
 import { applyRow, type Row, type State } from './replay'
 
-export const LOW = 2000
-export const BATCH = 10000
+export const BATCH = 10000 // the first fetch, before the trace's density is known
+export const MIN_FETCH = 2000
+export const MAX_FETCH = 100000 // the server's cap per pull
+const LOOKAHEAD_S = 5
+
+// Rows to ask for: what the next 5 seconds of playback will use at this speed, given how many
+// rows the trace holds per sim unit. Slow speeds stay light, fast ones never starve.
+export function fetchSize(rowsPerUnit: number | null, speed: number): number {
+  if (rowsPerUnit === null) return BATCH
+  return Math.round(Math.min(MAX_FETCH, Math.max(MIN_FETCH, rowsPerUnit * speed * LOOKAHEAD_S)))
+}
 export const GLIDE_MS = 300
 
 export interface Source {
@@ -28,6 +37,7 @@ export class Player {
   private ready = false
   private gen = 0
   private exit: { eid: number; from: string } | null = null
+  private density: number | null = null // rows per sim unit, measured from the last fetch
 
   constructor(source: Source, end: number) {
     this.source = source
@@ -82,14 +92,18 @@ export class Player {
   }
 
   private fill() {
-    if (this.pulling || this.done || this.error || this.buf.length - this.head >= LOW) return
+    const want = fetchSize(this.density, this.speed)
+    // refill when a fifth of a fetch is left; a speed change resizes the next fetch, nothing buffered is dropped
+    if (this.pulling || this.done || this.error || this.buf.length - this.head >= want / 5) return
     const g = this.gen
     const after = this.head < this.buf.length ? this.buf[this.buf.length - 1][0] : this.state.seq
     this.pulling = true
-    this.source.pull(after, BATCH).then(
+    this.source.pull(after, want).then(
       ({ rows, done }) => {
         this.pulling = false
         if (g !== this.gen) return
+        const span = rows.length > 1 ? rows[rows.length - 1][1] - rows[0][1] : 0
+        if (span > 0) this.density = rows.length / span
         this.buf = this.buf.slice(this.head).concat(rows)
         this.head = 0
         this.done = done
@@ -122,8 +136,8 @@ export function drive(p: Player, onFrame: (glides: Glide[]) => void): () => void
   return () => cancelAnimationFrame(id)
 }
 
-const STEP = 8
-const PAD = 6
+const STEP = 12
+const PAD = 8
 
 // Where each visible entity is drawn, in flow coordinates.
 export function placeDots(lay: Layout, state: State, glides: Glide[], now: number): Dot[] {

@@ -4,7 +4,7 @@ Guide for coding agents working in this repo. Read it before changing anything.
 
 ## What vz is
 
-A discrete-event simulator on SimPy, built to compete with AnyLogic. Phase 1 is the headless core: a domain-neutral block library, resource pools, and a trace that records every event. Stats, reports, and validation all derive from the trace. Later phases: performance work (planned, parked), a Replay UI (FastAPI + React), then canvas, live mode, 2D/3D, desktop, and verticals.
+A discrete-event simulator on SimPy, built to compete with AnyLogic. Phase 1 is the headless core: a domain-neutral block library, resource pools, and a trace that records every event. Stats, reports, and validation all derive from the trace. Built since: the Replay UI (`vz serve`), model files (`.vz.json`), and the model editor with Run, Replay, and Results (`vz edit`). Later phases: performance work (planned, parked), live mode, 2D/3D, desktop, and verticals.
 
 **The trace is the single source of truth.** Every movement goes through ports and every seize, release, and preemption goes through the dispatcher, so user code is recorded and invariant-checked like built-in blocks. A seed gives a byte-identical trace; keep it that way.
 
@@ -18,7 +18,7 @@ A discrete-event simulator on SimPy, built to compete with AnyLogic. Phase 1 is 
 | `src/vz/dist.py` | distributions, `as_sampler`, `rate_schedule` |
 | `src/vz/stats.py`, `report.py`, `cli.py`, `invariants.py` | summaries, HTML report, `vz` CLI, trace invariants |
 | `src/vz/modelfile.py` | model files (`.vz.json`): `CATALOG` of block fields, `problems` (static check, runs no code), `build` and `load` (the same `Model` the Python API builds) |
-| `src/vz/serve/` | `vz serve`: FastAPI app (`app.py`), state replay and snapshots (`state.py`), chart series (`series.py`); serves the built UI from `static/` (gitignored). `vz edit`: the editor server (`edit.py`: open, check without running code, save) |
+| `src/vz/serve/` | `vz serve`: FastAPI app (`app.py`), state replay and snapshots (`state.py`), chart series (`series.py`); serves the built UI from `static/` (gitignored). `vz edit`: the editor server (`edit.py`: open, check without running code, save, and run: one child process per run, `runner.py`, then the replay routes and the report on the last run) |
 | `ui/` | Replay UI and, in `ui/src/edit/`, the model editor (`doc.ts`: every edit as a pure function on the document): React, TypeScript, Vite, React Flow, elkjs, uPlot; vitest tests; builds into `src/vz/serve/static/` |
 | `src/vz/validation/` | analytical cases behind `vz validate` |
 | `tests/` | `blocks/` (one suite per block), `unit/`, `golden/`, `analytical/`, `oracle/` (Ciw), `property/` (hypothesis), `determinism/`, `invariants/`, `adversarial/`, `modelfile/` |
