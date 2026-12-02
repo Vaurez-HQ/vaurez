@@ -16,6 +16,7 @@ from rich.table import Table
 from pathlib import Path
 
 from vz.core import trace
+from vz.core.errors import SimError
 from vz.core.model import Model
 from vz.stats import INTEGER, STATES, levels, summarize
 from vz.validation import cases, run_case
@@ -300,6 +301,26 @@ def cmd_serve(args, console):
     uvicorn.run(serve_app.create_app(tbl, serve_app.STATIC, args.host), host=args.host, port=args.port)
 
 
+def cmd_edit(args, console):
+    try:
+        import uvicorn
+        from vz.serve import edit
+    except ImportError:
+        raise SystemExit('vz edit needs the serve extra: pip install "vz[serve]"') from None
+    path = Path(args.model).resolve()
+    if not path.parent.is_dir():
+        raise SystemExit(f"vz edit: no such folder: {path.parent}")
+    try:
+        edit.read(path)  # refuse now what the editor could only throw away
+    except SimError as ex:
+        raise SystemExit(f"vz edit: {ex}") from None
+    if not (edit.STATIC / "index.html").exists():
+        raise SystemExit("vz edit: the UI is not built; run: npm --prefix ui ci && npm --prefix ui run build")
+    if args.open:
+        threading.Timer(1.0, webbrowser.open, [f"http://{args.host}:{args.port}/"]).start()
+    uvicorn.run(edit.create_app(path, edit.STATIC, args.host), host=args.host, port=args.port)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="vz")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -346,10 +367,15 @@ def main(argv=None):
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--open", action="store_true", help="open the UI in a browser")
+    ed = sub.add_parser("edit", help="open the model editor on a .vz.json file (made on first save if missing)")
+    ed.add_argument("model", help=".vz.json model file")
+    ed.add_argument("--port", type=int, default=8766)
+    ed.add_argument("--host", default="127.0.0.1")
+    ed.add_argument("--open", action="store_true", help="open the editor in a browser")
     args = p.parse_args(argv)
     console = Console(width=160, markup=False)  # block ids are data: "[/]" must print, not parse
     try:
         {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report,
-         "serve": cmd_serve}[args.cmd](args, console)
+         "serve": cmd_serve, "edit": cmd_edit}[args.cmd](args, console)
     except trace.TraceError as e:
         raise SystemExit(f"vz: {e}") from None
