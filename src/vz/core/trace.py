@@ -26,8 +26,11 @@ SCHEMA = pa.schema([
 
 
 def _jsonable(o):
-    # Callables and classes become "module.qualname" so headers stay identical across runs.
+    # Callables and classes become "module.qualname" so headers stay identical across runs;
+    # one a model file made from Python text shows that text.
     if callable(o):
+        if isinstance(source := getattr(o, "vz_source", None), str):
+            return source
         return f"{getattr(o, '__module__', '?')}.{getattr(o, '__qualname__', type(o).__name__)}"
     return repr(o)
 

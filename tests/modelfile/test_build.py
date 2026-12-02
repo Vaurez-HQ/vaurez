@@ -1,13 +1,7 @@
-import json, runpy
-from pathlib import Path
+import runpy
 import pytest
+from mf import ROOT, mm1, rows
 from vz.modelfile import ModelFileError, build, load
-
-ROOT = Path(__file__).parents[2]
-
-def rows(model, until, reps=2):
-    t = model.run(until=until, replications=reps).trace
-    return t.to_pylist()
 
 @pytest.mark.parametrize("stem,until", [("examples/mm1", 500), ("examples/dogfood/factory_line", 3000)])
 def test_file_gives_the_same_rows_as_python(stem, until):
@@ -15,19 +9,19 @@ def test_file_gives_the_same_rows_as_python(stem, until):
     assert rows(load(ROOT / f"{stem}.vz.json"), until) == rows(py, until)
 
 def test_run_defaults_come_from_the_file():
-    doc = json.loads((ROOT / "examples/mm1.vz.json").read_text())
+    doc = mm1()
     doc["run"] = {"until": 50, "replications": 3}
     assert build(doc).run_defaults == {"until": 50, "replications": 3}
 
 def test_entity_types_are_traced_classes():
-    doc = json.loads((ROOT / "examples/mm1.vz.json").read_text())
+    doc = mm1()
     doc["entities"] = [{"name": "Job", "attrs": {"size": 2}}]
     doc["blocks"][0]["entity"] = "Job"
     created = [r for r in rows(build(doc), 20, reps=1) if r["kind"] == "create"]
     assert created and all('"size": 2' in r["data"] for r in created)
 
 def test_constructor_and_connection_errors_are_all_reported():
-    doc = json.loads((ROOT / "examples/mm1.vz.json").read_text())
+    doc = mm1()
     doc["blocks"][2]["capacity"] = 0                  # Delay refuses capacity < 1
     doc["connections"][0]["out"] = "exit"              # no such port
     doc["connections"].append(dict(doc["connections"][1]))  # queue.out connected twice
@@ -49,9 +43,6 @@ def test_a_missing_file_names_the_path(tmp_path):
 
 
 # Beyond the brief: the decisions on pools, quantities, vars, and values Task 3 will handle.
-
-def mm1():
-    return json.loads((ROOT / "examples/mm1.vz.json").read_text())
 
 def test_static_problems_stop_the_build_before_any_constructor():
     doc = mm1()
@@ -93,12 +84,3 @@ def test_an_empty_pools_list_is_the_constructors_call():
     with pytest.raises(ModelFileError) as e:
         build(doc)
     assert [p["where"] for p in e.value.problems] == ["server"]
-
-@pytest.mark.parametrize("key,value", [("delay", {"code": "1.0"}), ("on_full", {"port": "done.inp"})])
-def test_code_and_port_values_are_not_supported_yet(key, value):
-    doc = mm1()
-    doc["blocks"][2][key] = value
-    with pytest.raises(ModelFileError) as e:
-        build(doc)
-    assert [p["where"] for p in e.value.problems] == [f"server.{key}"]
-    assert "not supported yet" in e.value.problems[0]["message"]

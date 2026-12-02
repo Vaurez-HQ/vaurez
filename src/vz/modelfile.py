@@ -2,9 +2,12 @@
 loader that builds the same Model the Python API builds."""
 import inspect
 import json
+import keyword
+import traceback
 from collections import namedtuple
 from pathlib import Path
 
+import vz
 import vz.blocks as blocks
 from vz import dist
 from vz.blocks.queue import DISCIPLINES
@@ -79,6 +82,8 @@ _RUN = ("until", "warmup", "replications")
 # ponytail: instance names retyped here; a new public one the engine sets must be added by hand.
 _ENTITY_NAMES = {*vars(Entity), "id", "block", "created_at", "held", "members"}
 _CONNECTION = ("from", "out", "to", "in")
+# What the code namespace provides besides the entity types; an entity type of one of these names would shadow it.
+_PROVIDED = {name: getattr(vz, name) for name in vz.__all__} | _CLASSES
 
 # What a checker knows besides the value: the parameter's name and options, and the declared names.
 _Ctx = namedtuple("_Ctx", "name options pools entities")
@@ -270,6 +275,9 @@ def problems(doc) -> list:
     entity_names = set()
     for where, item in named("entities", ("name", "attrs"), str.isidentifier):
         entity_names.add(item["name"])
+        if (keyword.iskeyword(item["name"]) or item["name"] in _PROVIDED or item["name"] == "model"
+                or item["name"].startswith("__")):
+            add(f"{where}.name", f"{item['name']!r} is a Python keyword or a name the code already has")
         attrs = item.get("attrs", {})
         if not isinstance(attrs, dict) or not all(isinstance(a, str) and a.isidentifier() for a in attrs):
             add(f"{where}.attrs", "must be an object of attribute name: default")
@@ -321,12 +329,30 @@ def _time_value(v):
     return v
 
 
-def resolve(value, field, ns):
-    """One checked document value as the Python value the constructor takes. `ns` holds the
-    `model` being built and its `entities` (type name -> class). Raises ValueError on a value
-    that cannot be made; a dist's own refusal comes through as it is."""
-    if isinstance(value, dict) and (set(value) == {"code"} or (field.kind == "choice" and set(value) == {"port"})):
-        raise ValueError(f"{next(iter(value))} values are not supported yet")
+def _code_value(text, where, ns):
+    """The value of one field's Python expression; a callable made by this document keeps its text."""
+    try:
+        result = eval(compile(text, f"<{where}>", "eval"), ns)
+    except Exception as ex:
+        raise ValueError(f"{type(ex).__name__}: {ex}") from None
+    # Only an object this document made (its module is the namespace's), so a shared vz or library
+    # object never carries one document's text into another model's header.
+    if callable(result) and getattr(result, "__module__", None) == ns["__name__"]:
+        try:
+            result.vz_source = text
+        except (AttributeError, TypeError):
+            pass  # refuses attributes; the header shows its name instead
+    return result
+
+
+def resolve(value, field, ns, where="code"):
+    """One checked document value as the Python value the constructor takes. `ns` is the code
+    namespace: the `model` being built, the entity types by name, and what the `code` block
+    defined. `where` names the field in a code value's filename. Raises ValueError on a value
+    that cannot be made; a dist's own refusal comes through as it is. A `{"port": ...}` value is
+    not resolved here: `build` wires it once every block exists."""
+    if isinstance(value, dict) and set(value) == {"code"}:
+        return _code_value(value["code"], where, ns)
     if value is None:
         return None
     pools = ns["model"].pools
@@ -356,7 +382,7 @@ def resolve(value, field, ns):
     if kind == "alternatives":
         return [quantities(a) for a in value]
     if kind == "entity":
-        return ns["entities"][value]
+        return ns[value]
     return value
 
 
@@ -373,23 +399,40 @@ def build(doc: dict) -> Model:
 
     model = Model(seed=doc.get("seed", 0))
     model.run_defaults = dict(doc.get("run", {}))
-    if "code" in doc:
-        fail("code", "a code block is not supported yet")
     for v in doc.get("vars", []):
         try:
             model.var(v["name"], v.get("initial", 0))
         except _BUILD_ERRORS as ex:
             fail(f"vars.{v['name']}", ex)
-    entities = {e["name"]: type(e["name"], (Entity,), {a: traced(d) for a, d in e.get("attrs", {}).items()})
-                for e in doc.get("entities", [])}
-    ns = {"model": model, "entities": entities}
+    name = doc.get("name", "model")
+    ns = {"__name__": name, **_PROVIDED, "model": model}  # fresh per build: two builds share nothing
+    ns.update((e["name"], type(e["name"], (Entity,), {a: traced(d) for a, d in e.get("attrs", {}).items()}))
+              for e in doc.get("entities", []))
+    if "code" in doc:
+        filename = f"<{name}.code>"
+        try:
+            exec(compile(doc["code"], filename, "exec"), ns)
+        except Exception as ex:
+            lines = [ex.lineno] if isinstance(ex, SyntaxError) else [
+                f.lineno for f in traceback.extract_tb(ex.__traceback__) if f.filename == filename]
+            where = f"code: line {lines[-1]}" if lines and lines[-1] else "code"  # compile refused a NUL
+            message = ex.msg if isinstance(ex, SyntaxError) else ex
+            found.append({"where": where, "message": f"{type(ex).__name__}: {message}"})
+        if found:
+            raise ModelFileError(found)  # every field may depend on the code block: stop here
+
+    reroutes = []  # (block id, "block.port") for on_full ports, wired once every block exists
 
     def make(item, type_name, skip):
         kwargs, ok = {}, True
         for key, value in item.items():
             if key not in skip:
+                if key == "on_full" and isinstance(value, dict) and set(value) == {"port"}:
+                    kwargs[key] = "block"
+                    reroutes.append((item["id"], value["port"]))
+                    continue
                 try:
-                    kwargs[key] = resolve(value, CATALOG[type_name][key], ns)
+                    kwargs[key] = resolve(value, CATALOG[type_name][key], ns, f"{item['id']}.{key}")
                 except _BUILD_ERRORS as ex:
                     fail(f"{item['id']}.{key}", ex)
                     ok = False
@@ -404,17 +447,28 @@ def build(doc: dict) -> Model:
     for item in doc.get("blocks", []):
         make(item, item["type"], ("id", "type", "x", "y"))
 
+    def named_port(where, block, ports, name):
+        """The port of `block` called `name`; None, reported at `where`, if it has none."""
+        # by name, as the trace graph names ports, so SelectOutput's out0, out1, ... work too
+        found_port = next((p for p in getattr(block, ports) if p.name == name), None)
+        if found_port is None:
+            fail(where, f"{block.id} has no port {name!r}; it has {[p.name for p in getattr(block, ports)]}")
+        return found_port
+
+    for id, target in reroutes:
+        if id in model.blocks:
+            block_id, _, port_name = target.partition(".")
+            if block_id not in model.blocks:
+                fail(f"{id}.on_full", f"no block {block_id!r}")
+            elif (inp := named_port(f"{id}.on_full", model.blocks[block_id], "inputs", port_name)) is not None:
+                model.blocks[id].on_full = inp
+
     def port(i, c, end, ports):
         """The port named by connection `c` at `end` ("out" or "in"); None, reported, if it does not exist."""
         block = model.blocks.get(c["from" if end == "out" else "to"])
         if block is None:
             return None  # that block's own problem is already reported
-        # by name, as the trace graph names ports, so SelectOutput's out0, out1, ... work too
-        found_port = next((p for p in getattr(block, ports) if p.name == c[end]), None)
-        if found_port is None:
-            names = [p.name for p in getattr(block, ports)]
-            fail(f"connections[{i}].{end}", f"{block.id} has no port {c[end]!r}; it has {names}")
-        return found_port
+        return named_port(f"connections[{i}].{end}", block, ports, c[end])
 
     used = set()  # (block, out) pairs, so an output named twice is caught even if a block failed
     for i, c in enumerate(doc.get("connections", [])):

@@ -1,0 +1,35 @@
+{
+  "vz_model": 1,
+  "name": "clinic",
+  "seed": 7,
+  "entities": [{"name": "Patient", "attrs": {"urgent": false}}],
+  "pools": [
+    {"id": "doctors", "schedule": [[0, 3], [480, 2], [960, 1]], "period": 1440},
+    {"id": "xray", "capacity": 1, "failures": [{"dist": "expo", "args": [300.0]}, {"dist": "expo", "args": [30.0]}]}
+  ],
+  "blocks": [
+    {"id": "routine", "type": "Source", "interarrival": {"dist": "expo", "args": [12.0]},
+     "entity": {"code": "lambda: Patient(urgent=False)"}},
+    {"id": "urgent", "type": "Source", "interarrival": {"dist": "expo", "args": [60.0]},
+     "entity": {"code": "lambda: Patient(urgent=True)"}},
+    {"id": "consult", "type": "Service", "resources": "doctors", "delay": {"dist": "tri", "args": [10, 15, 30]},
+     "priority": {"code": "lambda p: 1 if p.urgent else 0"}, "preempt": true, "on_preempted": "resume"},
+    {"id": "needs_xray", "type": "SelectOutput", "probs": [0.7, 0.3]},
+    {"id": "take_xray", "type": "Seize", "resources": "xray", "priority": {"code": "lambda p: 1 if p.urgent else 0"}},
+    {"id": "scan_read", "type": "Service", "resources": "doctors", "delay": {"dist": "uniform", "args": [5, 10]},
+     "priority": {"code": "lambda p: 1 if p.urgent else 0"}},
+    {"id": "free_xray", "type": "Release"},
+    {"id": "home", "type": "Sink"},
+    {"id": "home_after_xray", "type": "Sink"}
+  ],
+  "connections": [
+    {"from": "routine", "out": "out", "to": "consult", "in": "inp"},
+    {"from": "urgent", "out": "out", "to": "consult", "in": "inp"},
+    {"from": "consult", "out": "out", "to": "needs_xray", "in": "inp"},
+    {"from": "needs_xray", "out": "out0", "to": "home", "in": "inp"},
+    {"from": "needs_xray", "out": "out1", "to": "take_xray", "in": "inp"},
+    {"from": "take_xray", "out": "out", "to": "scan_read", "in": "inp"},
+    {"from": "scan_read", "out": "out", "to": "free_xray", "in": "inp"},
+    {"from": "free_xray", "out": "out", "to": "home_after_xray", "in": "inp"}
+  ]
+}
