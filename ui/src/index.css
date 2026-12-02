@@ -80,3 +80,14 @@ select.missing { text-decoration: none; border-color: #dc2626; }
 .run:disabled { background: #a7d7b8; border-color: #a7d7b8; cursor: default; }
 .tab { flex: 1; min-height: 0; border: 0; width: 100%; }
 .err { white-space: pre-wrap; }
+.note { background: #fef3c7; color: #78350f; padding: 6px 12px; display: flex; gap: 12px; align-items: center; }
+.menu { position: relative; }
+.menu summary { cursor: pointer; list-style: none; padding: 3px 8px; border: 1px solid #c7ccd6; border-radius: 6px; }
+.menu .items { position: absolute; z-index: 20; top: 100%; left: 0; margin-top: 4px; background: #fff; border: 1px solid #c7ccd6; border-radius: 6px; box-shadow: 0 4px 12px #0002; display: flex; flex-direction: column; min-width: 160px; padding: 4px 0; }
+.menu .items > * { text-align: left; padding: 4px 12px; border: 0; background: none; font: inherit; color: inherit; text-decoration: none; cursor: pointer; }
+.menu .items > button:hover, .menu .items > a:hover { background: #eef2ff; }
+.menu .items > span { cursor: default; }
+.start { padding: 16px 24px; overflow-y: auto; height: 100%; box-sizing: border-box; }
+.start h1 { font-size: 18px; font-weight: 600; }
+.start h2 { font-size: 15px; margin-top: 20px; }
+.files td { padding: 2px 16px 2px 0; }
