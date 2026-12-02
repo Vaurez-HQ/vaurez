@@ -57,15 +57,15 @@ function toEdges(doc: Doc, check: Check, prev: Edge[]): Edge[] {
 interface Props {
   doc: Doc
   check: Check
-  selected: string | null
-  onSelect: (id: string | null) => void
+  picked: string[]
+  onPick: (ids: string[]) => void
   onAdd: (type: string, x: number, y: number) => void
   onMove: (to: Record<string, { x: number; y: number }>) => void
   onConnect: (from: string, out: string, to: string, inp: string) => void
   onRemove: (nodes: string[], edges: number[]) => void
 }
 
-export function Canvas({ doc, check, selected, onSelect, onAdd, onMove, onConnect, onRemove }: Props) {
+export function Canvas({ doc, check, picked, onPick, onAdd, onMove, onConnect, onRemove }: Props) {
   const flow = useReactFlow()
   // Nodes and edges live in React Flow's state (it keeps measured sizes and selection there);
   // the document is the truth and is copied in on every change.
@@ -78,12 +78,11 @@ export function Canvas({ doc, check, selected, onSelect, onAdd, onMove, onConnec
     setEdges((prev) => toEdges(doc, check, prev))
   }, [doc, check, setNodes, setEdges])
 
-  // A selection made outside the canvas (a new block, a click in the problems list). Null means
-  // the canvas owns the selection (none, or several), so nothing is forced.
+  // The editor holds which nodes are picked: the canvas reports its selection there, and a pick
+  // made outside the canvas (a new block, a paste, a click in the problems list) is applied here.
   useEffect(() => {
-    if (selected === null) return
-    setNodes((ns) => ns.map((n) => (!!n.selected === (n.id === selected) ? n : { ...n, selected: n.id === selected })))
-  }, [selected, setNodes])
+    setNodes((ns) => ns.map((n) => (!!n.selected === picked.includes(n.id) ? n : { ...n, selected: picked.includes(n.id) })))
+  }, [picked, setNodes])
 
   // Fit the model into view once, when its nodes have been measured. An empty model has nothing
   // to fit, and the first block dropped on it must not move the view.
@@ -96,7 +95,7 @@ export function Canvas({ doc, check, selected, onSelect, onAdd, onMove, onConnec
   }, [measured, flow])
 
   // stable, or React Flow reports the selection again on every render
-  const selectionChanged = useCallback(({ nodes: ns }: { nodes: Node[] }) => onSelect(ns.length === 1 ? ns[0].id : null), [onSelect])
+  const selectionChanged = useCallback(({ nodes: ns }: { nodes: Node[] }) => onPick(ns.map((n) => n.id)), [onPick])
 
   const drop = (e: DragEvent) => {
     const type = e.dataTransfer.getData(DRAG_TYPE)

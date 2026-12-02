@@ -1,7 +1,7 @@
 # vz editor: design spec (Phase 3b)
 
 Date: 2026-12-02
-Status: approved in discussion 2026-12-02 (screen layout, pools on the canvas, three slices); slice 1 built 2026-12-02 on branch `canvas-editor`, plan `docs/superpowers/plans/2026-12-02-editor-shell.md`
+Status: approved in discussion 2026-12-02 (screen layout, pools on the canvas, three slices); all three slices built 2026-12-02 on branch `canvas-editor`; plans `docs/superpowers/plans/2026-12-02-editor-shell.md` and `2026-12-02-editor-widgets.md`
 Builds on: `docs/superpowers/specs/2026-12-02-model-file-design.md` (3a), `docs/canvas/phase3-map.md` (parts B, C, D), `docs/canvas/model-file-followups.md`
 
 ## Intent
@@ -171,3 +171,22 @@ A problem is `{"where", "message"}` as in 3a. The screen maps a problem to a nod
 - A timeout written as code that evaluates to `None` still shows a `timeout_out` port.
 - Keyboard undo is the canvas's only outside a text box; inside one it is the text's own.
 - The look is plain on purpose. Harshit's notes on the running editor go into slice 3.
+
+## Built: slices 2 and 3 (decisions and deviations)
+
+Harshit looked at slice 1 running and said it looks great, with no notes, so slices 2 and 3 were built as specced.
+
+- **Every field has a widget.** Pool tick boxes, pool and quantity rows, alternatives as options, the reroute target for `on_full`, pool lists for `release`, number rows with their sum for `probs`, two-column tables for schedules and rate schedules, failures behind a switch, variables and entity types as rows. A value of a shape a widget does not know still shows as JSON text and is not rewritten.
+- **The distribution preview is sampled by the server** (`POST /api/preview`: 2000 draws from the engine's own distribution on a fixed seed, 24 bins up to the 99th percentile, and the mean). No density formula lives in TypeScript. Parameters the distribution refuses show its message under the field.
+- **No code editor library.** Code boxes are text areas that grow with the text, indent with Tab, do not wrap, and show the syntax error with its line. Cost if wrong: no syntax colours. CodeMirror is the upgrade and touches one component (`Text` in `ui/src/edit/Widgets.tsx`).
+- **Format additions, as planned:** `code` may be a list of lines (the editor writes lines when the code is edited, and a save puts one line of code per line of the file); `notes`, a string the build ignores; `null` for a Custom block's `process`. All in `tests/modelfile/test_additions.py`.
+- **Copy, paste, duplicate** (Cmd or Ctrl with C, V, D) work on everything selected: fresh ids, the connections between the copied blocks, each paste a step further. A pasted block keeps using the pools it named. The copy lives in the tab, not the system clipboard.
+- **Selection is held by the editor** as a list. The panel shows a node when exactly one is selected, the model otherwise.
+- **Checked in a real browser** on the hospital ED file: one field of each widget kind edited, saved, and `vz run` on the result; code edited to lines plus a note gives the same 13,237 rows as the `.py` model; multi-select, copy, paste twice, delete, and three undos return to the opened file.
+
+### Left open after 3b
+
+- The look is still plain; nothing was asked for. It can be taken up with the design pass in 3c.
+- Field names are the Python names (see Calls).
+- The settings panel is 320 px wide; long code lines scroll sideways.
+- Pasting between two editor windows is not possible.

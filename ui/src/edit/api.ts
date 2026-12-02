@@ -18,3 +18,6 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
 export const openModel = () => send<Opened>('GET', '/api/model')
 export const checkModel = (doc: Doc) => send<Check>('POST', '/api/check', doc)
 export const saveModel = (doc: Doc, stamp: string | null, force = false) => send<{ stamp: string }>('PUT', '/api/model', { doc, stamp, force })
+
+export type Preview = { bins: number[]; lo: number; hi: number; mean: number; error?: undefined } | { error: string }
+export const previewDist = (value: unknown) => send<Preview>('POST', '/api/preview', value)

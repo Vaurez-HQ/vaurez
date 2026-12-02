@@ -83,12 +83,12 @@ def check(doc) -> dict:
     return {"problems": found, "ports": ports}
 
 
-_ROWS = ("entities", "vars", "pools", "blocks", "connections")
+_ROWS = ("entities", "vars", "code", "pools", "blocks", "connections")
 
 
 def dumps(doc: dict) -> str:
     """The file text for a document: a top-level key per line, and under the keys that hold lists
-    of objects, an object per line. So a diff shows the block that changed."""
+    (of objects, or of code lines), an item per line. So a diff shows the block or the line that changed."""
     def one(v):
         return json.dumps(v, ensure_ascii=False, allow_nan=False)
 

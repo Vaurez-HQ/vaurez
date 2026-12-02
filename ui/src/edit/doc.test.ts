@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { addBlock, addPool, broken, codeMentions, commit, connect, disconnect, move, newId, redo, remove, rename, setField, setTop, start, target, undo, type Doc } from './doc'
+import { addBlock, addPool, broken, codeMentions, commit, connect, copyOf, paste, disconnect, move, newId, redo, remove, rename, setField, setTop, start, target, undo, type Doc } from './doc'
 
 const base = (): Doc => ({
   vz_model: 1,
@@ -133,4 +133,19 @@ test('history: commit, undo, redo; a new edit drops the redo', () => {
   expect(h.future).toEqual([])
   expect(undo(undo(undo(h))).doc).toBe(a)
   expect(redo(start(a)).doc).toBe(a)
+})
+
+test('copy and paste: fresh ids, the connections between the copies, the same pools', () => {
+  const clip = copyOf(frozen(), ['desk', 'gate', 'staff'])
+  expect(clip.connections).toEqual([{ from: 'desk', out: 'out', to: 'gate', in: 'inp' }])
+  const { doc: d, ids } = paste(frozen(), clip, 30, 30)
+  expect(ids).toEqual(['pool', 'service', 'wait'])
+  expect(d.pools!.at(-1)).toEqual({ id: 'pool', capacity: 2, x: 30, y: 30 })
+  expect(d.blocks!.at(-2)).toMatchObject({ id: 'service', type: 'Service', resources: { staff: 1, bays: 2 }, x: 30, y: 30 })
+  expect(d.connections!.at(-1)).toEqual({ from: 'service', out: 'out', to: 'wait', in: 'inp' })
+  expect(d.connections).toHaveLength(4)
+  expect(d.blocks).toHaveLength(6)
+  const twice = paste(d, clip, 60, 60)
+  expect(twice.ids).toEqual(['pool_2', 'service_2', 'wait_2'])
+  expect(paste(frozen(), copyOf(frozen(), []), 0, 0).ids).toEqual([])
 })

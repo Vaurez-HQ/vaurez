@@ -55,3 +55,17 @@ button { font: inherit; }
 .problems { border-top: 1px solid #ddd; max-height: 130px; overflow-y: auto; padding: 4px 12px; font-size: 12px; background: #fff7f7; }
 .problems div { padding: 2px 0; cursor: pointer; color: #991b1b; }
 .problems div:hover { text-decoration: underline; }
+.small { font-size: 12px; }
+.rows { display: flex; flex-direction: column; gap: 4px; }
+.row { display: flex; gap: 4px; align-items: center; }
+.row > input, .row > select, .row > .cell { flex: 1; min-width: 0; }
+.row button, .panel .arg + button { font-size: 12px; }
+.x { width: 22px; flex: none; border: none; background: none; color: #667; cursor: pointer; font-size: 15px; padding: 0; }
+.x:hover { color: #dc2626; }
+.card { border: 1px solid #e2e5ea; border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.checks { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.missing { color: #b91c1c; text-decoration: line-through; }
+select.missing { text-decoration: none; border-color: #dc2626; }
+.preview svg { width: 100%; height: 36px; display: block; }
+.preview rect { fill: #818cf8; }
+.field textarea.mono { white-space: pre; overflow-x: auto; }

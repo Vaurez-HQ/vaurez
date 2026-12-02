@@ -17,10 +17,10 @@ From the build of `docs/superpowers/plans/2026-12-02-model-file.md`, 2026-12-02.
 
 ## For the 3b (editor) spec: format additions, all backward compatible
 
-- `code` as a list of lines. One escaped string cannot be read or diffed by hand.
-- A `notes` or description key. The dogfood EXPECTED numbers live only in the `.py` files.
+- `code` as a list of lines. One escaped string cannot be read or diffed by hand. (Done in 3b slice 2.)
+- A `notes` or description key. The dogfood EXPECTED numbers live only in the `.py` files. (Done in 3b slice 2.)
 - Code for a var's initial value.
-- `null` for Custom `process` (today a clock-only Custom needs `{"code": "None"}`).
+- `null` for Custom `process` (today a clock-only Custom needs `{"code": "None"}`). (Done in 3b slice 2.)
 - A structured `path` on each problem (`["blocks", 2, "delay"]`), so the editor can map a problem to a field.
 - Port information per block type in the catalog. Port names depend on settings (`n`, `inputs`, `timeout`).
 - Catalog: declare the special shapes (`on_full` port, `release` pool list) and expose defaults. (Defaults and ports done in 3b slice 1: `modelfile.describe()`, `modelfile.ports()`. The special shapes are slice 2.)

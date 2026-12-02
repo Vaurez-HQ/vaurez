@@ -3,7 +3,7 @@ import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import { layout } from '../layout'
 import { checkModel, openModel, saveModel, type Check, type Opened } from './api'
 import { Canvas, DRAG_TYPE } from './Canvas'
-import { addBlock, addPool, blocks, broken, commit, connect, conns, disconnect, move, pools, redo, remove, start, target, undo, type Doc, type History } from './doc'
+import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { Panel } from './Panel'
 
 // What a new block starts with, so it is valid the moment it lands: the fields its type cannot do without.
@@ -11,7 +11,7 @@ const STARTS: Record<string, Record<string, unknown>> = {
   Source: { interarrival: 1 },
   Delay: { delay: 1 },
   SelectOutput: { probs: [0.5, 0.5] },
-  Custom: { process: { code: 'None' } },
+  Custom: { process: null },
 }
 const POOL = 'Pool'
 
@@ -52,7 +52,12 @@ function Screen({ opened }: { opened: Opened }) {
   const [saved, setSaved] = useState<Doc | null>(null) // the document as it is on disk
   const [stamp, setStamp] = useState(opened.stamp)
   const [check, setCheck] = useState<Check>({ problems: opened.problems, ports: opened.ports })
-  const [selected, setSelected] = useState<string | null>(null)
+  const [picked, setPicked] = useState<string[]>([]) // the nodes selected on the canvas
+  const selected = picked.length === 1 ? picked[0] : null // the one the panel shows
+  const pick = useCallback((ids: string[]) => setPicked((cur) => (cur.length === ids.length && cur.every((id) => ids.includes(id)) ? cur : ids)), [])
+  const setSelected = useCallback((id: string | null) => pick(id === null ? [] : [id]), [pick])
+  // ponytail: copies live in this tab only; the system clipboard is the upgrade for pasting between windows
+  const clip = useRef<{ clip: Clip; times: number } | null>(null)
   const [notice, setNotice] = useState<{ text: string; stale?: boolean } | null>(null)
   const canvas = useRef<HTMLDivElement>(null)
 
@@ -96,10 +101,19 @@ function Screen({ opened }: { opened: Opened }) {
       if ((e.target as HTMLElement).closest?.('input, textarea, select')) return
       if (k === 'z') { e.preventDefault(); setH((cur) => cur && (e.shiftKey ? redo(cur) : undo(cur))) }
       if (k === 'y') { e.preventDefault(); setH((cur) => cur && redo(cur)) }
+      if (!doc) return
+      if ((k === 'c' || k === 'd') && picked.length) clip.current = { clip: copyOf(doc, picked), times: 0 }
+      if ((k === 'v' || k === 'd') && clip.current) {
+        e.preventDefault() // also keeps Ctrl+D from bookmarking the page
+        const step = 30 * ++clip.current.times // each paste lands a step further, so copies do not stack
+        const pasted = paste(doc, clip.current.clip, step, step)
+        change(pasted.doc)
+        pick(pasted.ids)
+      }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [save])
+  }, [save, doc, picked, change, pick])
   useEffect(() => {
     if (!dirty) return
     const warn = (e: BeforeUnloadEvent) => e.preventDefault()
@@ -120,7 +134,7 @@ function Screen({ opened }: { opened: Opened }) {
     const n = blocks(doc).length + pools(doc).length // a small step each time, so clicks do not stack
     add(type, at.x - 80 + (n % 5) * 24, at.y - 28 + (n % 5) * 24)
   }
-  const pick = (where: string) => {
+  const goTo = (where: string) => {
     const t = target(doc, where)
     const c = t.edge !== undefined ? conns(doc)[t.edge] : undefined
     setSelected(t.node ?? (typeof c?.from === 'string' ? c.from : null))
@@ -154,7 +168,7 @@ function Screen({ opened }: { opened: Opened }) {
         </div>
         <div className="chart" ref={canvas}>
           <Canvas
-            doc={doc} check={check} selected={selected} onSelect={setSelected} onAdd={add}
+            doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
             onMove={(to) => change(move(doc, to))}
             onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
             onRemove={(nodes, edges) => change(remove(disconnect(doc, edges), nodes))}
@@ -164,7 +178,7 @@ function Screen({ opened }: { opened: Opened }) {
       </div>
       {check.problems.length > 0 && (
         <div className="problems">
-          {check.problems.map((p, i) => <div key={i} onClick={() => pick(p.where)}><b>{p.where}</b> {p.message}</div>)}
+          {check.problems.map((p, i) => <div key={i} onClick={() => goTo(p.where)}><b>{p.where}</b> {p.message}</div>)}
         </div>
       )}
     </div>

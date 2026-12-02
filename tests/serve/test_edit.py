@@ -191,6 +191,7 @@ def test_the_file_text_is_one_object_per_line():
     text = dumps(MM1)
     assert json.loads(text) == MM1 and list(json.loads(text)) == list(MM1)
     assert '\n    {"id": "queue", "type": "Queue"},\n' in text and text.startswith('{\n  "vz_model": 1,\n')
+    assert '"code": [\n    "a = 1",\n    "",\n    "b = \\"x\\""\n  ]' in dumps({"code": ["a = 1", "", 'b = "x"']})
     for d in ({}, {"blocks": []}, {"blocks": [1, "é"], "code": "a\nb"}):
         assert json.loads(dumps(d)) == d
     for path in ROOT.glob("examples/**/*.vz.json"):

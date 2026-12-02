@@ -144,6 +144,34 @@ export function move(doc: Doc, to: Record<string, { x: number; y: number }>): Do
   return out
 }
 
+// A copy of some blocks and pools, with the connections that run between the copied blocks.
+export interface Clip { blocks: Item[]; pools: Item[]; connections: Conn[] }
+
+export function copyOf(doc: Doc, ids: string[]): Clip {
+  const picked = new Set(ids)
+  const bs = blocks(doc).filter((b) => picked.has(b.id))
+  const inside = new Set(bs.map((b) => b.id))
+  return { blocks: bs, pools: pools(doc).filter((p) => picked.has(p.id)), connections: conns(doc).filter((c) => inside.has(c.from) && inside.has(c.to)) }
+}
+
+// Adds a clip under fresh ids, moved by (dx, dy). A pasted block keeps using the pools it named:
+// a copy of a desk draws on the same staff. Returns the new ids, in order, to select them.
+export function paste(doc: Doc, clip: Clip, dx: number, dy: number): { doc: Doc; ids: string[] } {
+  const names: Record<string, string> = {}
+  let out = doc
+  const add = (item: Item, key: 'blocks' | 'pools', base: string) => {
+    const id = newId(out, base)
+    names[item.id] = id
+    out = { ...out, [key]: [...(out[key] ?? []), { ...item, id, ...at((item.x ?? 0) + dx, (item.y ?? 0) + dy) }] }
+  }
+  for (const p of clip.pools) add(p, 'pools', 'pool')
+  for (const b of clip.blocks) add(b, 'blocks', b.type ?? 'block')
+  if (clip.connections.length) {
+    out = { ...out, connections: [...conns(out), ...clip.connections.map((c) => ({ ...c, from: names[c.from], to: names[c.to] }))] }
+  }
+  return { doc: out, ids: Object.values(names) }
+}
+
 // What a problem points at: a node (and the field), a connection, or the model itself.
 // ponytail: reads `where` text; a block whose id is a top-level key (run, vars) would take the
 // model's problems. A structured path from the server is the upgrade.

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { Catalog, Check } from './api'
 import { codeMentions, find, isPool, rename, setField, setTop, target, type Doc } from './doc'
-import { asJson, asNumber, Field, Text } from './Fields'
+import { Field } from './Fields'
+import { asEntities, asVars, codeLines, codeText } from './values'
+import { asNumber, Entities, Json, Text, Vars } from './Widgets'
 
 const ID = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -41,7 +43,7 @@ function ItemPanel({ doc, check, catalog, id, onChange, onSelect }: Props & { id
     setTimeout(() => setNote(codeMentions(renamed, id) ? `Code still says ${id}. Rename does not change code.` : null))
   }
   const row = (f: (typeof fields)[number]) => (
-    <Field key={f.name} spec={f} value={item[f.name]} catalog={catalog} doc={doc} problems={byField[f.name] ?? []} set={(v) => onChange(setField(doc, id, f.name, v))} />
+    <Field key={f.name} spec={f} value={item[f.name]} ctx={{ catalog, doc, ports: check.ports, self: id }} problems={byField[f.name] ?? []} set={(v) => onChange(setField(doc, id, f.name, v))} />
   )
   const shared = fields.filter((f) => f.shared)
   return (
@@ -74,6 +76,7 @@ function ModelPanel({ doc, check, onChange }: Props) {
     onChange(setTop(doc, 'run', Object.keys(next).length ? next : undefined))
   }
   const num = (v: unknown) => (typeof v === 'number' ? String(v) : '')
+  const [vars, entities, code] = [asVars(doc.vars), asEntities(doc.entities), codeText(doc.code)]
   return (
     <>
       <h3>Model</h3>
@@ -95,20 +98,27 @@ function ModelPanel({ doc, check, onChange }: Props) {
         </div>
       ))}
       {problems('run')}
-      <h4>Vars</h4>
+      <h4>Variables</h4>
       <div className="field">
-        <Text mono lines={3} value={doc.vars === undefined ? '' : JSON.stringify(doc.vars, null, 1)} parse={asJson} onCommit={(v) => onChange(setTop(doc, 'vars', v))} placeholder={'[{"name": "on_hand", "initial": 50}]'} />
+        {vars ? <Vars value={vars} set={(v) => onChange(setTop(doc, 'vars', v))} /> : <Json value={doc.vars} set={(v) => onChange(setTop(doc, 'vars', v))} />}
         {problems('vars')}
       </div>
       <h4>Entity types</h4>
       <div className="field">
-        <Text mono lines={3} value={doc.entities === undefined ? '' : JSON.stringify(doc.entities, null, 1)} parse={asJson} onCommit={(v) => onChange(setTop(doc, 'entities', v))} placeholder={'[{"name": "Patient", "attrs": {"acuity": 3}}]'} />
+        {entities ? <Entities value={entities} set={(v) => onChange(setTop(doc, 'entities', v))} /> : <Json value={doc.entities} set={(v) => onChange(setTop(doc, 'entities', v))} />}
         {problems('entities')}
       </div>
       <h4>Code</h4>
       <div className="field">
-        <Text mono lines={14} value={typeof doc.code === 'string' ? doc.code : ''} parse={(s) => (s.trim() === '' ? undefined : s)} onCommit={(v) => onChange(setTop(doc, 'code', v))} placeholder="Python: constants, helper functions, Custom block generators" />
+        {code === null
+          ? <Json value={doc.code} set={(v) => onChange(setTop(doc, 'code', v))} />
+          : <Text mono lines={8} value={code} parse={codeLines} onCommit={(v) => onChange(setTop(doc, 'code', v))} placeholder="Python: constants, helper functions, Custom block generators" />}
         {problems('code')}
+      </div>
+      <h4>Notes</h4>
+      <div className="field">
+        <Text lines={3} value={typeof doc.notes === 'string' ? doc.notes : ''} parse={(s) => (s.trim() === '' ? undefined : s)} onCommit={(v) => onChange(setTop(doc, 'notes', v))} placeholder="what this model is for, what to expect from it" />
+        {problems('notes')}
       </div>
     </>
   )
