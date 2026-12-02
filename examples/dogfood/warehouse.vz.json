@@ -1,0 +1,40 @@
+{
+  "vz_model": 1,
+  "name": "warehouse",
+  "seed": 404,
+  "entities": [
+    {"name": "Order", "attrs": {"lines": 1}},
+    {"name": "Line", "attrs": {"index": 0}}
+  ],
+  "code": "DAY, MAX_LINES = 1440, 8\n\n\ndef new_order(rng):\n    return Order(lines=rng.randint(1, MAX_LINES))\n\n\ndef wave_lines(wave, members):\n    wave.lines = sum(o.lines for o in members)\n\n\ndef trucks(block):\n    \"\"\"A Hold opened and closed at departure lets only the head order through (Queue offers\n    one at a time), so trucks use Wait.free_all() (F24).\"\"\"\n    dock = model.blocks[\"dock\"]\n    while True:\n        tod = block.now % DAY\n        nxt = min((d for d in (480, 840, 1200) if d > tod), default=480 + DAY)\n        yield block.env.timeout(nxt - tod)\n        model.emit({\"truck\": len(dock.contents)}, block=block)\n        dock.free_all()\n",
+  "pools": [
+    {"id": "pickers", "schedule": [[0, 6], [360, 12], [1320, 6]], "period": {"code": "DAY"}},
+    {"id": "packers", "capacity": 2}
+  ],
+  "blocks": [
+    {"id": "orders", "type": "Source", "interarrival": {"dist": "expo", "args": [2.0]}, "entity": {"code": "new_order"}},
+    {"id": "split_lines", "type": "Split", "copies": {"code": "lambda o: o.lines - 1"},
+     "clone": {"code": "lambda o, i: Line(index=i + 1)"}},
+    {"id": "pick_first_line", "type": "Service", "resources": "pickers", "delay": {"dist": "tri", "args": [2, 3, 6]}},
+    {"id": "pick_line", "type": "Service", "resources": "pickers", "delay": {"dist": "tri", "args": [2, 3, 6]}},
+    {"id": "consolidate", "type": "Combine"},
+    {"id": "wave", "type": "Batch", "size": 4, "timeout": 15.0, "entity": "Order", "on_batch": {"code": "wave_lines"}},
+    {"id": "pack", "type": "Service", "resources": "packers", "delay": {"code": "lambda w, t: 1 + 0.5 * w.lines"}},
+    {"id": "unwave", "type": "Unbatch"},
+    {"id": "dock", "type": "Wait"},
+    {"id": "shipped", "type": "Sink"},
+    {"id": "truck_clock", "type": "Custom", "process": {"code": "None"}, "inputs": 0, "outputs": 0, "start": {"code": "trucks"}}
+  ],
+  "connections": [
+    {"from": "orders", "out": "out", "to": "split_lines", "in": "inp"},
+    {"from": "split_lines", "out": "out", "to": "pick_first_line", "in": "inp"},
+    {"from": "split_lines", "out": "clones_out", "to": "pick_line", "in": "inp"},
+    {"from": "pick_first_line", "out": "out", "to": "consolidate", "in": "inp"},
+    {"from": "pick_line", "out": "out", "to": "consolidate", "in": "inp"},
+    {"from": "consolidate", "out": "out", "to": "wave", "in": "inp"},
+    {"from": "wave", "out": "out", "to": "pack", "in": "inp"},
+    {"from": "pack", "out": "out", "to": "unwave", "in": "inp"},
+    {"from": "unwave", "out": "out", "to": "dock", "in": "inp"},
+    {"from": "dock", "out": "out", "to": "shipped", "in": "inp"}
+  ]
+}

@@ -74,6 +74,39 @@ a call center, a warehouse, and an (s, S) inventory.
 
 ![Replay UI: hospital ED at t = 4000](docs/replay/flow.png)
 
+## Model files
+
+A model can also live in one JSON file, `name.vz.json`. It loads into the same `Model` the Python
+API builds and gives the same trace rows on the same seed. This is `examples/mm1.vz.json`:
+
+```json
+{
+  "vz_model": 1,
+  "name": "mm1",
+  "seed": 1,
+  "blocks": [
+    {"id": "arrivals", "type": "Source", "interarrival": {"dist": "expo", "args": [2.0]}},
+    {"id": "queue", "type": "Queue"},
+    {"id": "server", "type": "Delay", "delay": {"dist": "expo", "args": [1.0]}, "capacity": 1},
+    {"id": "done", "type": "Sink"}
+  ],
+  "connections": [
+    {"from": "arrivals", "out": "out", "to": "queue", "in": "inp"},
+    {"from": "queue", "out": "out", "to": "server", "in": "inp"},
+    {"from": "server", "out": "out", "to": "done", "in": "inp"}
+  ]
+}
+```
+
+```sh
+vz run examples/mm1.vz.json   # flags work as for a .py model and win over the file's "run" defaults
+```
+
+Logic is Python text: a top-level `"code"` string for constants, helpers, and Custom generators,
+and `{"code": "<expression>"}` in any field. Opening a file runs its code, as `vz run model.py`
+does. Every example and dogfood model has a `.vz.json` twin. Format and rules:
+[docs/superpowers/specs/2026-12-02-model-file-design.md](docs/superpowers/specs/2026-12-02-model-file-design.md).
+
 ## How correctness is checked
 
 - Trace invariants on every run in the test suite (conservation, capacity, ordering, resources).

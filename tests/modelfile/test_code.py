@@ -1,12 +1,7 @@
-import runpy
 import pytest
-from mf import ROOT, mm1, rows
-from vz.modelfile import ModelFileError, build, load, problems
+from mf import mm1, rows
+from vz.modelfile import ModelFileError, build, problems
 
-
-def test_clinic_file_gives_the_same_rows_as_python():
-    py = runpy.run_path(str(ROOT / "examples/clinic.py"))["model"]
-    assert rows(load(ROOT / "examples/clinic.vz.json"), 2000) == rows(py, 2000)
 
 def test_code_block_names_are_seen_by_fields():
     doc = mm1(code="MEAN = 2.0\ndef gap(e, t, rng):\n    return rng.expovariate(1 / MEAN)\n")

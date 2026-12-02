@@ -1,12 +1,6 @@
-import runpy
 import pytest
-from mf import ROOT, mm1, rows
+from mf import mm1, rows
 from vz.modelfile import ModelFileError, build, load
-
-@pytest.mark.parametrize("stem,until", [("examples/mm1", 500), ("examples/dogfood/factory_line", 3000)])
-def test_file_gives_the_same_rows_as_python(stem, until):
-    py = runpy.run_path(str(ROOT / f"{stem}.py"))["model"]
-    assert rows(load(ROOT / f"{stem}.vz.json"), until) == rows(py, until)
 
 def test_run_defaults_come_from_the_file():
     doc = mm1()

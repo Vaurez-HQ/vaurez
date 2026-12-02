@@ -1,0 +1,46 @@
+{
+  "vz_model": 1,
+  "name": "call_center",
+  "seed": 303,
+  "entities": [{"name": "Call", "attrs": {"topic": "billing", "spanish": false, "callback": false}}],
+  "code": "import math\n\nDAY = 1440\nRATES = [(0, 0.4), (420, 1.5), (540, 3.0), (720, 2.5), (840, 3.0), (1020, 1.5), (1260, 0.6)]\nHANDLE = {\"billing\": dist.gamma(2, 2.5), \"tech\": dist.gamma(2, 4.0)}\n\n\ndef new_call(rng):\n    return Call(topic=\"billing\" if rng.random() < 0.6 else \"tech\", spanish=rng.random() < 0.15)\n\n\n# One agent pool with a skill group per unit. Units are ordered so the first k on shift always\n# have the right mix: 6 at night (3 billing_en, 2 tech_en, 1 bilingual), 16 in the evening,\n# 20 at lunch, 28 at peak.\nTIERS = [(3, 2, 1), (5, 3, 2), (2, 1, 1), (4, 3, 1)]\nORDER = [g for b, t, bi in TIERS for g in [\"billing_en\"] * b + [\"tech_en\"] * t + [\"bilingual\"] * bi]\n# Agent groups each call group may use, in order of preference.\nSKILLS = {\"billing\": [\"billing_en\", \"bilingual\"], \"tech\": [\"tech_en\", \"bilingual\"], \"spanish\": [\"bilingual\"]}\nnames = list(SKILLS)\n\n\ndef in_group(g):\n    return lambda u, c: u.group == g\n\n\ndef group(c):\n    return \"spanish\" if c.spanish else c.topic\n\n\ndef waiting(svc):\n    return sum(1 for e in svc.contents if not e.held)\n\n\ndef patience(c, t, rng):\n    \"\"\"Callers hang up after exponential mean 4 min of waiting; released callbacks never do.\"\"\"\n    return math.inf if c.callback else rng.expovariate(1 / 4.0)\n\n\ndef agent_free(c, block):\n    return any(u.available and u.group in SKILLS[group(c)] for u in model.pools[\"agents\"].units)\n\n\ndef route(c, block, rng):\n    \"\"\"0..2: straight to a group; 3: offered a callback and accepted.\"\"\"\n    i = names.index(group(c))\n    if not c.callback and waiting(model.blocks[f\"answer_{names[i]}\"]) >= 5 and rng.random() < 0.5:\n        return 3\n    return i\n\n\ndef mark_callback(block, c, port):\n    c.callback = True\n    yield block.send(c)\n",
+  "pools": [
+    {"id": "agents", "schedule": [[0, 6], [420, 28], [720, 20], [780, 28], [1020, 16], [1260, 6]],
+     "period": {"code": "DAY"}, "unit_attrs": {"code": "lambda i: {\"group\": ORDER[i]}"}}
+  ],
+  "blocks": [
+    {"id": "calls", "type": "Source", "interarrival": {"code": "dist.rate_schedule(RATES, period=DAY)"}, "entity": {"code": "new_call"}},
+    {"id": "answer_billing", "type": "Service", "alternatives": ["agents", "agents"],
+     "where": {"code": "[in_group(\"billing_en\"), in_group(\"bilingual\")]"},
+     "delay": {"code": "lambda c, t, rng: HANDLE[c.topic].sample(rng)"},
+     "priority": {"code": "lambda c: -1 if c.callback else 0"}, "timeout": {"code": "patience"}},
+    {"id": "answer_tech", "type": "Service", "alternatives": ["agents", "agents"],
+     "where": {"code": "[in_group(\"tech_en\"), in_group(\"bilingual\")]"},
+     "delay": {"code": "lambda c, t, rng: HANDLE[c.topic].sample(rng)"},
+     "priority": {"code": "lambda c: -1 if c.callback else 0"}, "timeout": {"code": "patience"}},
+    {"id": "answer_spanish", "type": "Service", "alternatives": ["agents"],
+     "where": {"code": "[in_group(\"bilingual\")]"},
+     "delay": {"code": "lambda c, t, rng: HANDLE[c.topic].sample(rng)"},
+     "priority": {"code": "lambda c: -1 if c.callback else 0"}, "timeout": {"code": "patience"}},
+    {"id": "router", "type": "SelectOutput", "choose": {"code": "route"}, "n": 4},
+    {"id": "callbacks", "type": "Wait", "condition": {"code": "agent_free"}, "signal_on": ["agents"]},
+    {"id": "take_callback", "type": "Custom", "process": {"code": "mark_callback"}},
+    {"id": "abandoned", "type": "Sink", "lost": true},
+    {"id": "done", "type": "Sink"}
+  ],
+  "connections": [
+    {"from": "calls", "out": "out", "to": "router", "in": "inp"},
+    {"from": "router", "out": "out0", "to": "answer_billing", "in": "inp"},
+    {"from": "answer_billing", "out": "out", "to": "done", "in": "inp"},
+    {"from": "answer_billing", "out": "timeout_out", "to": "abandoned", "in": "inp"},
+    {"from": "router", "out": "out1", "to": "answer_tech", "in": "inp"},
+    {"from": "answer_tech", "out": "out", "to": "done", "in": "inp"},
+    {"from": "answer_tech", "out": "timeout_out", "to": "abandoned", "in": "inp"},
+    {"from": "router", "out": "out2", "to": "answer_spanish", "in": "inp"},
+    {"from": "answer_spanish", "out": "out", "to": "done", "in": "inp"},
+    {"from": "answer_spanish", "out": "timeout_out", "to": "abandoned", "in": "inp"},
+    {"from": "router", "out": "out3", "to": "take_callback", "in": "inp"},
+    {"from": "take_callback", "out": "out", "to": "callbacks", "in": "inp"},
+    {"from": "callbacks", "out": "out", "to": "router", "in": "inp"}
+  ]
+}

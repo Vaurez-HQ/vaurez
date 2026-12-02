@@ -1,7 +1,7 @@
 # vz model file: design spec (Phase 3a)
 
 Date: 2026-12-02
-Status: approved 2026-12-02; plan `docs/superpowers/plans/2026-12-02-model-file.md`
+Status: implemented (2026-12-02, branch canvas-model-file); plan `docs/superpowers/plans/2026-12-02-model-file.md`
 Builds on: `docs/superpowers/specs/2026-11-30-vz-core-design.md` (roadmap item 3), `docs/canvas/phase3-map.md` (the whole Phase 3 map)
 
 ## Intent
@@ -156,3 +156,18 @@ One Python table, `vz.modelfile.CATALOG`: for each block type and for pools, the
 - The catalog's exact shape.
 - How problems from `code` (a syntax error, a name that does not exist) are worded and located.
 - Whether the dogfood JSON files are written by hand or with a throwaway script.
+
+## Built (decisions and deviations)
+
+- **The proof holds.** All eight models (`examples/{mm1,clinic,assembly}` and the five dogfood models) have a `.vz.json` beside the `.py`. `tests/modelfile/test_pairs.py` runs each pair for 2 replications and compares every trace row; a second test fails if a `.py` example has no file. No model needed a construct the format lacks.
+- **Ports are looked up by name** in a block's `inputs` and `outputs`, not by attribute. Connections use the names `Model.graph()` writes: `out0`, `out1`, `timeout_out`, `clones_out`.
+- **Pools with quantities.** `resources` is a pool id or `{pool id: quantity}`; a Python list of pools `[a, b]` is `{"a": 1, "b": 1}` in the same order. `alternatives` is a list of those.
+- **Code is field-level.** A list mixing plain items and code is one `{"code": "[...]"}` for the whole field (call center's `where`).
+- **A required field with no value** is `{"code": "None"}`: `null` stands for the Python default only where that default is `None`. A Custom block with only a `start` generator says `"process": {"code": "None"}`.
+- **Var initial values are numbers**, not code.
+- **What `code` can reach when it runs.** Vars exist (inventory binds `model.vars[...]` at the top of `code`); pools and blocks do not yet, so `code` reaches them inside functions, at run time (`model.blocks["dock"]`, `model.pools["agents"]`). A `.py` model that builds blocks in a loop (call center) is written out block by block.
+- **Entity types.** `entities` takes types whose attributes are all traced. A class with an untraced attribute (inventory's `Customer.filled`) is written in `code`.
+- **Names refused.** Entity attribute names that shadow engine names (`id`, `block`, `held`, ...), and entity type names that are Python keywords or shadow a namespace name (`model`, `dist`, a block class), are problems.
+- **Numbers** are type-checked by the static check and range-checked by the constructor at build.
+- **Header text.** A callable's text reaches the trace header only for callables the document itself made, not for shared vz objects. The proof compares rows, not headers.
+- **CLI.** A bad model file exits `vz run` with status 1, like a bad `.py` model. The CLI tests are in `tests/modelfile/test_run_cli.py`.
