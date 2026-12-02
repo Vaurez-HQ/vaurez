@@ -1,0 +1,51 @@
+{
+  "vz_model": 1,
+  "name": "factory_line",
+  "seed": 101,
+  "pools": [
+    {"id": "crew", "schedule": [[0, 5], [480, 4], [960, 0]], "period": 1440},
+    {"id": "cut_m", "capacity": 1, "failures": [{"dist": "expo", "args": [240.0]}, {"dist": "expo", "args": [15.0]}], "clock": "busy"},
+    {"id": "mill_m", "capacity": 1, "failures": [{"dist": "expo", "args": [240.0]}, {"dist": "expo", "args": [15.0]}], "clock": "busy"},
+    {"id": "drill_m", "capacity": 1, "failures": [{"dist": "expo", "args": [240.0]}, {"dist": "expo", "args": [15.0]}], "clock": "busy"},
+    {"id": "weld_m", "capacity": 1, "failures": [{"dist": "expo", "args": [240.0]}, {"dist": "expo", "args": [15.0]}], "clock": "busy"},
+    {"id": "inspect_m", "capacity": 1, "failures": [{"dist": "expo", "args": [240.0]}, {"dist": "expo", "args": [15.0]}], "clock": "busy"}
+  ],
+  "blocks": [
+    {"id": "blanks", "type": "Source", "interarrival": {"rate_schedule": [[0, 0.45454545454545453], [960, 0]], "period": 1440}},
+    {"id": "cut_buf", "type": "Queue", "capacity": 4},
+    {"id": "cut", "type": "Service", "resources": {"cut_m": 1, "crew": 1}, "delay": {"dist": "tri", "args": [1.0, 1.4, 2.0]}, "capacity": 1, "release": ["cut_m"]},
+    {"id": "mill_buf", "type": "Queue", "capacity": 4},
+    {"id": "mill", "type": "Service", "resources": {"mill_m": 1, "crew": 1}, "delay": {"dist": "tri", "args": [1.2, 1.5, 2.1]}, "capacity": 1, "release": ["mill_m"]},
+    {"id": "drill_buf", "type": "Queue", "capacity": 4},
+    {"id": "drill", "type": "Service", "resources": {"drill_m": 1, "crew": 1}, "delay": {"dist": "tri", "args": [0.8, 1.1, 1.6]}, "capacity": 1, "release": ["drill_m"]},
+    {"id": "weld_buf", "type": "Queue", "capacity": 4},
+    {"id": "weld", "type": "Service", "resources": {"weld_m": 1, "crew": 1}, "delay": {"dist": "tri", "args": [1.2, 1.6, 2.0]}, "capacity": 1, "release": ["weld_m"]},
+    {"id": "inspect_buf", "type": "Queue", "capacity": 4},
+    {"id": "inspect", "type": "Service", "resources": {"inspect_m": 1, "crew": 1}, "delay": {"dist": "tri", "args": [0.6, 0.9, 1.2]}, "capacity": 1, "release": ["inspect_m"]},
+    {"id": "verdict", "type": "SelectOutput", "probs": [0.9, 0.08, 0.02]},
+    {"id": "scrap", "type": "Sink"},
+    {"id": "palletize", "type": "Batch", "size": 12, "timeout": 60.0},
+    {"id": "forklift", "type": "Delay", "delay": 3.0, "capacity": 1},
+    {"id": "unload", "type": "Unbatch"},
+    {"id": "shipped", "type": "Sink"}
+  ],
+  "connections": [
+    {"from": "blanks", "out": "out", "to": "cut_buf", "in": "inp"},
+    {"from": "cut_buf", "out": "out", "to": "cut", "in": "inp"},
+    {"from": "cut", "out": "out", "to": "mill_buf", "in": "inp"},
+    {"from": "mill_buf", "out": "out", "to": "mill", "in": "inp"},
+    {"from": "mill", "out": "out", "to": "drill_buf", "in": "inp"},
+    {"from": "drill_buf", "out": "out", "to": "drill", "in": "inp"},
+    {"from": "drill", "out": "out", "to": "weld_buf", "in": "inp"},
+    {"from": "weld_buf", "out": "out", "to": "weld", "in": "inp"},
+    {"from": "weld", "out": "out", "to": "inspect_buf", "in": "inp"},
+    {"from": "inspect_buf", "out": "out", "to": "inspect", "in": "inp"},
+    {"from": "inspect", "out": "out", "to": "verdict", "in": "inp"},
+    {"from": "verdict", "out": "out0", "to": "palletize", "in": "inp"},
+    {"from": "verdict", "out": "out1", "to": "mill_buf", "in": "inp"},
+    {"from": "verdict", "out": "out2", "to": "scrap", "in": "inp"},
+    {"from": "palletize", "out": "out", "to": "forklift", "in": "inp"},
+    {"from": "forklift", "out": "out", "to": "unload", "in": "inp"},
+    {"from": "unload", "out": "out", "to": "shipped", "in": "inp"}
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "vz_model": 1,
+  "name": "inventory_sS",
+  "seed": 505,
+  "vars": [
+    {"name": "on_hand", "initial": 80},
+    {"name": "on_order", "initial": 0},
+    {"name": "backordered", "initial": 0}
+  ],
+  "entities": [{"name": "PurchaseOrder", "attrs": {"qty": 0}}],
+  "code": "S_LOW, S_UP = 35, 80\non_hand, on_order, backordered = model.vars[\"on_hand\"], model.vars[\"on_order\"], model.vars[\"backordered\"]\n\n\nclass Customer(Entity):\n    qty = traced(1)\n    filled = False  # freed from the backorder list (it may not have left the Wait yet)\n\n\ndef position():\n    return on_hand.value + on_order.value - backordered.value\n\n\ndef serve(block, c, port):\n    \"\"\"Serve from stock, or backorder. Either way, review the position and maybe order.\"\"\"\n    if not backordered.value and on_hand.value >= c.qty:\n        on_hand.add(-c.qty)\n        out = 0\n    else:\n        backordered.add(c.qty)\n        out = 1\n    if position() <= S_LOW:\n        q = S_UP - position()\n        on_order.add(q)\n        block.create(lambda: PurchaseOrder(qty=q), 2)\n    yield block.send(c, out)\n\n\ndef receive(block, po, port):\n    on_order.add(-po.qty)\n    on_hand.add(po.qty)\n    block.model.signal()  # backorders re-check their condition\n    yield block.send(po)\n\n\ndef fillable(c, block):\n    \"\"\"FIFO: only the oldest unfilled backorder may take stock, and only all of its quantity.\"\"\"\n    head = next(e for e in block.contents if not e.filled)\n    return head is c and on_hand.value >= c.qty\n\n\ndef fill(c, block):\n    c.filled = True\n    on_hand.add(-c.qty)\n    backordered.add(-c.qty)\n",
+  "blocks": [
+    {"id": "customers", "type": "Source", "interarrival": {"dist": "expo", "args": [0.2]},
+     "entity": {"code": "lambda rng: Customer(qty=rng.randint(1, 3))"}},
+    {"id": "store", "type": "Custom", "process": {"code": "serve"}, "outputs": 3},
+    {"id": "backorders", "type": "Wait", "condition": {"code": "fillable"}, "on_free": {"code": "fill"}},
+    {"id": "served", "type": "Sink"},
+    {"id": "served_late", "type": "Sink"},
+    {"id": "lead_time", "type": "Delay", "delay": {"dist": "uniform", "args": [2, 4]}},
+    {"id": "receive", "type": "Custom", "process": {"code": "receive"}},
+    {"id": "received", "type": "Sink"}
+  ],
+  "connections": [
+    {"from": "customers", "out": "out", "to": "store", "in": "inp"},
+    {"from": "store", "out": "out0", "to": "served", "in": "inp"},
+    {"from": "store", "out": "out1", "to": "backorders", "in": "inp"},
+    {"from": "store", "out": "out2", "to": "lead_time", "in": "inp"},
+    {"from": "backorders", "out": "out", "to": "served_late", "in": "inp"},
+    {"from": "lead_time", "out": "out", "to": "receive", "in": "inp"},
+    {"from": "receive", "out": "out", "to": "received", "in": "inp"}
+  ]
+}

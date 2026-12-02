@@ -41,6 +41,12 @@ def sparkline(series, until, width=40) -> str:
 
 
 def load_model(path) -> Model:
+    if str(path).endswith(".json"):
+        from vz import modelfile
+        try:
+            return modelfile.load(path)
+        except modelfile.ModelFileError as e:
+            raise SystemExit("\n".join([f"{path}:", *(f"  {q['where']}: {q['message']}" for q in e.problems)])) from None
     model = runpy.run_path(str(path)).get("model")
     if not isinstance(model, Model):
         raise SystemExit(f"{path}: define a module-level `model = Model(...)`")
@@ -80,6 +86,10 @@ def cmd_run(args, console):
     model = load_model(args.model)
     if args.seed is not None:
         model.seed = args.seed
+    # flag, else the model file's "run", else the old default
+    for name, key, default in (("until", "until", 1000.0), ("reps", "replications", 1), ("warmup", "warmup", 0.0)):
+        if getattr(args, name) is None:
+            setattr(args, name, type(default)(model.run_defaults.get(key, default)))
     result = model.run(until=args.until, replications=args.reps, warmup=args.warmup)
     if (args.period is None) != (args.bin is None):
         raise SystemExit("--period and --bin go together")
@@ -294,10 +304,10 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="vz")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run a model file and print a summary")
-    r.add_argument("model", help="python file defining a module-level `model`")
-    r.add_argument("--until", type=float, default=1000.0)
-    r.add_argument("--reps", type=int, default=1)
-    r.add_argument("--warmup", type=float, default=0.0)
+    r.add_argument("model", help="python file defining a module-level `model`, or a .vz.json model file")
+    r.add_argument("--until", type=float)
+    r.add_argument("--reps", type=int)
+    r.add_argument("--warmup", type=float)
     r.add_argument("--seed", type=int)
     r.add_argument("--out", help="write the trace here (.parquet or .jsonl)")
     r.add_argument("--by", action="append", metavar="ATTR",

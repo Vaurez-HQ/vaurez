@@ -1,0 +1,43 @@
+{
+  "vz_model": 1,
+  "name": "assembly",
+  "seed": 3,
+  "code": "SHIFT, BREAK_AT, BREAK_LEN = 480, 240, 30\n\n\ndef breaks(block):\n    \"\"\"Close the QA gate for the break in every shift.\"\"\"\n    qa_gate = model.blocks[\"qa_gate\"]\n    while True:\n        yield block.env.timeout(BREAK_AT)\n        qa_gate.close()\n        yield block.env.timeout(BREAK_LEN)\n        qa_gate.open()\n        yield block.env.timeout(SHIFT - BREAK_AT - BREAK_LEN)\n",
+  "pools": [
+    {"id": "kitters", "capacity": 1},
+    {"id": "welders", "capacity": 2}
+  ],
+  "blocks": [
+    {"id": "orders", "type": "Source", "interarrival": {"dist": "expo", "args": [4.0]}},
+    {"id": "backlog", "type": "Queue", "timeout": {"dist": "expo", "args": [20.0]}},
+    {"id": "cancelled", "type": "Sink"},
+    {"id": "kit", "type": "Service", "resources": "kitters", "delay": {"dist": "tri", "args": [2, 3, 5]}, "capacity": 1},
+    {"id": "split", "type": "Split", "copies": 1},
+    {"id": "frame", "type": "Service", "resources": "welders", "delay": {"dist": "tri", "args": [4, 6, 9]}},
+    {"id": "electronics", "type": "Delay", "delay": {"dist": "expo", "args": [6.0]}},
+    {"id": "join", "type": "Combine"},
+    {"id": "qa_gate", "type": "Hold"},
+    {"id": "qa", "type": "Delay", "delay": 1.0, "capacity": 1},
+    {"id": "pack", "type": "Batch", "size": 6, "timeout": 60.0},
+    {"id": "ship_prep", "type": "Delay", "delay": 5.0},
+    {"id": "unpack", "type": "Unbatch"},
+    {"id": "shipped", "type": "Sink"},
+    {"id": "shift_clock", "type": "Custom", "process": {"code": "None"}, "inputs": 0, "outputs": 0, "start": {"code": "breaks"}}
+  ],
+  "connections": [
+    {"from": "orders", "out": "out", "to": "backlog", "in": "inp"},
+    {"from": "backlog", "out": "timeout_out", "to": "cancelled", "in": "inp"},
+    {"from": "backlog", "out": "out", "to": "kit", "in": "inp"},
+    {"from": "kit", "out": "out", "to": "split", "in": "inp"},
+    {"from": "split", "out": "out", "to": "frame", "in": "inp"},
+    {"from": "split", "out": "clones_out", "to": "electronics", "in": "inp"},
+    {"from": "frame", "out": "out", "to": "join", "in": "inp"},
+    {"from": "electronics", "out": "out", "to": "join", "in": "inp"},
+    {"from": "join", "out": "out", "to": "qa_gate", "in": "inp"},
+    {"from": "qa_gate", "out": "out", "to": "qa", "in": "inp"},
+    {"from": "qa", "out": "out", "to": "pack", "in": "inp"},
+    {"from": "pack", "out": "out", "to": "ship_prep", "in": "inp"},
+    {"from": "ship_prep", "out": "out", "to": "unpack", "in": "inp"},
+    {"from": "unpack", "out": "out", "to": "shipped", "in": "inp"}
+  ]
+}

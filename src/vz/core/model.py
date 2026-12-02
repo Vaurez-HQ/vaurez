@@ -62,6 +62,7 @@ class Model:
         self.env = None
         self.rng = None
         self.rep = 0
+        self.run_defaults = {}  # until, warmup, replications from a model file's "run"
 
     def add(self, item):
         """Add a block or a ResourcePool. Ids are unique across both."""

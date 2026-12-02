@@ -1,0 +1,44 @@
+{
+  "vz_model": 1,
+  "name": "hospital_ed",
+  "seed": 202,
+  "entities": [{"name": "Patient", "attrs": {"acuity": 3, "labs": false}}],
+  "code": "import math\n\nDAY = 1440\nACUITY_P = [0.03, 0.12, 0.35, 0.35, 0.15]\nTREAT = {2: dist.tri(30, 45, 90), 3: dist.tri(20, 30, 60), 4: dist.tri(10, 15, 30), 5: dist.tri(5, 10, 20)}\nPATIENCE = {3: dist.expo(240.0), 4: dist.expo(120.0), 5: dist.expo(120.0)}\n\n\ndef new_patient(rng):\n    r, acc = rng.random(), 0.0\n    for a, p in enumerate(ACUITY_P, start=1):\n        acc += p\n        if r < acc:\n            break\n    return Patient(acuity=a, labs=a in (2, 3) and rng.random() < 0.5)\n\n\ndef patience(p, t, rng):\n    \"\"\"LWBS: only acuity 3 to 5 give up while waiting for a doctor and nurse.\"\"\"\n    return PATIENCE[p.acuity].sample(rng) if p.acuity in PATIENCE else math.inf\n",
+  "pools": [
+    {"id": "doctors", "schedule": [[0, 3], [480, 5], [960, 4]], "period": {"code": "DAY"}},
+    {"id": "nurses", "schedule": [[0, 4], [480, 6], [960, 5]], "period": {"code": "DAY"}},
+    {"id": "resus_bays", "capacity": 2}
+  ],
+  "blocks": [
+    {"id": "arrivals", "type": "Source", "interarrival": {"dist": "expo", "args": [10.0]}, "entity": {"code": "new_patient"}},
+    {"id": "door", "type": "SelectOutput", "choose": {"code": "lambda p, b: 0 if p.acuity == 1 else 1"}, "n": 2},
+    {"id": "resus", "type": "Service", "resources": {"doctors": 1, "nurses": 1, "resus_bays": 1},
+     "delay": {"dist": "tri", "args": [30, 60, 120]}, "priority": 100, "preempt": true},
+    {"id": "triage", "type": "Service", "resources": "nurses", "delay": {"dist": "uniform", "args": [3, 7]},
+     "priority": {"code": "lambda p: 50 + 6 - p.acuity"}},
+    {"id": "needs_labs", "type": "SelectOutput", "choose": {"code": "lambda p, b: 0 if p.labs else 1"}, "n": 2},
+    {"id": "draw_labs", "type": "Split", "copies": 1},
+    {"id": "lab", "type": "Delay", "delay": {"dist": "expo", "args": [45.0]}},
+    {"id": "treat", "type": "Service", "resources": {"doctors": 1, "nurses": 1},
+     "delay": {"code": "lambda p, t, rng: TREAT[p.acuity].sample(rng)"},
+     "priority": {"code": "lambda p: 6 - p.acuity"}, "on_preempted": "resume", "timeout": {"code": "patience"}},
+    {"id": "lwbs", "type": "Sink", "lost": true},
+    {"id": "await_labs", "type": "Combine"},
+    {"id": "discharged", "type": "Sink"}
+  ],
+  "connections": [
+    {"from": "arrivals", "out": "out", "to": "door", "in": "inp"},
+    {"from": "door", "out": "out0", "to": "resus", "in": "inp"},
+    {"from": "door", "out": "out1", "to": "triage", "in": "inp"},
+    {"from": "resus", "out": "out", "to": "discharged", "in": "inp"},
+    {"from": "triage", "out": "out", "to": "needs_labs", "in": "inp"},
+    {"from": "needs_labs", "out": "out0", "to": "draw_labs", "in": "inp"},
+    {"from": "needs_labs", "out": "out1", "to": "treat", "in": "inp"},
+    {"from": "draw_labs", "out": "out", "to": "treat", "in": "inp"},
+    {"from": "draw_labs", "out": "clones_out", "to": "lab", "in": "inp"},
+    {"from": "lab", "out": "out", "to": "await_labs", "in": "inp"},
+    {"from": "treat", "out": "out", "to": "await_labs", "in": "inp"},
+    {"from": "await_labs", "out": "out", "to": "discharged", "in": "inp"},
+    {"from": "treat", "out": "timeout_out", "to": "lwbs", "in": "inp"}
+  ]
+}
