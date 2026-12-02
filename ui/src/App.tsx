@@ -5,12 +5,13 @@ import { Controls } from './Controls'
 import { Dots } from './Dots'
 import { EntityPanel } from './EntityPanel'
 import { Flowchart } from './Flowchart'
-import type { Graph, Layout } from './layout'
+import type { Graph, Layout, Pt } from './layout'
 import { GLIDE_MS, Player, type Glide } from './player'
 
 interface Meta { graph: Graph; reps: number[]; end: number }
 
-export default function App() {
+// `at`: where `vz edit` has the blocks of the model that was run; `vz serve` lays them out itself.
+export default function App({ at }: { at?: Record<string, Pt> }) {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [rep, setRep] = useState(0)
@@ -82,7 +83,7 @@ export default function App() {
       <div className="main">
         <div className="chart">
           {view.state && (
-            <Flowchart graph={meta.graph} state={view.state} onReady={setLay}>
+            <Flowchart graph={meta.graph} at={at} state={view.state} onReady={setLay}>
               {lay && <Dots positions={lay} state={view.state} glides={view.glides} onClickEntity={onEntity} />}
             </Flowchart>
           )}

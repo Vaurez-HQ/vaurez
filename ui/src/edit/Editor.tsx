@@ -1,10 +1,12 @@
-import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import App from '../App'
 import { layout } from '../layout'
 import { cancelRun, checkModel, getRun, getStamp, hasReplay, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
-import { Canvas, DRAG_TYPE } from './Canvas'
+import { Canvas } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { Menu } from './Menu'
+import { Palette, POOL } from './Palette'
 import { Panel } from './Panel'
 import { clearDraft, load as loadPrefs, offer, readDraft, recent, save as savePrefs, writeDraft } from './prefs'
 import { askName, fileUrl, makeNew } from './Start'
@@ -16,12 +18,12 @@ const STARTS: Record<string, Record<string, unknown>> = {
   SelectOutput: { probs: [0.5, 0.5] },
   Custom: { process: null },
 }
-const POOL = 'Pool'
 
 // A file with no positions gets the replay's automatic layout; pools go in a row under the blocks.
-async function placed(doc: Doc): Promise<Doc> {
+// `all` (Tidy layout): every block and pool is placed again.
+async function placed(doc: Doc, all = false): Promise<Doc> {
   const bs = blocks(doc)
-  const loose = (i: { x?: unknown; y?: unknown }) => typeof i.x !== 'number' || typeof i.y !== 'number'
+  const loose = (i: { x?: unknown; y?: unknown }) => all || typeof i.x !== 'number' || typeof i.y !== 'number'
   const to: Record<string, { x: number; y: number }> = {}
   let floor = Math.max(0, ...bs.filter((b) => !loose(b)).map((b) => b.y! + 120))
   if (bs.some(loose)) {
@@ -35,6 +37,23 @@ async function placed(doc: Doc): Promise<Doc> {
   pools(doc).forEach((p, i) => { if (loose(p)) to[p.id] = { x: i * 190, y: floor } })
   return Object.keys(to).length ? move(doc, to) : doc
 }
+
+const SHORTCUTS = [
+  ['Ctrl+S', 'save'],
+  ['Ctrl+Z', 'undo'],
+  ['Ctrl+Shift+Z, Ctrl+Y', 'redo'],
+  ['Ctrl+A', 'select all'],
+  ['Ctrl+C', 'copy the selection'],
+  ['Ctrl+X', 'cut the selection'],
+  ['Ctrl+V', 'paste'],
+  ['Ctrl+D', 'duplicate the selection'],
+  ['Delete, Backspace', 'delete the selection'],
+  ['Shift+drag', 'select with a box'],
+  ['Ctrl+click', 'add to the selection'],
+  ['Right click', 'the menu for a block, a connection, or the canvas'],
+  ['?', 'this list'],
+  ['Escape', 'close a menu or this list'],
+]
 
 // The document the screen shows now, for the crash screen's download.
 let current: { name: string; doc: Doc } | null = null
@@ -93,12 +112,18 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const [run, setRun] = useState<RunStatus>({ state: 'idle', id: 0 })
   const [shown, setShown] = useState<number | null>(null) // the finished run that Replay and Results show
   const [ranDoc, setRanDoc] = useState<Doc | null>(null) // the document that run was made from
+  // where that document has its blocks: the Replay tab puts them there
+  const ranAt = useMemo(() => ranDoc ? Object.fromEntries(blocks(ranDoc).filter((b) => typeof b.x === 'number' && typeof b.y === 'number').map((b) => [b.id, { x: b.x!, y: b.y! }])) : undefined, [ranDoc])
   const started = useRef<Doc | null>(null) // the document of the run now going
   const [hidden, setHidden] = useState(0) // the failed run whose message was dismissed
   const [restore, setRestore] = useState<{ doc: Doc; changed: boolean } | null>(null) // a draft from before, on offer
   const [auto, setAuto] = useState(() => loadPrefs().autosave)
   const leaving = useRef(false) // asked already: no second warning from the browser
   const menu = useRef<HTMLDetailsElement>(null)
+  // the right-click menu; `paste`: whether there was a copy when it opened
+  const [context, setContext] = useState<{ x: number; y: number; node?: string; edge?: number; paste?: boolean } | null>(null)
+  const closeContext = useCallback(() => setContext(null), [])
+  const [help, setHelp] = useState(false) // the shortcut list
 
   const load = useCallback((o: Opened, text?: string) => {
     placed(o.doc).catch(() => o.doc).then((doc) => {
@@ -205,28 +230,52 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     return () => window.removeEventListener('pointerdown', close)
   }, [])
 
+  // What the keys and the right-click menu do to the canvas.
+  const copy = (ids: string[]) => { if (doc && ids.length) clip.current = { clip: copyOf(doc, ids), times: 0 } }
+  // Pastes the copy a step further each time, so copies do not stack; or with its corner at `at`.
+  const pasteClip = (at?: { x: number; y: number }) => {
+    if (!doc || !clip.current) return
+    const c = clip.current.clip
+    const items = [...c.blocks, ...c.pools]
+    const step = 30 * ++clip.current.times
+    const [dx, dy] = at ? [at.x - Math.min(...items.map((i) => i.x ?? 0)), at.y - Math.min(...items.map((i) => i.y ?? 0))] : [step, step]
+    const pasted = paste(doc, c, dx, dy)
+    change(pasted.doc)
+    pick(pasted.ids)
+  }
+  const cut = (ids: string[]) => { if (doc && ids.length) { copy(ids); change(remove(doc, ids)); pick([]) } }
+  const selectAll = () => { if (doc) pick([...blocks(doc), ...pools(doc)].map((i) => i.id)) }
+  const tidy = () => {
+    if (!doc) return
+    placed(doc, true).then((next) => {
+      change(next)
+      setTimeout(() => void flow.fitView({ maxZoom: 1, padding: 0.15 }), 50) // once React Flow has the new places
+    }, (e: Error) => setNotice({ text: `Tidy layout failed: ${e.message}` }))
+  }
+
+  // Registered again on every render, so it always sees the document and selection on the screen.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return
+      const mod = e.metaKey || e.ctrlKey
       const k = e.key.toLowerCase()
-      if (k === 's') { e.preventDefault(); save() }
-      // in a text box, undo belongs to the text being typed
-      if ((e.target as HTMLElement).closest?.('input, textarea, select')) return
+      if (mod && k === 's') { e.preventDefault(); save() }
+      if (k === 'escape') setHelp(false)
+      // in a text box, keys belong to the text being typed; on another tab, there is no canvas
+      if ((e.target as HTMLElement).closest?.('input, textarea, select') || tab !== 'edit') return
+      if (!mod) { if (e.key === '?') setHelp(true); return }
       if (k === 'z') { e.preventDefault(); setH((cur) => cur && (e.shiftKey ? redo(cur) : undo(cur))) }
       if (k === 'y') { e.preventDefault(); setH((cur) => cur && redo(cur)) }
-      if (!doc) return
-      if ((k === 'c' || k === 'd') && picked.length) clip.current = { clip: copyOf(doc, picked), times: 0 }
+      if (k === 'a') { e.preventDefault(); selectAll() }
+      if (k === 'x') { e.preventDefault(); cut(picked) }
+      if (k === 'c' || k === 'd') copy(picked)
       if ((k === 'v' || k === 'd') && clip.current) {
         e.preventDefault() // also keeps Ctrl+D from bookmarking the page
-        const step = 30 * ++clip.current.times // each paste lands a step further, so copies do not stack
-        const pasted = paste(doc, clip.current.clip, step, step)
-        change(pasted.doc)
-        pick(pasted.ids)
+        pasteClip()
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [save, doc, picked, change, pick])
+  })
   useEffect(() => {
     if (!dirty) return
     const warn = (e: BeforeUnloadEvent) => { if (!leaving.current) e.preventDefault() }
@@ -284,6 +333,28 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     setSelected(t.node ?? (typeof c?.from === 'string' ? c.from : null))
   }
 
+  const contextItems = (c: NonNullable<typeof context>): [string, (() => void) | null][] => {
+    if (c.edge !== undefined) return [['Delete', () => change(disconnect(doc, [c.edge!]))]]
+    if (c.node !== undefined) {
+      const ids = picked.includes(c.node) ? picked : [c.node]
+      return [
+        ['Duplicate', () => { copy(ids); pasteClip() }],
+        ['Copy', () => copy(ids)],
+        ['Cut', () => cut(ids)],
+        ['Delete', () => { change(remove(doc, ids)); pick([]) }],
+      ]
+    }
+    return [
+      ['Paste here', c.paste ? () => pasteClip(flow.screenToFlowPosition({ x: c.x, y: c.y })) : null],
+      ['Select all', selectAll],
+      ['Tidy layout', tidy],
+    ]
+  }
+  const onMenu = (c: NonNullable<typeof context>) => {
+    if (c.node !== undefined && !picked.includes(c.node)) pick([c.node]) // the menu acts on what it shows picked
+    setContext({ ...c, paste: clip.current !== null })
+  }
+
   return (
     <div className="app">
       <div className="bar">
@@ -320,6 +391,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
         {stale && <span className="dirty">the model has changed since this run</span>}
         {tab === 'results' && <a href="/api/run/trace">Download the trace</a>}
         <span className="grow" />
+        <button title="keyboard shortcuts (?)" onClick={() => setHelp(true)}>?</button>
         {run.state === 'running'
           ? (
             <>
@@ -354,20 +426,14 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
         </div>
       )}
       <div className="main" style={{ display: tab === 'edit' ? undefined : 'none' }}>
-        <div className="palette">
-          {[...Object.keys(opened.catalog.types).filter((t) => t !== 'ResourcePool'), POOL].map((type) => (
-            <div key={type} className={`chip${type === POOL ? ' pool' : ''}`} draggable title="drag onto the canvas, or click"
-              onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, type); e.dataTransfer.effectAllowed = 'copy' }} onClick={() => addAtMiddle(type)}>
-              {type}
-            </div>
-          ))}
-        </div>
+        <Palette types={Object.keys(opened.catalog.types)} about={opened.catalog.about} onAdd={addAtMiddle} />
         <div className="chart" ref={canvas}>
           <Canvas
             doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
             onMove={(to) => change(move(doc, to))}
             onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
             onRemove={(nodes, edges) => change(remove(disconnect(doc, edges), nodes))}
+            onMenu={onMenu}
           />
         </div>
         <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />
@@ -379,8 +445,23 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       )}
       {/* Keyed by the run, so a new run starts the replay and the report afresh. The replay gets its
           own React Flow store: inside the editor's it would share nodes with the canvas. */}
-      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} /></ReactFlowProvider></div>}
+      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} /></ReactFlowProvider></div>}
       {tab === 'results' && shown !== null && <iframe className="tab" key={shown} src={`/api/run/report?run=${shown}`} title="Results" />}
+      {context && <Menu x={context.x} y={context.y} items={contextItems(context)} onClose={closeContext} />}
+      {help && (
+        <div className="help" onClick={() => setHelp(false)}>
+          <div role="dialog" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
+            <h3>Keyboard shortcuts</h3>
+            <table>
+              <tbody>
+                {SHORTCUTS.map(([keys, what]) => <tr key={keys}><td><kbd>{keys}</kbd></td><td>{what}</td></tr>)}
+              </tbody>
+            </table>
+            <p className="muted">Ctrl is Cmd on a Mac. Only Ctrl+S works while typing in a box.</p>
+            <button onClick={() => setHelp(false)}>Close</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

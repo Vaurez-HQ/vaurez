@@ -13,7 +13,28 @@ export interface LayoutEdge extends Conn { points: Pt[] }
 export interface Layout { nodes: LayoutNode[]; edges: LayoutEdge[] }
 export interface Counts { contents: number; blocked: number; busy?: number; total?: number; failed?: number; open?: boolean }
 
-export async function layout(graph: Graph): Promise<Layout> {
+// `at`: where the editor put blocks (`vz edit` replays the document that was run). Those blocks sit
+// there; the rest keep the automatic place. With any given, every line is redrawn as a right-angle
+// path from the right middle of one block to the left middle of the next.
+// ponytail: elbow lines may cross blocks; route them (ELK with fixed positions) if that gets ugly
+export async function layout(graph: Graph, at?: Record<string, Pt>): Promise<Layout> {
+  const auto = await elkLayout(graph)
+  if (!at || !Object.keys(at).length) return auto
+  const nodes = auto.nodes.map((n) => (at[n.id] ? { ...n, x: at[n.id].x, y: at[n.id].y } : n))
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const edges = auto.edges.map((e) => {
+    const f = byId.get(e.from)
+    const t = byId.get(e.to)
+    if (!f || !t) return e
+    const a = { x: f.x + f.w, y: f.y + f.h / 2 }
+    const b = { x: t.x, y: t.y + t.h / 2 }
+    const mid = (a.x + b.x) / 2
+    return { ...e, points: [a, { x: mid, y: a.y }, { x: mid, y: b.y }, b] }
+  })
+  return { nodes, edges }
+}
+
+async function elkLayout(graph: Graph): Promise<Layout> {
   const elk = new ELK()
   const res = await elk.layout({
     id: 'root',

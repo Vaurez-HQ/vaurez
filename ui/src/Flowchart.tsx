@@ -3,25 +3,25 @@ import { ReactFlow, MarkerType, useNodesState, type Edge, type Node } from '@xyf
 import '@xyflow/react/dist/style.css'
 import { BlockNode } from './BlockNode'
 import { PolyEdge } from './PolyEdge'
-import { counters, layout, type Graph, type Layout } from './layout'
+import { counters, layout, type Graph, type Layout, type Pt } from './layout'
 import type { State } from './replay'
 
 const nodeTypes = { block: BlockNode }
 const edgeTypes = { poly: PolyEdge }
 
 // children render inside <ReactFlow>, so overlays such as Dots share its viewport.
-export function Flowchart({ graph, state, onReady, children }: { graph: Graph; state: State; onReady?: (l: Layout) => void; children?: ReactNode }) {
+export function Flowchart({ graph, at, state, onReady, children }: { graph: Graph; at?: Record<string, Pt>; state: State; onReady?: (l: Layout) => void; children?: ReactNode }) {
   const [lay, setLay] = useState<Layout | null>(null)
   useEffect(() => {
     let live = true
-    layout(graph).then((l) => {
+    layout(graph, at).then((l) => {
       if (!live) return
       setLay(l)
       onReady?.(l)
     }).catch((e) => console.error('layout failed', e))
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph])
+  }, [graph, at])
   const counts = useMemo(() => counters(state, graph), [state, graph])
   // Nodes live in state so React Flow keeps its measured sizes and handle bounds (needed for edges to render).
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])

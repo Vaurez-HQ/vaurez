@@ -7,3 +7,5 @@ mutants/
 ui/node_modules/
 # ponytail: built UI not committed; ship it in the wheel build when we package
 src/vz/serve/static/
+ui/test-results/
+ui/playwright-report/
