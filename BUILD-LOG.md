@@ -40,3 +40,4 @@ What was done when, newest last. One entry per working block: date and time (IST
 ## 2026-12-02
 
 - **Phase 3 discussion started.** Harshit decided a canvas model lives in its own JSON file. The whole phase is mapped in `docs/canvas/phase3-map.md` (seven parts, twelve unknowns, split into 3a model file, 3b editor, 3c run and results). Draft spec for 3a: `docs/superpowers/specs/2026-12-02-model-file-design.md`, awaiting approval. Replay design notes kept in `docs/replay/design-pass.md` for 3c. Branch `canvas-model-file`, not pushed.
+- **Model file (3a) spec approved; plan written.** `docs/superpowers/plans/2026-12-02-model-file.md`, 5 tasks: catalog and static check, build, logic as Python text, CLI, the eight example models as files with the same rows as Python. Spec tightened while planning: code is allowed in every field, `on_full` can name a port, `problems` runs no code and `build` reports the rest. Branch `canvas-model-file`, not pushed.

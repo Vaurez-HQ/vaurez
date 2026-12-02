@@ -1,7 +1,7 @@
 # vz model file: design spec (Phase 3a)
 
 Date: 2026-12-02
-Status: draft, awaiting approval
+Status: approved 2026-12-02; plan `docs/superpowers/plans/2026-12-02-model-file.md`
 Builds on: `docs/superpowers/specs/2026-11-30-vz-core-design.md` (roadmap item 3), `docs/canvas/phase3-map.md` (the whole Phase 3 map)
 
 ## Intent
@@ -13,7 +13,7 @@ It comes first because every later part depends on it. The editor (3b) edits thi
 ## Goals
 
 - A model is one JSON file, `name.vz.json`: blocks, connections, pools, vars, entity types, parameters, logic, canvas positions, run settings.
-- `vz run model.vz.json` works like `vz run model.py`. So do `vz report` and anything else that takes a model.
+- `vz run model.vz.json` works like `vz run model.py`.
 - Everything the Python API can build, the file can say. Proof: the five dogfood models and the three examples, rewritten as files, give the same trace rows as their `.py` versions on the same seed.
 - A catalog: one table describing every block type, its fields, and each field's kind. The loader checks files against it. The editor (3b) will build its palette and panels from it.
 - Every problem in a file is reported with the block and the field (`door.choose: ...`), all problems at once, never a silent wrong model.
@@ -91,7 +91,8 @@ Harshit decided on a JSON model file on 2026-12-02. Logic as Python text inside 
 | `{"rate_schedule": [[0, 0.5], [480, 0]], "period": 1440}` | `dist.rate_schedule(...)` |
 | a pool id, in a field the catalog marks as a pool | that pool |
 | `{"doctors": 1, "nurses": 2}` in `resources`; a list of those in `alternatives` | pools with quantities |
-| `{"code": "..."}` | the value of that Python expression |
+| `{"code": "..."}`, in any field | the value of that Python expression (a rule, a helper's name, or a constant such as `DAY`) |
+| `{"port": "overflow.inp"}`, in `on_full` | that block's input port (reroute when full) |
 | an entity type name, in a field the catalog marks as an entity factory | that class |
 
 ### Logic
@@ -125,13 +126,13 @@ A Source's `entity` is a type name (every entity starts with the defaults) or a 
 
 ### The catalog
 
-One Python table, `vz.modelfile.CATALOG`: for each block type and for pools, the fields, each with its kind (number, time, choice and its options, flag, pool, pools with quantities, entity factory, code, list) and whether code is allowed there. Defaults are read from the constructor signatures, not repeated. A test fails if a constructor gains a parameter the catalog lacks.
+One Python table, `vz.modelfile.CATALOG`: for each block type and for pools, the fields, each with its kind (number, time, choice and its options, flag, pool, pools with quantities, entity factory, code, list). Code is allowed in every field. Defaults are read from the constructor signatures, not repeated. A test fails if a constructor gains a parameter the catalog lacks.
 
 ### API and CLI
 
-- `vz.modelfile.load(path) -> Model`: raises `SimError` listing every problem.
-- `vz.modelfile.problems(doc) -> list` of `{"where": "door.choose", "message": "..."}`. The editor will call this.
-- `vz run`, `vz report`: a path ending `.json` goes through `load`.
+- `vz.modelfile.problems(doc) -> list` of `{"where": "door.choose", "message": "..."}`. It checks the document against the catalog and runs no code. The editor will call this.
+- `vz.modelfile.build(doc) -> Model` and `load(path) -> Model`: raise `ModelFileError` (a `SimError`) holding every problem, from the check and from building (a constructor's refusal, code that fails).
+- `vz run`: a path ending `.json` goes through `load`.
 - The trace header's graph shows a code field as its text, so a replay can show the rule.
 
 ### Proof and tests
