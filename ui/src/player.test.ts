@@ -202,3 +202,12 @@ test('an exit ending one pull and its enter in the next still glide once', async
   const glides = p.tick(0)
   expect(glides.filter((g) => g.eid === eid)).toEqual([{ eid, from, to: rows[i + 1][4], startedWall: expect.any(Number) }])
 })
+
+test('fetchSize covers five seconds of playback, between 2,000 and 100,000 rows', async () => {
+  const { fetchSize } = await import('./player')
+  expect(fetchSize(null, 64)).toBe(10000) // density not measured yet
+  expect(fetchSize(10, 1)).toBe(2000) // 50 rows wanted: the floor
+  expect(fetchSize(10, 64)).toBe(3200)
+  expect(fetchSize(10, 1024)).toBe(51200)
+  expect(fetchSize(100, 1024)).toBe(100000) // the server's cap
+})

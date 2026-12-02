@@ -90,3 +90,24 @@ export function fresh(base: string, taken: string[]): string {
     if (!taken.includes(name)) return name
   }
 }
+
+// A plain field value as the Python expression that means the same, for when a field is switched
+// to code: the text starts as what the field already said. `kind` is the field's catalog kind.
+export function toPython(v: unknown, kind: string): string {
+  const pool = (id: string) => `model.pools[${JSON.stringify(id)}]`
+  const poolish = kind === 'pools' || kind === 'quantities' || kind === 'alternatives'
+  if (v === undefined || v === null) return 'None'
+  if (typeof v === 'boolean') return v ? 'True' : 'False'
+  if (typeof v === 'number') return String(v)
+  if (typeof v === 'string') return poolish ? pool(v) : kind === 'entity' ? v : JSON.stringify(v)
+  if (Array.isArray(v)) {
+    const items = v.map((x) => toPython(x, kind === 'failures' ? 'time' : kind))
+    return kind === 'failures' ? `(${items.join(', ')})` : `[${items.join(', ')}]`
+  }
+  if (isObject(v)) {
+    if (typeof v.dist === 'string' && Array.isArray(v.args)) return `dist.${v.dist}(${v.args.map((a) => JSON.stringify(a)).join(', ')})`
+    if (Array.isArray(v.rate_schedule)) return `dist.rate_schedule(${JSON.stringify(v.rate_schedule)}${v.period === undefined || v.period === null ? '' : `, ${v.period}`})`
+    if (poolish) return `{${Object.entries(v).map(([id, n]) => `${pool(id)}: ${n}`).join(', ')}}`
+  }
+  return JSON.stringify(v) // ponytail: a shape with no Python spelling here (a reroute port); the user rewrites it
+}

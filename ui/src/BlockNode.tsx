@@ -16,6 +16,7 @@ export function BlockNode({ data }: NodeProps) {
           {c.contents} in
           {c.blocked > 0 && `, ${c.blocked} blocked`}
           {c.busy !== undefined && `, ${c.busy}/${c.total} busy`}
+          {!!c.failed && <span style={{ color: '#dc2626' }}>, {c.failed} failed</span>}
           {c.open !== undefined && (c.open ? ', open' : ', closed')}
         </div>
       )}

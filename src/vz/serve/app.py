@@ -16,6 +16,7 @@ from vz.serve.series import entity_journey, series
 from vz.serve.state import Index, reps
 
 STATIC = Path(__file__).parent / "static"
+MAX_PULL = 100_000  # rows per websocket pull; the page asks for what its playback speed needs
 
 
 def finite(o):
@@ -29,50 +30,55 @@ def finite(o):
     return o
 
 
-def create_app(table: pa.Table, static_dir: Path | None, host: str | None = None) -> FastAPI:
-    app = FastAPI()
-    # Only this machine's names (plus --host) may address the server, so a page on another site cannot
-    # reach it through DNS rebinding. ponytail: --host 0.0.0.0 allows any Host; list the LAN names if that matters.
-    exposed = host in ("0.0.0.0", "::")
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"] if exposed else ["127.0.0.1", "localhost", *([host] if host else [])])
-    rep_ids = reps(table)
-    header = trace_meta(table)
-    by_rep: dict[int, pa.Table] = {}
-    cache: dict[int, Index] = {}
-    lock = threading.Lock()  # ponytail: one lock for all reps; a slow first build blocks other reps' first build
+class Replay:
+    """One trace, ready to be replayed: its header, and per replication its rows and state index, made on first use."""
 
-    def rep_table(rep: int) -> pa.Table:
-        if rep not in rep_ids:
+    def __init__(self, table: pa.Table):
+        self.table = table
+        self.rep_ids = reps(table)
+        self.header = trace_meta(table)
+        self._by_rep: dict[int, pa.Table] = {}
+        self._cache: dict[int, Index] = {}
+        self._lock = threading.Lock()  # ponytail: one lock for all reps; a slow first build blocks other reps' first build
+
+    def rep_table(self, rep: int) -> pa.Table:
+        if rep not in self.rep_ids:
             raise HTTPException(404, f"rep {rep} has no rows")
-        with lock:
-            if rep not in by_rep:
-                by_rep[rep] = table.filter(pc.equal(table.column("rep"), rep))
-            return by_rep[rep]
+        with self._lock:
+            if rep not in self._by_rep:
+                self._by_rep[rep] = self.table.filter(pc.equal(self.table.column("rep"), rep))
+            return self._by_rep[rep]
 
-    def index(rep: int) -> Index:
-        t = rep_table(rep)
-        with lock:
-            if rep not in cache:
-                cache[rep] = Index(t, rep)
-            return cache[rep]
+    def index(self, rep: int) -> Index:
+        t = self.rep_table(rep)
+        with self._lock:
+            if rep not in self._cache:
+                self._cache[rep] = Index(t, rep)
+            return self._cache[rep]
+
+
+def add_replay_routes(app: FastAPI, current) -> None:
+    """The replay API over whatever `current()` returns (a Replay; it raises HTTPException when
+    there is none). `vz serve` has one trace for good; `vz edit` has the last run's."""
 
     @app.get("/api/meta")
     def get_meta():
-        return finite({"meta": header, "reps": rep_ids, "end": header["until"]})
+        replay = current()
+        return finite({"meta": replay.header, "reps": replay.rep_ids, "end": replay.header["until"]})
 
     @app.get("/api/state")
     def get_state(rep: int, t: float):
-        idx = index(rep)
+        idx = current().index(rep)
         snap, rows = idx.state_at(min(max(t, 0.0), idx.end))
         return {"state": snap, "rows": rows}
 
     @app.get("/api/series")
     def get_series(rep: int, t0: float, t1: float, points: int = Query(200, ge=1, le=2000)):
-        return series(rep_table(rep), rep, t0, t1, points)
+        return series(current().rep_table(rep), rep, t0, t1, points)
 
     @app.get("/api/entity/{eid}")
     def get_entity(eid: int, rep: int):
-        t = rep_table(rep)
+        t = current().rep_table(rep)
         return {"journey": entity_journey(t.filter(pc.equal(t.column("entity"), eid)), rep, eid)}
 
     @app.websocket("/ws/rows")
@@ -87,8 +93,8 @@ def create_app(table: pa.Table, static_dir: Path | None, host: str | None = None
                 text = await ws.receive_text()
                 try:
                     msg = json.loads(text)
-                    idx = await run_in_threadpool(index, int(msg["rep"]))
-                    after, count = int(msg["after_seq"]), min(max(int(msg["count"]), 1), 20000)
+                    idx = await run_in_threadpool(lambda: current().index(int(msg["rep"])))
+                    after, count = int(msg["after_seq"]), min(max(int(msg["count"]), 1), MAX_PULL)
                 except (KeyError, TypeError, ValueError, HTTPException, AttributeError) as e:
                     await ws.send_json({"error": f"bad message: {e!r}"})
                     continue
@@ -97,6 +103,19 @@ def create_app(table: pa.Table, static_dir: Path | None, host: str | None = None
         except WebSocketDisconnect:
             pass
 
+
+def allow_local_hosts(app: FastAPI, host: str | None) -> None:
+    # Only this machine's names (plus --host) may address the server, so a page on another site cannot
+    # reach it through DNS rebinding. ponytail: --host 0.0.0.0 allows any Host; list the LAN names if that matters.
+    exposed = host in ("0.0.0.0", "::")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"] if exposed else ["127.0.0.1", "localhost", *([host] if host else [])])
+
+
+def create_app(table: pa.Table, static_dir: Path | None, host: str | None = None) -> FastAPI:
+    app = FastAPI()
+    allow_local_hosts(app, host)
+    replay = Replay(table)
+    add_replay_routes(app, lambda: replay)
     if static_dir is not None:
         app.mount("/", StaticFiles(directory=static_dir, html=True))
     return app

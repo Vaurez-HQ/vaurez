@@ -1,22 +1,27 @@
 """`vz edit`: the server behind the model editor. It opens, checks, and saves one `.vz.json`
-document and never runs the code inside it."""
+document, and runs it when asked. The document's code never runs in this process: a run is a
+child process (`vz.serve.runner`)."""
 import json
 import math
 import os
 import random
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from vz import modelfile
 from vz.modelfile import ModelFileError
-from vz.serve.app import STATIC  # noqa: F401  (the CLI and the tests reach it here)
+from vz.core import trace
+from vz.serve.app import STATIC, Replay, add_replay_routes, allow_local_hosts  # noqa: F401  (STATIC: the CLI and the tests reach it here)
 
 
 def _syntax(text, mode):
@@ -130,8 +135,104 @@ def read(path: Path) -> dict:
     return modelfile.read(path)
 
 
+class Runs:
+    """The model's runs, one at a time, each a child process. Keeps the last finished run's trace
+    (in a temporary folder that goes with the server) for the replay and the report."""
+
+    def __init__(self):
+        self._dir = tempfile.TemporaryDirectory(prefix="vz-runs-")
+        self._lock = threading.Lock()
+        self._proc = None
+        self._status = {"state": "idle", "id": 0}
+        self._started = 0.0
+        self.replay = None  # Replay of the last run that finished
+        self.trace_path = None
+        self.report = None  # its HTML report, built on first ask
+
+    def status(self) -> dict:
+        with self._lock:
+            out = dict(self._status)
+        if out["state"] == "running":
+            out["elapsed"] = time.monotonic() - self._started
+        return out
+
+    def start(self, doc: dict) -> dict:
+        with self._lock:
+            if self._status["state"] == "running":
+                raise HTTPException(409, "a run is already going")
+            id = self._status["id"] + 1
+            folder = Path(self._dir.name)
+            doc_path, out_path = folder / f"{id}.vz.json", folder / f"{id}.parquet"
+            doc_path.write_text(json.dumps(doc), encoding="utf-8")
+            self._proc = subprocess.Popen([sys.executable, "-m", "vz.serve.runner", str(doc_path), str(out_path)],
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self._started = time.monotonic()
+            self._status = {"state": "running", "id": id}
+            threading.Thread(target=self._follow, args=(self._proc, id, out_path), daemon=True).start()
+        return self.status()
+
+    def cancel(self) -> dict:
+        with self._lock:
+            if self._status["state"] == "running":
+                self._status = {"state": "cancelled", "id": self._status["id"]}
+                self._proc.kill()
+        return self.status()
+
+    def close(self):
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                self._proc.kill()
+
+    def _follow(self, proc, id, out_path):
+        """Read the run's lines until it ends, then record how it ended."""
+        errors = []
+        reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)  # drained, or a chatty model blocks
+        reader.start()
+        last = {}
+        for line in proc.stdout:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(message, dict):
+                continue
+            last = message
+            if "rep" in message:
+                with self._lock:
+                    if self._status == {**self._status, "state": "running", "id": id}:
+                        self._status = {**self._status, "rep": message["rep"], "reps": message.get("reps")}
+        proc.wait()
+        reader.join(timeout=2)
+        elapsed = time.monotonic() - self._started
+        replay = None
+        if last.get("done"):
+            try:
+                replay = Replay(trace.read(out_path))
+                ended = {"state": "done", "rows": last.get("rows")}
+            except Exception as ex:  # the trace it just wrote cannot be read back
+                ended = {"state": "failed", "error": f"the run's trace could not be read: {ex}"}
+        elif "problems" in last:
+            ended = {"state": "failed", "problems": last["problems"]}
+        elif "error" in last:
+            ended = {"state": "failed", "error": last["error"], "node": last.get("node")}
+        else:  # it died without a word: a crash, or killed from outside
+            tail = "".join(errors)[-2000:].strip()
+            ended = {"state": "failed", "error": f"the run stopped with exit code {proc.returncode}" + (f":\n{tail}" if tail else "")}
+        with self._lock:
+            if self._status.get("id") != id or self._status["state"] != "running":
+                return  # cancelled meanwhile
+            if replay is not None:
+                old = self.trace_path
+                self.replay, self.trace_path, self.report = replay, out_path, None
+                if old is not None and old != out_path:
+                    old.unlink(missing_ok=True)
+            self._status = {"id": id, "elapsed": elapsed, **ended}
+
+
 def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> FastAPI:
     app = FastAPI()
+    runs = Runs()
+    app.state.runs = runs  # the CLI and the tests stop a run through this
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
@@ -142,10 +243,7 @@ def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> 
             return JSONResponse({"detail": "another origin"}, status_code=403)
         return await call_next(request)
 
-    # ponytail: --host 0.0.0.0 allows any Host, as in vz serve; list the LAN names if that matters.
-    exposed = host in ("0.0.0.0", "::")
-    app.add_middleware(TrustedHostMiddleware,
-                       allowed_hosts=["*"] if exposed else ["127.0.0.1", "localhost", *([host] if host else [])])
+    allow_local_hosts(app, host)
 
     def stamp():
         """What the file on disk is now: None when it does not exist."""
@@ -193,6 +291,42 @@ def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> 
             raise
         return {"stamp": stamp()}
 
+    @app.post("/api/run")
+    def post_run(body: Any = Body(None)):
+        if not isinstance(body, dict) or not isinstance(body.get("doc"), dict):
+            raise HTTPException(422, "expected {doc: a model document}")
+        return runs.start(body["doc"])
+
+    @app.get("/api/run")
+    def get_run():
+        return runs.status()
+
+    @app.delete("/api/run")
+    def delete_run():
+        return runs.cancel()
+
+    def last_run() -> Replay:
+        if runs.replay is None:
+            raise HTTPException(404, "no run yet")
+        return runs.replay
+
+    @app.get("/api/run/report")
+    def get_report():
+        replay = last_run()
+        if runs.report is None or runs.report[0] is not replay:
+            try:
+                from vz.report import build_report
+                runs.report = (replay, build_report(replay.table))
+            except SystemExit as ex:  # the report needs plotly, an optional extra
+                raise HTTPException(501, str(ex)) from None
+        return HTMLResponse(runs.report[1])
+
+    @app.get("/api/run/trace")
+    def get_trace():
+        last_run()
+        return FileResponse(runs.trace_path, filename=f"{path.name.removesuffix('.json').removesuffix('.vz')}.parquet")
+
+    add_replay_routes(app, last_run)
     if static_dir is not None:
         app.mount("/", StaticFiles(directory=static_dir, html=True))
     return app

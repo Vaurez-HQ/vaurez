@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { addBlock, addPool, broken, codeMentions, commit, connect, copyOf, paste, disconnect, move, newId, redo, remove, rename, setField, setTop, start, target, undo, type Doc } from './doc'
+import { addBlock, addPool, broken, codeMentions, commit, connect, copyOf, hasCode, paste, disconnect, move, newId, redo, remove, rename, setField, setTop, start, target, undo, type Doc } from './doc'
 
 const base = (): Doc => ({
   vz_model: 1,
@@ -148,4 +148,11 @@ test('copy and paste: fresh ids, the connections between the copies, the same po
   const twice = paste(d, clip, 60, 60)
   expect(twice.ids).toEqual(['pool_2', 'service_2', 'wait_2'])
   expect(paste(frozen(), copyOf(frozen(), []), 0, 0).ids).toEqual([])
+})
+
+test('hasCode: the code block or any field written as code', () => {
+  expect(hasCode(base())).toBe(true) // gate.where is code
+  expect(hasCode({ blocks: [{ id: 'a', type: 'Queue', timeout: 5 }], pools: [{ id: 'p' }] })).toBe(false)
+  expect(hasCode({ code: ['x = 1'] })).toBe(true)
+  expect(hasCode({ pools: [{ id: 'p', period: { code: 'DAY' } }] })).toBe(true)
 })

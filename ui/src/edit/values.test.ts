@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { asEntities, asNumbers, asPairs, asPoolList, asQuantities, asVars, codeLines, codeText, defaultText, defaultValue, fresh, fromQuantities, inputPorts } from './values'
+import { asEntities, asNumbers, asPairs, asPoolList, asQuantities, asVars, codeLines, codeText, defaultText, defaultValue, fresh, fromQuantities, inputPorts, toPython } from './values'
 
 test('pool lists: one id, a list, nothing; anything else is unknown', () => {
   expect(asPoolList('a')).toEqual(['a'])
@@ -61,4 +61,22 @@ test('attribute defaults: text that reads as JSON is that value, the rest is a s
 test('fresh numbers a taken name', () => {
   expect(fresh('var', [])).toBe('var')
   expect(fresh('var', ['var', 'var_2'])).toBe('var_3')
+})
+
+test('toPython spells a plain value as the Python that means the same', () => {
+  expect(toPython(undefined, 'time')).toBe('None')
+  expect(toPython(true, 'flag')).toBe('True')
+  expect(toPython(4.5, 'time')).toBe('4.5')
+  expect(toPython('fifo', 'choice')).toBe('"fifo"')
+  expect(toPython('Patient', 'entity')).toBe('Patient')
+  expect(toPython({ dist: 'tri', args: [30, 60, 120] }, 'time')).toBe('dist.tri(30, 60, 120)')
+  expect(toPython({ dist: 'empirical', args: [[1, 2]] }, 'time')).toBe('dist.empirical([1,2])')
+  expect(toPython({ rate_schedule: [[0, 0.5], [480, 0]], period: 1440 }, 'time')).toBe('dist.rate_schedule([[0,0.5],[480,0]], 1440)')
+  expect(toPython('staff', 'quantities')).toBe('model.pools["staff"]')
+  expect(toPython({ staff: 1, bays: 2 }, 'quantities')).toBe('{model.pools["staff"]: 1, model.pools["bays"]: 2}')
+  expect(toPython([{ staff: 1 }, 'bays'], 'alternatives')).toBe('[{model.pools["staff"]: 1}, model.pools["bays"]]')
+  expect(toPython(['staff'], 'pools')).toBe('[model.pools["staff"]]')
+  expect(toPython([0.5, 0.5], 'list')).toBe('[0.5, 0.5]')
+  expect(toPython([[0, 3], [480, 5]], 'schedule')).toBe('[[0, 3], [480, 5]]')
+  expect(toPython([{ dist: 'expo', args: [100] }, 10], 'failures')).toBe('(dist.expo(100), 10)')
 })

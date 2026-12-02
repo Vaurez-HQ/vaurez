@@ -318,7 +318,11 @@ def cmd_edit(args, console):
         raise SystemExit("vz edit: the UI is not built; run: npm --prefix ui ci && npm --prefix ui run build")
     if args.open:
         threading.Timer(1.0, webbrowser.open, [f"http://{args.host}:{args.port}/"]).start()
-    uvicorn.run(edit.create_app(path, edit.STATIC, args.host), host=args.host, port=args.port)
+    app = edit.create_app(path, edit.STATIC, args.host)
+    try:
+        uvicorn.run(app, host=args.host, port=args.port)
+    finally:
+        app.state.runs.close()  # a run still going must not outlive the editor
 
 
 def main(argv=None):

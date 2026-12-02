@@ -4,7 +4,7 @@ import type { Layout } from './layout'
 import { hitTest, placeDots, type Dot, type Glide } from './player'
 import type { State } from './replay'
 
-const R = 3
+const R = 5
 
 // Canvas over the flowchart. Render it as a child of <ReactFlow> so it shares the viewport transform.
 export function Dots({ positions, state, glides, onClickEntity }: { positions: Layout; state: State; glides: Glide[]; onClickEntity?: (eid: number) => void }) {
@@ -16,8 +16,8 @@ export function Dots({ positions, state, glides, onClickEntity }: { positions: L
   })
   const dots = useRef<Dot[]>([])
 
-  // Hit test in flow coordinates, about 6 screen pixels wide at any zoom.
-  const dotAt = (x: number, y: number, zoom: number) => hitTest(dots.current, x, y, 6 / zoom)
+  // Hit test in flow coordinates, about 8 screen pixels wide at any zoom.
+  const dotAt = (x: number, y: number, zoom: number) => hitTest(dots.current, x, y, 8 / zoom)
 
   // Redraw every frame so glides animate between player ticks.
   useEffect(() => {
@@ -37,9 +37,10 @@ export function Dots({ positions, state, glides, onClickEntity }: { positions: L
       dots.current = placeDots(positions, state, glides, performance.now())
       ctx.fillStyle = '#2563eb'
       ctx.beginPath()
+      const r = Math.max(R, 4 / zoom) // never under 4 screen pixels, however far the view is zoomed out
       for (const d of dots.current) {
-        ctx.moveTo(d.x + R, d.y)
-        ctx.arc(d.x, d.y, R, 0, 2 * Math.PI)
+        ctx.moveTo(d.x + r, d.y)
+        ctx.arc(d.x, d.y, r, 0, 2 * Math.PI)
       }
       ctx.fill()
     }

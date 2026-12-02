@@ -108,6 +108,11 @@ export function codeMentions(doc: Doc, id: string): boolean {
   return texts.some((t) => word.test(t))
 }
 
+// Does the document hold Python (the code block, or any field written as code)? Running it runs that code.
+export function hasCode(doc: Doc): boolean {
+  return doc.code !== undefined || [...blocks(doc), ...pools(doc)].some((item) => Object.values(item).some(isCode))
+}
+
 // An output connects to one input: connecting it again replaces the old connection.
 export function connect(doc: Doc, from: string, out: string, to: string, inp: string): Doc {
   return { ...doc, connections: [...conns(doc).filter((c) => !(c.from === from && c.out === out)), { from, out, to, in: inp }] }

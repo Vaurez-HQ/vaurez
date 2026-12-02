@@ -1,6 +1,6 @@
 # Phase 3 (visual canvas): map of the work
 
-Status: discussion draft, 2026-12-02. Nothing here is decided except where marked.
+Status: all three parts built and merged on 2026-12-02 (3a model file, 3b editor, 3c run and results). The unknowns below that were settled: 1 (Python text in fields), 2 (Custom blocks in the code block), 4 (ask before the first Run), 6 (`vz edit FILE`, with Edit, Replay, and Results tabs), 7 (a child process, progress per replication, Cancel). Still open: 3, 5, 8 to 12.
 
 Decided: a canvas model lives in its own JSON file (Harshit, 2026-12-02).
 

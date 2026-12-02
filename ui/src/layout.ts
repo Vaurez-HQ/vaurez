@@ -11,7 +11,7 @@ export interface Pt { x: number; y: number }
 export interface LayoutNode { id: string; x: number; y: number; w: number; h: number }
 export interface LayoutEdge extends Conn { points: Pt[] }
 export interface Layout { nodes: LayoutNode[]; edges: LayoutEdge[] }
-export interface Counts { contents: number; blocked: number; busy?: number; total?: number; open?: boolean }
+export interface Counts { contents: number; blocked: number; busy?: number; total?: number; failed?: number; open?: boolean }
 
 export async function layout(graph: Graph): Promise<Layout> {
   const elk = new ELK()
@@ -44,10 +44,12 @@ export function counters(state: State, graph: Graph): Record<string, Counts> {
       const mine = new Set(here)
       c.busy = 0
       c.total = 0
+      c.failed = 0
       for (const p of pools) {
         const pool = state.pools[p]
         if (!pool) continue
         c.total += pool.capacity
+        c.failed += pool.failed.length
         // A Seize sends the entity on after the grant, so its holder sits downstream: count units held, not holders here.
         if (b.type === 'Seize') c.busy += Object.keys(pool.busy).length
         else for (const e of Object.values(pool.busy)) if (mine.has(String(e))) c.busy++
