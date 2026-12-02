@@ -1,6 +1,8 @@
-"""`vz edit`: the server behind the model editor. It opens, checks, and saves one `.vz.json`
-document, and runs it when asked. The document's code never runs in this process: a run is a
+"""`vz edit`: the server behind the model editor. It serves one working folder: it lists, opens,
+checks, saves, and renames the `.vz.json` documents in it, each request naming its file, and runs
+a document when asked. The document's code never runs in this process: a run is a
 child process (`vz.serve.runner`)."""
+import itertools
 import json
 import math
 import os
@@ -135,6 +137,62 @@ def read(path: Path) -> dict:
     return modelfile.read(path)
 
 
+SUFFIX = ".vz.json"
+
+
+def inside(root: Path, file) -> Path:
+    """The path `file` names in the folder `root` (resolved), or HTTPException(400): it must end in
+    `.vz.json`, have no part starting with a dot, and, after symlinks, still be inside the folder."""
+    root = root.resolve()
+    rel = Path(file) if isinstance(file, str) and "\x00" not in file else None
+    if rel is None or rel.is_absolute() or not file.endswith(SUFFIX) or any(p.startswith(".") for p in rel.parts):
+        raise HTTPException(400, f"not a model file name in this folder: {file!r}")
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root) or not path.name.endswith(SUFFIX) or any(
+            p.startswith(".") for p in path.relative_to(root).parts):
+        raise HTTPException(400, f"not a model file name in this folder: {file!r}")
+    return path
+
+
+def files(root: Path, most=500) -> list[dict]:
+    """Every model file in the folder, newest first: dot folders and node_modules skipped."""
+    root = root.resolve()
+
+    def found():
+        for at, dirs, names in os.walk(root):  # symlinked folders are not followed
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "node_modules")
+            for n in sorted(names):
+                rel = (Path(at) / n).relative_to(root).as_posix()
+                try:
+                    path = inside(root, rel)
+                    yield {"file": rel, "name": _name(path), "modified": path.stat().st_mtime}
+                except (HTTPException, OSError):
+                    continue
+
+    # ponytail: the first 500 found, then sorted; in a huge folder a newer file deeper down can be missed.
+    return sorted(itertools.islice(found(), most), key=lambda f: -f["modified"])
+
+
+def _name(path: Path) -> str:
+    """The document's own name when the file is small and reads, else the file stem."""
+    try:
+        if path.stat().st_size < 1_000_000:
+            name = json.loads(path.read_text(encoding="utf-8")).get("name")
+            if isinstance(name, str) and name:
+                return name
+    except (OSError, ValueError, AttributeError):
+        pass
+    return path.name.removesuffix(SUFFIX)
+
+
+def _stamp(path: Path):
+    """What the file on disk is now: None when it does not exist."""
+    try:
+        return str(path.stat().st_mtime_ns)  # a string: the number is past what JavaScript keeps exactly
+    except FileNotFoundError:
+        return None
+
+
 class Runs:
     """The model's runs, one at a time, each a child process. Keeps the last finished run's trace
     (in a temporary folder that goes with the server) for the replay and the report."""
@@ -147,6 +205,7 @@ class Runs:
         self._started = 0.0
         self.replay = None  # Replay of the last run that finished
         self.trace_path = None
+        self.trace_name = "trace"  # the download name: the stem of the file the run came from
         self.report = None  # its HTML report, built on first ask
 
     def status(self) -> dict:
@@ -156,7 +215,7 @@ class Runs:
             out["elapsed"] = time.monotonic() - self._started
         return out
 
-    def start(self, doc: dict) -> dict:
+    def start(self, doc: dict, name: str = "trace") -> dict:
         with self._lock:
             if self._status["state"] == "running":
                 raise HTTPException(409, "a run is already going")
@@ -168,7 +227,7 @@ class Runs:
                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self._started = time.monotonic()
             self._status = {"state": "running", "id": id}
-            threading.Thread(target=self._follow, args=(self._proc, id, out_path), daemon=True).start()
+            threading.Thread(target=self._follow, args=(self._proc, id, out_path, name), daemon=True).start()
         return self.status()
 
     def cancel(self) -> dict:
@@ -183,7 +242,7 @@ class Runs:
             if self._proc is not None and self._proc.poll() is None:
                 self._proc.kill()
 
-    def _follow(self, proc, id, out_path):
+    def _follow(self, proc, id, out_path, name):
         """Read the run's lines until it ends, then record how it ended."""
         errors = []
         reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)  # drained, or a chatty model blocks
@@ -223,20 +282,22 @@ class Runs:
                 return  # cancelled meanwhile
             if replay is not None:
                 old = self.trace_path
-                self.replay, self.trace_path, self.report = replay, out_path, None
+                self.replay, self.trace_path, self.trace_name, self.report = replay, out_path, name, None
                 if old is not None and old != out_path:
                     old.unlink(missing_ok=True)
             self._status = {"id": id, "elapsed": elapsed, **ended}
 
 
-def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> FastAPI:
+def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> FastAPI:
+    """The editor's server on the working folder `root`."""
+    root = root.resolve()
     app = FastAPI()
     runs = Runs()
     app.state.runs = runs  # the CLI and the tests stop a run through this
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
-        # A page from another site must not read or overwrite the model. Browsers send Origin on
+        # A page from another site must not read or overwrite a model. Browsers send Origin on
         # every cross-site write, and "null" from a sandboxed page.
         origin = request.headers.get("origin")
         if origin is not None and urlparse(origin).netloc != request.headers.get("host"):
@@ -245,22 +306,36 @@ def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> 
 
     allow_local_hosts(app, host)
 
-    def stamp():
-        """What the file on disk is now: None when it does not exist."""
+    def write(path: Path, text: str):
+        """Written whole beside the target, then renamed over it: a crash leaves the old file or the new one."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
         try:
-            return str(path.stat().st_mtime_ns)  # a string: the number is past what JavaScript keeps exactly
-        except FileNotFoundError:
-            return None
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    @app.get("/api/files")
+    def get_files():
+        return {"root": str(root), "files": files(root)}
 
     @app.get("/api/model")
-    def get_model():
-        at = stamp()
+    def get_model(file: str):
+        path = inside(root, file)
+        at = _stamp(path)
         try:
             doc = read(path)
         except ModelFileError as ex:
             raise HTTPException(422, str(ex)) from None
-        return {"path": str(path), "name": path.name, "doc": doc, "stamp": at,
-                "catalog": modelfile.describe(), **check(doc)}
+        return {"path": str(path), "file": path.relative_to(root).as_posix(), "name": path.name, "doc": doc,
+                "stamp": at, "catalog": modelfile.describe(), **check(doc)}
+
+    @app.get("/api/stamp")
+    def get_stamp(file: str):
+        return {"stamp": _stamp(inside(root, file))}
 
     @app.post("/api/check")
     def post_check(doc: Any = Body(None)):
@@ -271,31 +346,43 @@ def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> 
         return preview(value)
 
     @app.put("/api/model")
-    def put_model(body: Any = Body(None)):
+    def put_model(file: str, body: Any = Body(None)):
+        path = inside(root, file)
         if not isinstance(body, dict) or not isinstance(body.get("doc"), dict):
             raise HTTPException(422, "expected {doc: a model document, stamp}")
         try:
             text = dumps(body["doc"])
         except ValueError as ex:
             raise HTTPException(422, f"not a JSON document: {ex}") from None
-        if not body.get("force") and stamp() != body.get("stamp"):
+        # ponytail: check then write, so a file made in between can be overwritten; os.link for a no-clobber create if that matters
+        if body.get("create"):
+            if path.exists():
+                raise HTTPException(409, f"{file} already exists")
+        elif not body.get("force") and _stamp(path) != body.get("stamp"):
             raise HTTPException(409, f"{path.name} changed on disk since it was opened")
-        # Written whole beside the target, then renamed over it: a crash leaves the old file or the new one.
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(text)
-            os.replace(tmp, path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
-        return {"stamp": stamp()}
+        write(path, text)
+        return {"stamp": _stamp(path)}
+
+    @app.post("/api/rename")
+    def post_rename(body: Any = Body(None)):
+        if not isinstance(body, dict) or not isinstance(body.get("from"), str) or not isinstance(body.get("to"), str):
+            raise HTTPException(422, "expected {from: a file, to: a file}")
+        old, new = inside(root, body["from"]), inside(root, body["to"])
+        if not old.exists():
+            raise HTTPException(404, f"{body['from']} does not exist")
+        if new.exists():
+            raise HTTPException(409, f"{body['to']} already exists")
+        new.parent.mkdir(parents=True, exist_ok=True)
+        old.rename(new)  # ponytail: as in save, a file made at `to` in between is replaced
+        return {"file": new.relative_to(root).as_posix(), "stamp": _stamp(new)}
 
     @app.post("/api/run")
     def post_run(body: Any = Body(None)):
         if not isinstance(body, dict) or not isinstance(body.get("doc"), dict):
             raise HTTPException(422, "expected {doc: a model document}")
-        return runs.start(body["doc"])
+        file = body.get("file")  # optional: names the trace download
+        name = Path(file).name.removesuffix(SUFFIX) if isinstance(file, str) else ""
+        return runs.start(body["doc"], name or "trace")
 
     @app.get("/api/run")
     def get_run():
@@ -324,7 +411,7 @@ def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> 
     @app.get("/api/run/trace")
     def get_trace():
         last_run()
-        return FileResponse(runs.trace_path, filename=f"{path.name.removesuffix('.json').removesuffix('.vz')}.parquet")
+        return FileResponse(runs.trace_path, filename=f"{runs.trace_name}.parquet")
 
     add_replay_routes(app, last_run)
     if static_dir is not None:

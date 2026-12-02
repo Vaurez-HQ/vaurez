@@ -68,6 +68,14 @@ def test_describe_covers_the_catalog():
     assert d["dists"]["tri"] == ["low", "mode", "high"] and d["dists"]["empirical"] == ["values"]
 
 
+def test_about_covers_the_catalog():
+    about = describe()["about"]
+    assert list(about) == list(CATALOG)
+    for name, a in about.items():
+        assert a["group"] in {"Flow", "Resources", "Batching", "Control", "Custom"}, name
+        assert a["text"] and "\n" not in a["text"], name
+
+
 def test_pool_positions():
     doc = mm1(pools=[{"id": "staff", "capacity": 2, "x": 40, "y": -12.5}])
     assert problems(doc) == []

@@ -89,14 +89,14 @@ function Screen({ opened }: { opened: Opened }) {
 
   const save = useCallback((force = false) => {
     if (!doc) return
-    saveModel(doc, stamp, force).then(
+    saveModel(opened.file, doc, stamp, force).then(
       (r) => { setSaved(doc); setStamp(r.stamp); setNotice(null) },
       (e: Error & { status?: number }) => setNotice({ text: `Not saved: ${e.message}`, stale: e.status === 409 }),
     )
-  }, [doc, stamp])
+  }, [doc, stamp, opened.file])
   const reload = () => {
     if (dirty && !confirm('Drop your unsaved edits and load the file from disk?')) return
-    openModel().then(load, (e: Error) => setNotice({ text: e.message }))
+    openModel(opened.file).then(load, (e: Error) => setNotice({ text: e.message }))
   }
 
   useEffect(() => {
@@ -156,7 +156,7 @@ function Screen({ opened }: { opened: Opened }) {
       if (!confirm('This model holds Python code. Running the model runs that code on this computer.\n\nRun it?')) return
       sessionStorage.setItem(trusted, 'yes')
     }
-    startRun(doc).then((status) => { started.current = doc; setRun(status) }, (e: Error) => setNotice({ text: `Could not run: ${e.message}` }))
+    startRun(doc, opened.file).then((status) => { started.current = doc; setRun(status) }, (e: Error) => setNotice({ text: `Could not run: ${e.message}` }))
   }
   const failed = run.state === 'failed' && hidden !== run.id
   const stale = tab !== 'edit' && ranDoc !== null && ranDoc !== doc

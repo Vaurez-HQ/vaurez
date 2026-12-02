@@ -21,7 +21,7 @@ def doc(**top):
 
 @pytest.fixture
 def client(tmp_path):
-    app = create_app(tmp_path / "m.vz.json", None)
+    app = create_app(tmp_path, None)
     yield TestClient(app, base_url=URL)
     app.state.runs.close()
 
@@ -38,7 +38,7 @@ def finish(client, timeout=30):
 
 
 def run(client, d):
-    r = client.post("/api/run", json={"doc": d})
+    r = client.post("/api/run", json={"doc": d, "file": "sub/m.vz.json"})  # the file names the trace download
     assert r.status_code == 200 and r.json()["state"] == "running"
     return finish(client)
 

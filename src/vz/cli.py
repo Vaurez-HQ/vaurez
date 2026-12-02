@@ -6,6 +6,7 @@ import runpy
 import threading
 import webbrowser
 from collections import Counter
+from urllib.parse import quote
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -308,17 +309,26 @@ def cmd_edit(args, console):
     except ImportError:
         raise SystemExit('vz edit needs the serve extra: pip install "vz[serve]"') from None
     path = Path(args.model).resolve()
-    if not path.parent.is_dir():
-        raise SystemExit(f"vz edit: no such folder: {path.parent}")
-    try:
-        edit.read(path)  # refuse now what the editor could only throw away
-    except SimError as ex:
-        raise SystemExit(f"vz edit: {ex}") from None
+    if path.is_dir():  # a folder: the start screen
+        root, file = path, None
+    else:  # a file: its folder, opened on the file
+        root, file = path.parent, path.name
+        if not root.is_dir():
+            raise SystemExit(f"vz edit: no such folder: {root}")
+        try:
+            edit.inside(root, file)
+        except edit.HTTPException:
+            raise SystemExit(f"vz edit: a model file name ends in {edit.SUFFIX} and does not start with a dot: {path.name}") from None
+        try:
+            edit.read(path)  # refuse now what the editor could only throw away
+        except SimError as ex:
+            raise SystemExit(f"vz edit: {ex}") from None
     if not (edit.STATIC / "index.html").exists():
         raise SystemExit("vz edit: the UI is not built; run: npm --prefix ui ci && npm --prefix ui run build")
     if args.open:
-        threading.Timer(1.0, webbrowser.open, [f"http://{args.host}:{args.port}/"]).start()
-    app = edit.create_app(path, edit.STATIC, args.host)
+        url = f"http://{args.host}:{args.port}/" + (f"?file={quote(file)}" if file else "")
+        threading.Timer(1.0, webbrowser.open, [url]).start()
+    app = edit.create_app(root, edit.STATIC, args.host)
     try:
         uvicorn.run(app, host=args.host, port=args.port)
     finally:
@@ -371,8 +381,9 @@ def main(argv=None):
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--open", action="store_true", help="open the UI in a browser")
-    ed = sub.add_parser("edit", help="open the model editor on a .vz.json file (made on first save if missing)")
-    ed.add_argument("model", help=".vz.json model file")
+    ed = sub.add_parser("edit", help="open the model editor on a folder of .vz.json files, or on one file")
+    ed.add_argument("model", nargs="?", default=".",
+                    help="a folder (default: this one), or a .vz.json file to open (made on first save if missing)")
     ed.add_argument("--port", type=int, default=8766)
     ed.add_argument("--host", default="127.0.0.1")
     ed.add_argument("--open", action="store_true", help="open the editor in a browser")
