@@ -1,8 +1,10 @@
 """A model as a JSON document: the catalog of block fields, a static check against it, and the
 loader that builds the same Model the Python API builds."""
+import copy
 import inspect
 import json
 import keyword
+import math
 import traceback
 from collections import namedtuple
 from pathlib import Path
@@ -90,7 +92,8 @@ _Ctx = namedtuple("_Ctx", "name options pools entities")
 
 
 def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    """A finite number, not a bool (an int is always finite; isfinite would overflow on a huge one)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and (isinstance(v, int) or math.isfinite(v))
 
 
 def _int(v) -> bool:
@@ -100,6 +103,10 @@ def _int(v) -> bool:
 def _pairs(v, second) -> bool:
     return isinstance(v, list) and all(
         isinstance(p, list) and len(p) == 2 and _num(p[0]) and second(p[1]) for p in v)
+
+
+def _plain(v) -> bool:
+    return v is None or isinstance(v, (str, bool)) or _num(v)
 
 
 def _first(messages):
@@ -112,12 +119,24 @@ def _time(v, ctx):
     if isinstance(v, dict) and "dist" in v:
         if set(v) != {"dist", "args"} or not isinstance(v["args"], list):
             return 'a distribution is {"dist": name, "args": [...]}'
-        return None if v["dist"] in DISTS else f"unknown distribution {v['dist']!r}; must be one of {list(DISTS)}"
+        if v["dist"] not in DISTS:
+            return f"unknown distribution {v['dist']!r}; must be one of {list(DISTS)}"
+        return _dist_args(v["dist"], v["args"])
     if isinstance(v, dict) and "rate_schedule" in v:
         ok = (set(v) <= {"rate_schedule", "period"} and _pairs(v["rate_schedule"], _num)
               and (v.get("period") is None or _num(v["period"])))
         return None if ok else 'a rate schedule is {"rate_schedule": [[t, rate], ...], "period": number}'
     return 'must be a number >= 0, {"dist": name, "args": [...]}, or {"rate_schedule": [[t, rate], ...]}'
+
+
+def _dist_args(name, args):
+    if name == "empirical":
+        ok = len(args) == 1 and isinstance(args[0], list) and args[0] and all(map(_num, args[0]))
+        return None if ok else "empirical takes one argument: a non-empty list of numbers"
+    want = list(inspect.signature(getattr(dist, name)).parameters)
+    if len(args) != len(want) or not all(map(_num, args)):
+        return f"{name} takes {len(want)} number{'s' * (len(want) > 1)}: {', '.join(want)}"
+    return None
 
 
 def _pool(v, ctx):
@@ -145,7 +164,7 @@ def _alternatives(v, ctx):
 def _choice(v, ctx):
     if ctx.name == "on_full" and isinstance(v, dict) and set(v) == {"port"}:
         port = v["port"]  # the block and the port are resolved at build, not here
-        ok = isinstance(port, str) and all(port.partition(".")[::2])
+        ok = isinstance(port, str) and port.count(".") == 1 and all(port.partition(".")[::2])
         return None if ok else 'port must be "block_id.port_name"'
     if ctx.name == "release" and isinstance(v, list):
         return _pools(v, ctx)
@@ -166,7 +185,6 @@ _CHECKS = {
     "choice": _choice,
     "string": lambda v, ctx: None if isinstance(v, str) else "must be a string",
     "list": lambda v, ctx: None if isinstance(v, list) and all(map(_num, v)) else "must be a list of numbers",
-    "pool": _pool,
     "pools": _pools,
     "quantities": _quantities,
     "alternatives": _alternatives,
@@ -217,8 +235,8 @@ def problems(doc) -> list:
         labelled = []
         for i, item in objects(key):
             id = item.get("id")
-            if not isinstance(id, str) or not id:
-                add(f"{key}[{i}].id", "id must be a non-empty string")
+            if not isinstance(id, str) or not id.isidentifier() or keyword.iskeyword(id):
+                add(f"{key}[{i}].id", f"id must be a Python identifier, got {id!r}")
                 labelled.append((f"{key}[{i}]", item))
                 continue
             if id in taken:
@@ -269,8 +287,14 @@ def problems(doc) -> list:
     for key, value in run.items():
         if key not in _RUN:
             add(f"run.{key}", f"unknown key; allowed: {', '.join(_RUN)}")
-        elif not (_int if key == "replications" else _num)(value):
-            add(f"run.{key}", "must be an int" if key == "replications" else "must be a number")
+        elif key == "replications" and not (_int(value) and value >= 1):
+            add(f"run.{key}", "must be an int >= 1")
+        elif key == "until" and not (_num(value) and value > 0):
+            add(f"run.{key}", "must be a number > 0")
+        elif key == "warmup" and not (_num(value) and value >= 0):
+            add(f"run.{key}", "must be a number >= 0")
+        elif key == "warmup" and _num(run.get("until")) and value >= run["until"]:
+            add(f"run.{key}", "must be less than until")
 
     entity_names = set()
     for where, item in named("entities", ("name", "attrs"), str.isidentifier):
@@ -283,6 +307,8 @@ def problems(doc) -> list:
             add(f"{where}.attrs", "must be an object of attribute name: default")
         elif taken_names := sorted(a for a in attrs if a in _ENTITY_NAMES or a.startswith("_")):
             add(f"{where}.attrs", f"{', '.join(taken_names)}: the engine uses these names on an entity")
+        elif not all(_plain(d) or isinstance(d, list) and all(map(_plain, d)) for d in attrs.values()):
+            add(f"{where}.attrs", "a default must be a number, string, true, false, null, or a list of those")
     for where, item in named("vars", ("name", "initial"), bool):
         if "initial" in item and not _num(item["initial"]):
             add(f"{where}.initial", "must be a number")
@@ -318,7 +344,9 @@ def problems(doc) -> list:
     return out
 
 
-_BUILD_ERRORS = (ValueError, TypeError, SimError)
+# ponytail: catches every Exception and SystemExit; a document's own BaseException subclass would
+# still escape. Catch BaseException and re-raise KeyboardInterrupt if that ever matters.
+_BUILD_ERRORS = (Exception, SystemExit)
 
 
 def _time_value(v):
@@ -333,7 +361,7 @@ def _code_value(text, where, ns):
     """The value of one field's Python expression; a callable made by this document keeps its text."""
     try:
         result = eval(compile(text, f"<{where}>", "eval"), ns)
-    except Exception as ex:
+    except _BUILD_ERRORS as ex:
         raise ValueError(f"{type(ex).__name__}: {ex}") from None
     # Only an object this document made (its module is the namespace's), so a shared vz or library
     # object never carries one document's text into another model's header.
@@ -375,8 +403,6 @@ def resolve(value, field, ns, where="code"):
     if kind == "pools" or (kind == "choice" and isinstance(value, list)):
         # one id or a list; always a list, since Wait's signal_on takes only a list
         return [pool(p) for p in (value if isinstance(value, list) else [value])]
-    if kind == "pool":
-        return pool(value)
     if kind == "quantities":
         return quantities(value)
     if kind == "alternatives":
@@ -393,9 +419,13 @@ def build(doc: dict) -> Model:
     found = problems(doc)
     if found:
         raise ModelFileError(found)
+    doc = copy.deepcopy(doc)  # an entity attr default is the document's own list; a run must not change it
 
     def fail(where, ex):
-        found.append({"where": where, "message": str(ex).removeprefix(f"{where}: ")})
+        message = str(ex).removeprefix(f"{where}: ")
+        if not isinstance(ex, (ValueError, TypeError, SimError)):  # unexpected: say what it was
+            message = f"{type(ex).__name__}: {message}"
+        found.append({"where": where, "message": message})
 
     model = Model(seed=doc.get("seed", 0))
     model.run_defaults = dict(doc.get("run", {}))
@@ -405,19 +435,24 @@ def build(doc: dict) -> Model:
         except _BUILD_ERRORS as ex:
             fail(f"vars.{v['name']}", ex)
     name = doc.get("name", "model")
-    ns = {"__name__": name, **_PROVIDED, "model": model}  # fresh per build: two builds share nothing
-    ns.update((e["name"], type(e["name"], (Entity,), {a: traced(d) for a, d in e.get("attrs", {}).items()}))
-              for e in doc.get("entities", []))
+    # fresh per build: two builds share nothing. `__name__` is the module of what the code defines;
+    # the angle brackets keep it from matching a real module's (the vz_source gate keys on it).
+    ns = {"__name__": f"<vz model {name}>", **_PROVIDED, "model": model}
+    declared = {e["name"]: type(e["name"], (Entity,), {a: traced(d) for a, d in e.get("attrs", {}).items()})
+                for e in doc.get("entities", [])}
+    ns.update(declared)
     if "code" in doc:
         filename = f"<{name}.code>"
         try:
             exec(compile(doc["code"], filename, "exec"), ns)
-        except Exception as ex:
+        except _BUILD_ERRORS as ex:
             lines = [ex.lineno] if isinstance(ex, SyntaxError) else [
                 f.lineno for f in traceback.extract_tb(ex.__traceback__) if f.filename == filename]
             where = f"code: line {lines[-1]}" if lines and lines[-1] else "code"  # compile refused a NUL
             message = ex.msg if isinstance(ex, SyntaxError) else ex
             found.append({"where": where, "message": f"{type(ex).__name__}: {message}"})
+        found += [{"where": f"entities.{n}", "message": f"the code block redefines entity type {n!r}"}
+                  for n, cls in declared.items() if ns.get(n) is not cls]
         if found:
             raise ModelFileError(found)  # every field may depend on the code block: stop here
 
@@ -487,12 +522,26 @@ def build(doc: dict) -> Model:
     return model
 
 
+def _unique(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} is not a JSON number")
+
+
 def load(path) -> Model:
     """Read a `.vz.json` file and build it. A file that cannot be read, is not JSON, or is not
     an object is one problem whose `where` is the path."""
     try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as ex:
+        doc = json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=_unique,
+                         parse_constant=_no_constant)
+    except (OSError, ValueError, RecursionError) as ex:
         raise ModelFileError([{"where": str(path), "message": f"cannot read a model: {ex}"}]) from None
     if not isinstance(doc, dict):
         raise ModelFileError([{"where": str(path), "message": "a model file must hold a JSON object"}])

@@ -76,3 +76,28 @@ def test_an_entity_class_from_the_code_block():
 @pytest.mark.parametrize("name", ["class", "model", "dist", "Entity", "Queue", "ResourcePool", "__builtins__"])
 def test_an_entity_type_may_not_shadow_a_code_name(name):
     assert [p["where"] for p in problems(mm1(entities=[{"name": name}]))] == [f"entities.{name}.name"]
+
+def test_code_may_not_redefine_a_declared_entity_type():
+    doc = mm1(code="class Job(Entity):\n    pass\n", entities=[{"name": "Job"}])
+    with pytest.raises(ModelFileError) as e:
+        build(doc)
+    assert [p["where"] for p in e.value.problems] == ["entities.Job"]
+
+@pytest.mark.parametrize("where, change", [
+    ("code: line 2", lambda d: d.update(code="X = 1\nexit()\n")),
+    ("queue.accept", lambda d: d["blocks"][1].update(accept={"code": "exit(3)"}))])
+def test_system_exit_from_document_code_is_a_problem(where, change):
+    doc = mm1(); change(doc)
+    with pytest.raises(ModelFileError) as e:
+        build(doc)
+    assert [p["where"] for p in e.value.problems] == [where] and "SystemExit" in e.value.problems[0]["message"]
+
+def test_a_document_named_after_a_module_does_not_tag_its_functions():
+    import json
+    doc = mm1(name="json", code="import json\n")
+    doc["blocks"][1]["accept"] = {"code": "json.dumps"}
+    try:
+        build(doc)
+        assert not hasattr(json.dumps, "vz_source")
+    finally:
+        vars(json.dumps).pop("vz_source", None)

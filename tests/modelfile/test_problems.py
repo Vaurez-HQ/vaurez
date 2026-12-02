@@ -262,3 +262,63 @@ def test_model_file_error_lists_every_problem():
     e = ModelFileError([{"where": "queue.discipline", "message": "bad"}, {"where": "", "message": "worse"}])
     assert isinstance(e, SimError) and len(e.problems) == 2
     assert str(e) == "queue.discipline: bad\n: worse"
+
+
+@pytest.mark.parametrize("value", [
+    {"dist": "expo", "args": ["10"]}, {"dist": "expo", "args": [True]}, {"dist": "expo", "args": []},
+    {"dist": "uniform", "args": [1]}, {"dist": "tri", "args": [1, 2, 3, 4]}, {"dist": "expo", "args": [[1]]},
+    {"dist": "empirical", "args": [1, 2]}, {"dist": "empirical", "args": [[]]},
+    {"dist": "empirical", "args": [[1, "2"]]}, {"dist": "empirical", "args": [[1], [2]]}])
+def test_dist_args_are_checked(value):
+    assert bad(lambda d: d["blocks"][2].update(delay=value)) == {"server.delay"}
+
+def test_good_dist_args():
+    def change(d):
+        d["blocks"][2]["delay"] = {"dist": "tri", "args": [1, 2.5, 4]}
+        d["blocks"][0]["interarrival"] = {"dist": "empirical", "args": [[1, 2, 2.5]]}
+    assert bad(change) == set()
+
+@pytest.mark.parametrize("run, where", [
+    ({"until": 0}, "run.until"), ({"until": -5}, "run.until"), ({"until": float("inf")}, "run.until"),
+    ({"warmup": -1}, "run.warmup"), ({"warmup": float("nan")}, "run.warmup"),
+    ({"until": 100, "warmup": 100}, "run.warmup"), ({"until": 100, "warmup": 150}, "run.warmup"),
+    ({"replications": 0}, "run.replications"), ({"replications": -2}, "run.replications")])
+def test_run_values_are_range_checked(run, where):
+    assert bad(lambda d: d.update(run=run)) == {where}
+
+def test_run_values_in_range():
+    assert bad(lambda d: d.update(run={"until": 100, "warmup": 99.5, "replications": 1})) == set()
+    assert bad(lambda d: d.update(run={"warmup": 5000})) == set()  # only checked against an until in the file
+
+@pytest.mark.parametrize("x", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_numbers_are_refused(x):
+    def change(d):
+        d["blocks"][2].update(delay=x, capacity=x, x=x, y=x)
+        d["vars"] = [{"name": "v", "initial": x}]
+    assert bad(change) == {"server.delay", "server.capacity", "server.x", "server.y", "vars.v.initial"}
+
+def test_a_huge_int_is_not_a_crash():
+    assert bad(lambda d: d["blocks"][2].update(capacity=10 ** 400)) == set()
+
+@pytest.mark.parametrize("id", ["my block", "a.b", "1st", "class", "None", "x-ray"])
+def test_ids_must_be_identifiers(id):
+    def change(d):
+        d["blocks"][3]["id"] = id
+        d["connections"][2]["to"] = id
+        d["pools"] = [{"id": id + "_pool" if id.isidentifier() else id}]
+    found = bad(change)
+    assert "blocks[3].id" in found
+    if not id.isidentifier():
+        assert "pools[0].id" in found
+
+def test_a_port_has_exactly_one_dot():
+    assert bad(lambda d: d["blocks"][1].update(on_full={"port": "a.b.c"})) == {"queue.on_full"}
+
+@pytest.mark.parametrize("default", [{"code": "0"}, {"dist": "expo", "args": [1]}, {}, [1, {"a": 1}], [[1]],
+                                     float("nan")])
+def test_attr_defaults_are_plain_values(default):
+    assert bad(lambda d: d.update(entities=[{"name": "Box", "attrs": {"tag": default}}])) == {"entities.Box.attrs"}
+
+def test_attr_defaults_may_be_scalars_or_lists_of_them():
+    attrs = {"a": 1, "b": 2.5, "c": "x", "d": True, "e": None, "f": [], "g": [1, "x", None, False]}
+    assert bad(lambda d: d.update(entities=[{"name": "Box", "attrs": attrs}])) == set()

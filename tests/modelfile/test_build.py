@@ -1,3 +1,4 @@
+import copy, json
 import pytest
 from mf import mm1, rows
 from vz.modelfile import ModelFileError, build, load
@@ -78,3 +79,44 @@ def test_an_empty_pools_list_is_the_constructors_call():
     with pytest.raises(ModelFileError) as e:
         build(doc)
     assert [p["where"] for p in e.value.problems] == ["server"]
+
+
+def test_a_run_does_not_change_the_document():
+    doc = mm1(entities=[{"name": "Job", "attrs": {"tags": []}}])
+    doc["blocks"][0]["entity"] = "Job"
+    doc["blocks"][1]["on_enter"] = {"code": "lambda e, b: e.tags.append(1)"}
+    before = copy.deepcopy(doc)
+    first = rows(build(doc), 20, reps=1)
+    assert doc == before
+    assert rows(build(doc), 20, reps=1) == first
+
+def test_a_deeply_nested_file_is_a_problem_at_the_path(tmp_path):
+    p = tmp_path / "m.vz.json"; p.write_text("[" * 100000 + "]" * 100000)
+    with pytest.raises(ModelFileError) as e:
+        load(p)
+    assert [q["where"] for q in e.value.problems] == [str(p)]
+
+def test_a_duplicate_key_is_refused(tmp_path):
+    p = tmp_path / "m.vz.json"; p.write_text('{"vz_model": 1, "seed": 1, "seed": 2}')
+    with pytest.raises(ModelFileError) as e:
+        load(p)
+    assert [q["where"] for q in e.value.problems] == [str(p)] and "seed" in e.value.problems[0]["message"]
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_non_standard_numbers_are_refused(tmp_path, constant):
+    p = tmp_path / "m.vz.json"; p.write_text(json.dumps(mm1()).replace('"seed": 1', f'"seed": 1, "x": {constant}'))
+    with pytest.raises(ModelFileError) as e:
+        load(p)
+    assert [q["where"] for q in e.value.problems] == [str(p)] and constant in e.value.problems[0]["message"]
+
+def test_a_file_with_a_bom_loads(tmp_path):
+    p = tmp_path / "m.vz.json"; p.write_bytes(b"\xef\xbb\xbf" + json.dumps(mm1()).encode())
+    assert rows(load(p), 20, reps=1) == rows(build(mm1()), 20, reps=1)
+
+def test_any_constructor_exception_is_reported_with_its_type():
+    doc = mm1(code="class Odd:\n    def __ge__(self, other):\n        raise LookupError('odd')\n")
+    doc["blocks"][2]["capacity"] = {"code": "Odd()"}
+    with pytest.raises(ModelFileError) as e:
+        build(doc)
+    assert [q["where"] for q in e.value.problems] == ["server"]
+    assert "LookupError" in e.value.problems[0]["message"]
