@@ -86,7 +86,7 @@ def test_missing_vz_model():
 def test_unknown_top_level_key():
     assert bad(lambda d: d.update(colour="red")) == {"colour"}
 
-@pytest.mark.parametrize("key, value", [("name", 5), ("seed", "one"), ("seed", True), ("code", ["x = 1"]),
+@pytest.mark.parametrize("key, value", [("name", 5), ("seed", "one"), ("seed", True), ("code", [1]),
                                         ("run", [1000]), ("pools", "doctors"),
                                         ("connections", 3), ("entities", "Patient"), ("vars", {"on_hand": 1})])
 def test_top_level_value_of_the_wrong_type(key, value):
@@ -182,7 +182,7 @@ def test_a_pool_is_not_a_block_type():
     assert bad(lambda d: d["blocks"][1].update(type="ResourcePool")) == {"queue.type"}
 
 def test_unknown_pool_key():
-    assert bad(lambda d: d.update(pools=[{"id": "doctors", "x": 3, "size": 2}])) == {"doctors.x", "doctors.size"}
+    assert bad(lambda d: d.update(pools=[{"id": "doctors", "z": 3, "size": 2}])) == {"doctors.z", "doctors.size"}
 
 def test_resources_names_a_missing_pool():
     def change(d):

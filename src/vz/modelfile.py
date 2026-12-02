@@ -77,7 +77,7 @@ def _defaults(cls) -> dict:
 
 _CLASSES = {**{name: getattr(blocks, name) for name in blocks.__all__}, "ResourcePool": ResourcePool}
 _DEFAULTS = {name: _defaults(cls) for name, cls in _CLASSES.items()}
-_TOP = ("vz_model", "name", "seed", "run", "entities", "vars", "code", "pools", "blocks", "connections")
+_TOP = ("vz_model", "name", "notes", "seed", "run", "entities", "vars", "code", "pools", "blocks", "connections")
 _RUN = ("until", "warmup", "replications")
 # Names the engine sets or reads on an entity, which a traced attr would shadow: the class's own,
 # plus what Entity.__init__, Model.new_entity, and Batch set on instances.
@@ -109,6 +109,15 @@ def _plain(v) -> bool:
     return v is None or isinstance(v, (str, bool)) or _num(v)
 
 
+def _lines(v) -> bool:
+    return isinstance(v, str) or isinstance(v, list) and all(isinstance(line, str) for line in v)
+
+
+def code_text(code) -> str:
+    """The model's code as one text: it is a string, or a list of lines (easier to read and diff in a file)."""
+    return code if isinstance(code, str) else "\n".join(code)
+
+
 def _first(messages):
     return next((m for m in messages if m), None)
 
@@ -137,6 +146,16 @@ def _dist_args(name, args):
     if len(args) != len(want) or not all(map(_num, args)):
         return f"{name} takes {len(want)} number{'s' * (len(want) > 1)}: {', '.join(want)}"
     return None
+
+
+def sampler(value):
+    """The distribution a `{"dist": name, "args": [...]}` value names. ValueError, with the check's
+    message, for anything else (a number, a rate schedule, a malformed value)."""
+    if not (isinstance(value, dict) and "dist" in value):
+        raise ValueError('not a distribution: expected {"dist": name, "args": [...]}')
+    if message := _time(value, None):
+        raise ValueError(message)
+    return _time_value(value)
 
 
 def _pool(v, ctx):
@@ -257,8 +276,8 @@ def problems(doc) -> list:
                 # the only key of a quantities object; name the pool something else or use a code field.
                 if not isinstance(value["code"], str):
                     add(f"{label}.{key}", "code must be a string of Python")
-            elif value is None and defaults[key] is None:
-                pass  # null says the Python default
+            elif value is None and (defaults[key] is None or (type_name, key) == ("Custom", "process")):
+                pass  # null says the Python default; a Custom block with only `start` has no process
             else:
                 field = catalog[key]
                 message = _CHECKS[field.kind](value, _Ctx(key, field.options, pool_ids, entity_names))
@@ -276,7 +295,8 @@ def problems(doc) -> list:
         if key not in _TOP:
             add(str(key), f"unknown key; allowed: {', '.join(_TOP)}")
     for key, ok, want in (("name", lambda v: isinstance(v, str), "a string"), ("seed", _int, "an int"),
-                          ("code", lambda v: isinstance(v, str), "a string of Python")):
+                          ("notes", lambda v: isinstance(v, str), "a string"),
+                          ("code", _lines, "a string of Python, or a list of lines")):
         if key in doc and not ok(doc[key]):
             add(key, f"must be {want}")
 
@@ -319,13 +339,14 @@ def problems(doc) -> list:
     block_items = ids("blocks", taken)
     block_ids = {item["id"] for label, item in block_items if label == item.get("id")}
     for label, item in pools:
-        fields(label, item, "ResourcePool", ("id",))
+        fields(label, item, "ResourcePool", ("id", "x", "y"))
     for label, item in block_items:
         if not isinstance(item.get("type"), str) or item["type"] not in CATALOG or item["type"] == "ResourcePool":
             add(f"{label}.type", f"unknown block type {item.get('type')!r}")
         else:
             fields(label, item, item["type"], ("id", "type", "x", "y"))
-        for key in ("x", "y"):
+    for label, item in pools + block_items:
+        for key in ("x", "y"):  # canvas positions: the editor's, never the engine's
             if key in item and not _num(item[key]):
                 add(f"{label}.{key}", "must be a number")
 
@@ -444,7 +465,7 @@ def build(doc: dict) -> Model:
     if "code" in doc:
         filename = f"<{name}.code>"
         try:
-            exec(compile(doc["code"], filename, "exec"), ns)
+            exec(compile(code_text(doc["code"]), filename, "exec"), ns)
         except _BUILD_ERRORS as ex:
             lines = [ex.lineno] if isinstance(ex, SyntaxError) else [
                 f.lineno for f in traceback.extract_tb(ex.__traceback__) if f.filename == filename]
@@ -478,7 +499,7 @@ def build(doc: dict) -> Model:
                 fail(item["id"], ex)
 
     for item in doc.get("pools", []):
-        make(item, "ResourcePool", ("id",))
+        make(item, "ResourcePool", ("id", "x", "y"))
     for item in doc.get("blocks", []):
         make(item, item["type"], ("id", "type", "x", "y"))
 
@@ -535,9 +556,9 @@ def _no_constant(name):
     raise ValueError(f"{name} is not a JSON number")
 
 
-def load(path) -> Model:
-    """Read a `.vz.json` file and build it. A file that cannot be read, is not JSON, or is not
-    an object is one problem whose `where` is the path."""
+def read(path) -> dict:
+    """The document in a `.vz.json` file, not checked. A file that cannot be read, is not JSON, or
+    is not an object is one problem whose `where` is the path."""
     try:
         doc = json.loads(Path(path).read_text(encoding="utf-8-sig"), object_pairs_hook=_unique,
                          parse_constant=_no_constant)
@@ -545,4 +566,64 @@ def load(path) -> Model:
         raise ModelFileError([{"where": str(path), "message": f"cannot read a model: {ex}"}]) from None
     if not isinstance(doc, dict):
         raise ModelFileError([{"where": str(path), "message": "a model file must hold a JSON object"}])
-    return build(doc)
+    return doc
+
+
+def load(path) -> Model:
+    """Read a `.vz.json` file and build it."""
+    return build(read(path))
+
+
+_TIMEOUT_OUT = ("Queue", "Seize", "Service", "Wait")
+_MAX_PORTS = 1000  # ponytail: a count past this shows no ports; nothing real has a thousand outputs
+
+
+def ports(item) -> tuple:
+    """A block item's (input names, output names) from its settings alone, as the built block would
+    name them. Never raises: an item that is not a known block has no ports, and so does a count
+    that is not a plain number (code, or a wrong type), since only a build can know it."""
+    kind = item.get("type") if isinstance(item, dict) else None
+    if not isinstance(kind, str) or kind not in CATALOG or kind == "ResourcePool":
+        return [], []
+
+    def count(key, default):
+        n = item.get(key, default)
+        return n if _int(n) and 0 <= n <= _MAX_PORTS else 0
+
+    if kind == "Custom":
+        return tuple([single] if n == 1 else [f"{prefix}{i}" for i in range(n)]
+                     for single, prefix, n in (("inp", "in", count("inputs", 1)), ("out", "out", count("outputs", 1))))
+    if kind == "SelectOutput":
+        probs = item.get("probs")
+        n = len(probs) if isinstance(probs, list) else count("n", 0)
+        return ["inp"], [f"out{i}" for i in range(min(n, _MAX_PORTS))]
+    outs = [] if kind == "Sink" else ["out"]
+    if kind in _TIMEOUT_OUT and item.get("timeout") is not None:
+        outs.append("timeout_out")  # ponytail: a timeout given as code that evaluates to None still shows the port
+    if kind == "Split":
+        outs.append("clones_out")
+    return ([] if kind == "Source" else ["inp"]), outs
+
+
+def _json_default(default):
+    if default is inspect.Parameter.empty:
+        return None
+    if isinstance(default, float) and not math.isfinite(default):
+        return "inf" if default > 0 else "-inf"
+    return default.__name__ if isinstance(default, type) else default
+
+
+def describe() -> dict:
+    """The catalog as JSON, for the editor: per type its fields in panel order (the type's own, then
+    the ones every block shares) with kind, options, default, and whether required or shared; and
+    each distribution's parameter names."""
+    return {
+        "types": {
+            name: sorted(({"name": key, "kind": field.kind, "options": list(field.options),
+                           "default": _json_default(_DEFAULTS[name][key]),
+                           "required": _DEFAULTS[name][key] is inspect.Parameter.empty,
+                           "shared": name != "ResourcePool" and key in _BLOCK}
+                          for key, field in fields.items()), key=lambda f: f["shared"])
+            for name, fields in CATALOG.items()},
+        "dists": {name: list(inspect.signature(getattr(dist, name)).parameters) for name in DISTS},
+    }

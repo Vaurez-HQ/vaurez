@@ -1,0 +1,186 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
+import { layout } from '../layout'
+import { checkModel, openModel, saveModel, type Check, type Opened } from './api'
+import { Canvas, DRAG_TYPE } from './Canvas'
+import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { Panel } from './Panel'
+
+// What a new block starts with, so it is valid the moment it lands: the fields its type cannot do without.
+const STARTS: Record<string, Record<string, unknown>> = {
+  Source: { interarrival: 1 },
+  Delay: { delay: 1 },
+  SelectOutput: { probs: [0.5, 0.5] },
+  Custom: { process: null },
+}
+const POOL = 'Pool'
+
+// A file with no positions gets the replay's automatic layout; pools go in a row under the blocks.
+async function placed(doc: Doc): Promise<Doc> {
+  const bs = blocks(doc)
+  const loose = (i: { x?: unknown; y?: unknown }) => typeof i.x !== 'number' || typeof i.y !== 'number'
+  const to: Record<string, { x: number; y: number }> = {}
+  let floor = Math.max(0, ...bs.filter((b) => !loose(b)).map((b) => b.y! + 120))
+  if (bs.some(loose)) {
+    const ids = new Set(bs.map((b) => b.id))
+    const l = await layout({ blocks: bs as any, connections: conns(doc).filter((c) => ids.has(c.from) && ids.has(c.to)) })
+    for (const n of l.nodes) {
+      to[n.id] = { x: n.x, y: n.y }
+      floor = Math.max(floor, n.y + 120)
+    }
+  }
+  pools(doc).forEach((p, i) => { if (loose(p)) to[p.id] = { x: i * 190, y: floor } })
+  return Object.keys(to).length ? move(doc, to) : doc
+}
+
+export function Editor({ opened }: { opened: Opened }) {
+  const why = broken(opened.doc)
+  if (why) {
+    return (
+      <div className="err">
+        {opened.name}: {why}. The editor cannot show this file; fix it in a text editor.
+        <ul>{opened.problems.map((p, i) => <li key={i}>{p.where}: {p.message}</li>)}</ul>
+      </div>
+    )
+  }
+  return <ReactFlowProvider><Screen opened={opened} /></ReactFlowProvider>
+}
+
+function Screen({ opened }: { opened: Opened }) {
+  const flow = useReactFlow()
+  const [h, setH] = useState<History | null>(null)
+  const [saved, setSaved] = useState<Doc | null>(null) // the document as it is on disk
+  const [stamp, setStamp] = useState(opened.stamp)
+  const [check, setCheck] = useState<Check>({ problems: opened.problems, ports: opened.ports })
+  const [picked, setPicked] = useState<string[]>([]) // the nodes selected on the canvas
+  const selected = picked.length === 1 ? picked[0] : null // the one the panel shows
+  const pick = useCallback((ids: string[]) => setPicked((cur) => (cur.length === ids.length && cur.every((id) => ids.includes(id)) ? cur : ids)), [])
+  const setSelected = useCallback((id: string | null) => pick(id === null ? [] : [id]), [pick])
+  // ponytail: copies live in this tab only; the system clipboard is the upgrade for pasting between windows
+  const clip = useRef<{ clip: Clip; times: number } | null>(null)
+  const [notice, setNotice] = useState<{ text: string; stale?: boolean } | null>(null)
+  const canvas = useRef<HTMLDivElement>(null)
+
+  const load = useCallback((o: Opened) => {
+    placed(o.doc).catch(() => o.doc).then((doc) => {
+      setH(start(doc)); setSaved(doc); setStamp(o.stamp); setSelected(null); setNotice(null)
+    })
+  }, [])
+  useEffect(() => load(opened), [opened, load])
+
+  const doc = h?.doc
+  const dirty = doc !== saved
+  const change = useCallback((next: Doc) => setH((cur) => cur && commit(cur, next)), [])
+
+  // Check after every edit, a moment after the last one. An answer to an older document is dropped.
+  useEffect(() => {
+    if (!doc) return
+    let live = true
+    const timer = setTimeout(() => checkModel(doc).then((c) => { if (live) setCheck(c) }, () => {}), 150)
+    return () => { live = false; clearTimeout(timer) }
+  }, [doc])
+
+  const save = useCallback((force = false) => {
+    if (!doc) return
+    saveModel(doc, stamp, force).then(
+      (r) => { setSaved(doc); setStamp(r.stamp); setNotice(null) },
+      (e: Error & { status?: number }) => setNotice({ text: `Not saved: ${e.message}`, stale: e.status === 409 }),
+    )
+  }, [doc, stamp])
+  const reload = () => {
+    if (dirty && !confirm('Drop your unsaved edits and load the file from disk?')) return
+    openModel().then(load, (e: Error) => setNotice({ text: e.message }))
+  }
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return
+      const k = e.key.toLowerCase()
+      if (k === 's') { e.preventDefault(); save() }
+      // in a text box, undo belongs to the text being typed
+      if ((e.target as HTMLElement).closest?.('input, textarea, select')) return
+      if (k === 'z') { e.preventDefault(); setH((cur) => cur && (e.shiftKey ? redo(cur) : undo(cur))) }
+      if (k === 'y') { e.preventDefault(); setH((cur) => cur && redo(cur)) }
+      if (!doc) return
+      if ((k === 'c' || k === 'd') && picked.length) clip.current = { clip: copyOf(doc, picked), times: 0 }
+      if ((k === 'v' || k === 'd') && clip.current) {
+        e.preventDefault() // also keeps Ctrl+D from bookmarking the page
+        const step = 30 * ++clip.current.times // each paste lands a step further, so copies do not stack
+        const pasted = paste(doc, clip.current.clip, step, step)
+        change(pasted.doc)
+        pick(pasted.ids)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [save, doc, picked, change, pick])
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+
+  if (!h || !doc) return <div>loading</div>
+
+  const add = (type: string, x: number, y: number) => {
+    const next = type === POOL ? addPool(doc, x, y) : addBlock(doc, type, x, y, STARTS[type])
+    change(next)
+    setSelected((type === POOL ? pools(next) : blocks(next)).at(-1)!.id)
+  }
+  const addAtMiddle = (type: string) => {
+    const box = canvas.current!.getBoundingClientRect()
+    const at = flow.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    const n = blocks(doc).length + pools(doc).length // a small step each time, so clicks do not stack
+    add(type, at.x - 80 + (n % 5) * 24, at.y - 28 + (n % 5) * 24)
+  }
+  const goTo = (where: string) => {
+    const t = target(doc, where)
+    const c = t.edge !== undefined ? conns(doc)[t.edge] : undefined
+    setSelected(t.node ?? (typeof c?.from === 'string' ? c.from : null))
+  }
+
+  return (
+    <div className="app">
+      <div className="bar">
+        <b>{opened.name}</b>
+        <span className={dirty ? 'dirty' : 'muted'}>{dirty ? 'unsaved edits' : 'saved'}</span>
+        <button onClick={() => save()} disabled={!dirty && stamp !== null}>Save</button>
+        <button onClick={() => setH(undo(h))} disabled={!h.past.length}>Undo</button>
+        <button onClick={() => setH(redo(h))} disabled={!h.future.length}>Redo</button>
+        <span className="muted">{check.problems.length ? `${check.problems.length} problem${check.problems.length > 1 ? 's' : ''}` : 'no problems'}</span>
+      </div>
+      {notice && (
+        <div className="err">
+          {notice.text}
+          {notice.stale && <><button onClick={() => save(true)}>Overwrite</button><button onClick={reload}>Load the file from disk</button></>}
+          <button onClick={() => setNotice(null)}>Dismiss</button>
+        </div>
+      )}
+      <div className="main">
+        <div className="palette">
+          {[...Object.keys(opened.catalog.types).filter((t) => t !== 'ResourcePool'), POOL].map((type) => (
+            <div key={type} className={`chip${type === POOL ? ' pool' : ''}`} draggable title="drag onto the canvas, or click"
+              onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, type); e.dataTransfer.effectAllowed = 'copy' }} onClick={() => addAtMiddle(type)}>
+              {type}
+            </div>
+          ))}
+        </div>
+        <div className="chart" ref={canvas}>
+          <Canvas
+            doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
+            onMove={(to) => change(move(doc, to))}
+            onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
+            onRemove={(nodes, edges) => change(remove(disconnect(doc, edges), nodes))}
+          />
+        </div>
+        <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />
+      </div>
+      {check.problems.length > 0 && (
+        <div className="problems">
+          {check.problems.map((p, i) => <div key={i} onClick={() => goTo(p.where)}><b>{p.where}</b> {p.message}</div>)}
+        </div>
+      )}
+    </div>
+  )
+}
