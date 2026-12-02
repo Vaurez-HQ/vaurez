@@ -1,7 +1,9 @@
 """`vz edit`: the server behind the model editor. It opens, checks, and saves one `.vz.json`
 document and never runs the code inside it."""
 import json
+import math
 import os
+import random
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -43,7 +45,9 @@ def check(doc) -> dict:
         value = doc.get(key)
         return [i for i in value if isinstance(i, dict)] if isinstance(value, list) else []
 
-    if isinstance(doc.get("code"), str) and (bad := _syntax(doc["code"], "exec")):
+    code = doc.get("code")
+    if (isinstance(code, str) or isinstance(code, list) and all(isinstance(line, str) for line in code)) and (
+            bad := _syntax(modelfile.code_text(code), "exec")):
         add(f"code: line {bad[0]}" if bad[0] else "code", bad[1])
     ports = {}
     for is_block, item in [(False, i) for i in items("pools")] + [(True, i) for i in items("blocks")]:
@@ -98,6 +102,26 @@ def dumps(doc: dict) -> str:
     return "{\n" + ",\n".join(parts) + "\n}\n" if parts else "{}\n"
 
 
+def preview(value, n=2000, bins=24) -> dict:
+    """The shape of a distribution, sampled from the engine's own: `bins` counts between `lo` and
+    `hi` (the 99th percentile, so a long tail does not flatten the rest), and the mean. Or
+    {"error": why} when the value is not a distribution or the distribution refuses its parameters."""
+    try:
+        d = modelfile.sampler(value)
+        rng = random.Random(0)
+        xs = sorted(float(d.sample(rng)) for _ in range(n))
+        if not all(map(math.isfinite, xs)):
+            raise ValueError("samples are not finite")
+    except Exception as ex:  # whatever the distribution raises on bad parameters (expo(0) divides by zero)
+        return {"error": str(ex) if isinstance(ex, ValueError) else f"{type(ex).__name__}: {ex}"}
+    lo, hi = xs[0], xs[int(0.99 * (n - 1))]
+    counts = [0] * bins
+    for x in xs:
+        if x <= hi:
+            counts[min(int((x - lo) / (hi - lo) * bins), bins - 1) if hi > lo else 0] += 1
+    return {"bins": counts, "lo": lo, "hi": hi, "mean": sum(xs) / n}
+
+
 def read(path: Path) -> dict:
     """The document at `path`, or a new empty model if nothing is there yet."""
     if not path.exists():
@@ -143,6 +167,10 @@ def create_app(path: Path, static_dir: Path | None, host: str | None = None) -> 
     @app.post("/api/check")
     def post_check(doc: Any = Body(None)):
         return check(doc)
+
+    @app.post("/api/preview")
+    def post_preview(value: Any = Body(None)):
+        return preview(value)
 
     @app.put("/api/model")
     def put_model(body: Any = Body(None)):

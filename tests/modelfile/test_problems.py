@@ -86,7 +86,7 @@ def test_missing_vz_model():
 def test_unknown_top_level_key():
     assert bad(lambda d: d.update(colour="red")) == {"colour"}
 
-@pytest.mark.parametrize("key, value", [("name", 5), ("seed", "one"), ("seed", True), ("code", ["x = 1"]),
+@pytest.mark.parametrize("key, value", [("name", 5), ("seed", "one"), ("seed", True), ("code", [1]),
                                         ("run", [1000]), ("pools", "doctors"),
                                         ("connections", 3), ("entities", "Patient"), ("vars", {"on_hand": 1})])
 def test_top_level_value_of_the_wrong_type(key, value):

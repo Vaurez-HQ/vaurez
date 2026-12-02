@@ -77,7 +77,7 @@ def _defaults(cls) -> dict:
 
 _CLASSES = {**{name: getattr(blocks, name) for name in blocks.__all__}, "ResourcePool": ResourcePool}
 _DEFAULTS = {name: _defaults(cls) for name, cls in _CLASSES.items()}
-_TOP = ("vz_model", "name", "seed", "run", "entities", "vars", "code", "pools", "blocks", "connections")
+_TOP = ("vz_model", "name", "notes", "seed", "run", "entities", "vars", "code", "pools", "blocks", "connections")
 _RUN = ("until", "warmup", "replications")
 # Names the engine sets or reads on an entity, which a traced attr would shadow: the class's own,
 # plus what Entity.__init__, Model.new_entity, and Batch set on instances.
@@ -109,6 +109,15 @@ def _plain(v) -> bool:
     return v is None or isinstance(v, (str, bool)) or _num(v)
 
 
+def _lines(v) -> bool:
+    return isinstance(v, str) or isinstance(v, list) and all(isinstance(line, str) for line in v)
+
+
+def code_text(code) -> str:
+    """The model's code as one text: it is a string, or a list of lines (easier to read and diff in a file)."""
+    return code if isinstance(code, str) else "\n".join(code)
+
+
 def _first(messages):
     return next((m for m in messages if m), None)
 
@@ -137,6 +146,16 @@ def _dist_args(name, args):
     if len(args) != len(want) or not all(map(_num, args)):
         return f"{name} takes {len(want)} number{'s' * (len(want) > 1)}: {', '.join(want)}"
     return None
+
+
+def sampler(value):
+    """The distribution a `{"dist": name, "args": [...]}` value names. ValueError, with the check's
+    message, for anything else (a number, a rate schedule, a malformed value)."""
+    if not (isinstance(value, dict) and "dist" in value):
+        raise ValueError('not a distribution: expected {"dist": name, "args": [...]}')
+    if message := _time(value, None):
+        raise ValueError(message)
+    return _time_value(value)
 
 
 def _pool(v, ctx):
@@ -257,8 +276,8 @@ def problems(doc) -> list:
                 # the only key of a quantities object; name the pool something else or use a code field.
                 if not isinstance(value["code"], str):
                     add(f"{label}.{key}", "code must be a string of Python")
-            elif value is None and defaults[key] is None:
-                pass  # null says the Python default
+            elif value is None and (defaults[key] is None or (type_name, key) == ("Custom", "process")):
+                pass  # null says the Python default; a Custom block with only `start` has no process
             else:
                 field = catalog[key]
                 message = _CHECKS[field.kind](value, _Ctx(key, field.options, pool_ids, entity_names))
@@ -276,7 +295,8 @@ def problems(doc) -> list:
         if key not in _TOP:
             add(str(key), f"unknown key; allowed: {', '.join(_TOP)}")
     for key, ok, want in (("name", lambda v: isinstance(v, str), "a string"), ("seed", _int, "an int"),
-                          ("code", lambda v: isinstance(v, str), "a string of Python")):
+                          ("notes", lambda v: isinstance(v, str), "a string"),
+                          ("code", _lines, "a string of Python, or a list of lines")):
         if key in doc and not ok(doc[key]):
             add(key, f"must be {want}")
 
@@ -445,7 +465,7 @@ def build(doc: dict) -> Model:
     if "code" in doc:
         filename = f"<{name}.code>"
         try:
-            exec(compile(doc["code"], filename, "exec"), ns)
+            exec(compile(code_text(doc["code"]), filename, "exec"), ns)
         except _BUILD_ERRORS as ex:
             lines = [ex.lineno] if isinstance(ex, SyntaxError) else [
                 f.lineno for f in traceback.extract_tb(ex.__traceback__) if f.filename == filename]

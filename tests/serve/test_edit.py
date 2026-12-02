@@ -196,3 +196,24 @@ def test_the_file_text_is_one_object_per_line():
     for path in ROOT.glob("examples/**/*.vz.json"):
         d = json.loads(path.read_text())
         assert json.loads(dumps(d)) == d
+
+
+def test_preview_samples_the_engines_distribution(tmp_path):
+    from vz.serve.edit import preview
+    p = preview({"dist": "tri", "args": [10, 20, 40]})
+    assert len(p["bins"]) == 24 and 1900 <= sum(p["bins"]) <= 2000 and p["lo"] >= 10 and p["hi"] <= 40
+    assert 22 < p["mean"] < 24.7  # (10 + 20 + 40) / 3
+    assert p == preview({"dist": "tri", "args": [10, 20, 40]})  # a fixed seed: the picture does not flicker
+    assert preview({"dist": "const", "args": [5]})["bins"][0] == 2000
+    assert preview({"dist": "empirical", "args": [[1, 2, 2]]})["mean"] > 1.5
+    for bad in (5, None, "x", {"dist": "expo", "args": [0]}, {"dist": "uniform", "args": [1]},
+                {"rate_schedule": [[0, 1]]}, {"dist": "normal", "args": [1e308, 1e308]}):
+        assert set(preview(bad)) == {"error"} and preview(bad)["error"], bad
+    r = client(tmp_path / "x.vz.json").post("/api/preview", json={"dist": "expo", "args": [3]})
+    assert r.status_code == 200 and 2.7 < r.json()["mean"] < 3.3
+
+
+def test_check_reads_code_as_lines():
+    assert wheres(doc(code=["a = 1", "def f(:", "b = 2"])) == {"code: line 2"}
+    assert wheres(doc(code=["a = 1", 2])) == {"code"}
+    assert wheres(doc(code=["a = 1", "b = 2"], notes="hello")) == set()
