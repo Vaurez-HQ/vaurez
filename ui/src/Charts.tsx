@@ -5,7 +5,7 @@ import { getSeries } from './api'
 import { caption, charts, liveValues, upToLive, type Chart } from './charts.ts'
 import type { State } from './replay'
 
-const COLORS = ['#2563eb', '#94a3b8']
+const COLORS = ['#0e7a62', '#9ca4b0'] // --accent and --ink-4 of index.css
 
 function Plot({ g, t, end, state }: { g: Chart; t: number; end: number; state: State | null }) {
   const host = useRef<HTMLDivElement>(null)
@@ -16,11 +16,12 @@ function Plot({ g, t, end, state }: { g: Chart; t: number; end: number; state: S
     const u = new uPlot(
       {
         width: el.clientWidth || 360,
-        height: 84,
+        height: 96,
         legend: { show: false },
         cursor: { show: false },
         scales: { x: { time: false, range: () => [0, end] } },
-        axes: [{ size: 22, font: '10px system-ui' }, { size: 30, font: '10px system-ui' }], // small axes, so the line gets the height
+        // small axes, so the line gets the height
+        axes: [{ size: 28 }, { size: 34 }].map((a) => ({ ...a, font: '10px system-ui', stroke: '#6b7482', grid: { stroke: '#e9ecf1', width: 1 }, ticks: { stroke: '#e1e4ea', width: 1 } })),
         series: [{}, ...g.labels.map((label, i) => ({ label, stroke: COLORS[i % COLORS.length], width: 1.5 }))],
         hooks: {
           // Playhead cursor line.
@@ -28,7 +29,7 @@ function Plot({ g, t, end, state }: { g: Chart; t: number; end: number; state: S
             const x = Math.round(u.valToPos(cur.current, 'x', true))
             const { top, height } = u.bbox
             u.ctx.save()
-            u.ctx.strokeStyle = '#111'
+            u.ctx.strokeStyle = '#161a21'
             u.ctx.beginPath()
             u.ctx.moveTo(x, top)
             u.ctx.lineTo(x, top + height)

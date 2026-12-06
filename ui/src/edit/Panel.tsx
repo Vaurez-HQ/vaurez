@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Icon, TypeIcon } from '../look'
 import type { Catalog, Check } from './api'
 import { codeMentions, find, isPool, rename, setField, setTop, target, type Doc } from './doc'
 import { Field } from './Fields'
@@ -11,7 +12,7 @@ interface Props { doc: Doc; check: Check; catalog: Catalog; selected: string | n
 
 export function Panel(props: Props) {
   const item = props.selected === null ? undefined : find(props.doc, props.selected)
-  return <div className="panel">{item ? <ItemPanel {...props} id={item.id} /> : <ModelPanel {...props} />}</div>
+  return <aside className="panel">{item ? <ItemPanel {...props} id={item.id} /> : <ModelPanel {...props} />}</aside>
 }
 
 function ItemPanel({ doc, check, catalog, id, onChange, onSelect }: Props & { id: string }) {
@@ -48,7 +49,13 @@ function ItemPanel({ doc, check, catalog, id, onChange, onSelect }: Props & { id
   const shared = fields.filter((f) => f.shared)
   return (
     <>
-      <h3>{pool ? 'Pool' : type || 'Block'}</h3>
+      <div className="panel-head">
+        <TypeIcon type={pool ? 'Pool' : type} />
+        <div>
+          <h3>{pool ? 'Pool' : type || 'Block'}</h3>
+          {catalog.about[type]?.text && <div className="muted small">{catalog.about[type].text}</div>}
+        </div>
+      </div>
       <div className="field">
         <div className="field-name"><span>id</span></div>
         <Text mono value={id} onCommit={setId} />
@@ -79,7 +86,13 @@ function ModelPanel({ doc, check, onChange }: Props) {
   const [vars, entities, code] = [asVars(doc.vars), asEntities(doc.entities), codeText(doc.code)]
   return (
     <>
-      <h3>Model</h3>
+      <div className="panel-head">
+        <span className="tile f-other"><Icon name="model" /></span>
+        <div>
+          <h3>Model</h3>
+          <div className="muted small">Settings for the whole model. Pick a block to edit it.</div>
+        </div>
+      </div>
       <div className="field">
         <div className="field-name"><span>name</span></div>
         <Text value={typeof doc.name === 'string' ? doc.name : ''} parse={(s) => s.trim() || undefined} onCommit={(v) => onChange(setTop(doc, 'name', v))} />

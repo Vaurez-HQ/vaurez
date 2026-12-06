@@ -35,7 +35,7 @@ export function Dots({ positions, state, glides, onClickEntity }: { positions: L
       ctx.clearRect(-tx / zoom, -ty / zoom, width / zoom, height / zoom)
       // ponytail: placeDots runs every frame and scans lay.edges per glide (O(glides x edges)); index edges by from/to, or recompute only on state change, if frames drop on big models
       dots.current = placeDots(positions, state, glides, performance.now())
-      ctx.fillStyle = '#2563eb'
+      ctx.fillStyle = '#0e7a62' // --accent of index.css
       ctx.beginPath()
       const r = Math.max(R, 4 / zoom) // never under 4 screen pixels, however far the view is zoomed out
       for (const d of dots.current) {

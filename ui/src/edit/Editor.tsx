@@ -2,6 +2,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type Reac
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import App from '../App'
 import { layout } from '../layout'
+import { Icon } from '../look'
 import { cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Canvas } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
@@ -54,6 +55,8 @@ const SHORTCUTS = [
   ['?', 'this list'],
   ['Escape', 'close a menu or this list'],
 ]
+
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
 
 // The document the screen shows now, for the crash screen's download.
 let current: { name: string; doc: Doc } | null = null
@@ -265,7 +268,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (!doc) return
     placed(doc, true).then((next) => {
       change(next)
-      setTimeout(() => void flow.fitView({ maxZoom: 1, padding: 0.15 }), 50) // once React Flow has the new places
+      setTimeout(() => void flow.fitView({ maxZoom: 1, padding: '8%' }), 50) // once React Flow has the new places
     }, (e: Error) => setNotice({ text: `Tidy layout failed: ${e.message}` }))
   }
 
@@ -318,7 +321,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     return () => clearTimeout(timer)
   }, [run])
 
-  if (!h || !doc) return <div>loading</div>
+  if (!h || !doc) return <div className="loading">Loading the model</div>
+  const problemCount = check.problems.length
 
   const go = () => {
     // Running a model runs its Python. Asked once per file in this tab.
@@ -373,7 +377,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
 
   return (
     <div className="app">
-      <div className="bar">
+      <header className="bar">
+        <span className="brand" aria-hidden="true">vz</span>
         <details className="menu" ref={menu} onClick={(e) => { if ((e.target as HTMLElement).closest('.items')) menu.current!.open = false }}>
           <summary>File</summary>
           <div className="items">
@@ -387,36 +392,39 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
               : <><a href="/api/run/trace" download>Download trace</a><a href={`/api/run/report?run=${shown}`} download={`${opened.name.replace(/\.vz\.json$/, '')}-report.html`}>Download report</a></>}
           </div>
         </details>
-        <b title={opened.path}>{opened.name}</b>
+        <span className="doc">
+          <span className="doc-name" title={opened.path}>{opened.name}</span>
+          {tab === 'edit' && <span className={`state ${dirty ? 'dirty' : 'muted'}`}>{dirty ? 'unsaved edits' : 'saved'}</span>}
+        </span>
+        <span className="sep" />
         <span className="tabs">
           <button className={tab === 'edit' ? 'on' : ''} onClick={() => setTab('edit')}>Edit</button>
           <button className={tab === 'replay' ? 'on' : ''} disabled={shown === null} title={shown === null ? 'run the model first' : undefined} onClick={() => setTab('replay')}>Replay</button>
           <button className={tab === 'results' ? 'on' : ''} disabled={shown === null} title={shown === null ? 'run the model first' : undefined} onClick={() => setTab('results')}>Results</button>
         </span>
-        {tab === 'edit' && (
-          <>
-            <span className={dirty ? 'dirty' : 'muted'}>{dirty ? 'unsaved edits' : 'saved'}</span>
-            <button onClick={() => save()} disabled={!dirty && stamp !== null}>Save</button>
-            <label title="save 1 s after each edit"><input type="checkbox" checked={auto}
-              onChange={(e) => { const on = e.target.checked; savePrefs({ ...loadPrefs(), autosave: on }); setAuto(on) }} /> Auto save</label>
-            <button onClick={() => setH(undo(h))} disabled={!h.past.length}>Undo</button>
-            <button onClick={() => setH(redo(h))} disabled={!h.future.length}>Redo</button>
-            <span className="muted">{check.problems.length ? `${check.problems.length} problem${check.problems.length > 1 ? 's' : ''}` : 'no problems'}</span>
-          </>
-        )}
-        {stale && <span className="dirty">the model has changed since this run</span>}
+        {stale && <span className="dirty small">the model has changed since this run</span>}
         {tab === 'results' && <a href="/api/run/trace">Download the trace</a>}
         <span className="grow" />
-        <button title="keyboard shortcuts (?)" onClick={() => setHelp(true)}>?</button>
+        {tab === 'edit' && (
+          <>
+            <button className="icon ghost" aria-label="Undo" title="Undo (Ctrl+Z)" onClick={() => setH(undo(h))} disabled={!h.past.length}><Icon name="undo" /></button>
+            <button className="icon ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" onClick={() => setH(redo(h))} disabled={!h.future.length}><Icon name="redo" /></button>
+            <label className="switch" title="save 1 s after each edit"><input type="checkbox" checked={auto}
+              onChange={(e) => { const on = e.target.checked; savePrefs({ ...loadPrefs(), autosave: on }); setAuto(on) }} /> Auto save</label>
+            <button title="Save (Ctrl+S)" onClick={() => save()} disabled={!dirty && stamp !== null}>Save</button>
+            <span className="sep" />
+          </>
+        )}
+        <button className="icon ghost" title="keyboard shortcuts (?)" onClick={() => setHelp(true)}>?</button>
         {run.state === 'running'
           ? (
             <>
-              <span className="muted">Running{run.reps ? `: run ${(run.rep ?? 0) + 1} of ${run.reps}` : ''}, {Math.floor(run.elapsed ?? 0)} s</span>
+              <span className="running">Running{run.reps ? `: run ${(run.rep ?? 0) + 1} of ${run.reps}` : ''}, {Math.floor(run.elapsed ?? 0)} s</span>
               <button onClick={() => cancelRun().then(setRun, () => {})}>Cancel</button>
             </>
           )
-          : <button className="run" onClick={go} disabled={check.problems.length > 0} title={check.problems.length ? 'fix the problems first' : 'run the model on the screen'}>Run</button>}
-      </div>
+          : <button className="run" onClick={go} disabled={problemCount > 0} title={problemCount ? 'fix the problems first' : 'run the model on the screen'}><Icon name="play" />Run</button>}
+      </header>
       {notice && (
         <div className="err">
           {notice.text}
@@ -454,10 +462,20 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
         </div>
         <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />
       </div>
-      {tab === 'edit' && check.problems.length > 0 && (
+      {tab === 'edit' && problemCount > 0 && (
         <div className="problems">
           {check.problems.map((p, i) => <div key={i} onClick={() => goTo(p.where)}><b>{p.where}</b> {p.message}</div>)}
         </div>
+      )}
+      {tab === 'edit' && (
+        <footer className="status">
+          <span className={problemCount ? 'bad' : 'ok'}><Icon name={problemCount ? 'alert' : 'check'} />{problemCount ? count(problemCount, 'problem') : 'no problems'}</span>
+          <span>{count(blocks(doc).length, 'block')}</span>
+          <span>{count(pools(doc).length, 'pool')}</span>
+          <span>{count(conns(doc).length, 'connection')}</span>
+          <span className="grow" />
+          <span className="path mono" title={opened.path}>{opened.path}</span>
+        </footer>
       )}
       {/* Keyed by the run, so a new run starts the replay and the report afresh. The replay gets its
           own React Flow store: inside the editor's it would share nodes with the canvas. */}
@@ -470,11 +488,11 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             <h3>Keyboard shortcuts</h3>
             <table>
               <tbody>
-                {SHORTCUTS.map(([keys, what]) => <tr key={keys}><td><kbd>{keys}</kbd></td><td>{what}</td></tr>)}
+                {SHORTCUTS.map(([keys, what]) => <tr key={keys}><td>{keys.split(', ').map((k) => <kbd key={k}>{k}</kbd>)}</td><td>{what}</td></tr>)}
               </tbody>
             </table>
             <p className="muted">Ctrl is Cmd on a Mac. Only Ctrl+S works while typing in a box.</p>
-            <button onClick={() => setHelp(false)}>Close</button>
+            <button className="primary" onClick={() => setHelp(false)}>Close</button>
           </div>
         </div>
       )}

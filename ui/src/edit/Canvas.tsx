@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type DragEvent } from 'react'
-import { Background, Controls, MarkerType, ReactFlow, useEdgesState, useNodesInitialized, useNodesState, useReactFlow, type Connection, type Edge, type Node } from '@xyflow/react'
+import { Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, useNodesInitialized, useNodesState, useReactFlow, type Connection, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { Check } from './api'
 import { blocks, conns, pools, target, type Doc } from './doc'
@@ -46,7 +46,7 @@ function toEdges(doc: Doc, check: Check, prev: Edge[]): Edge[] {
     let id = `${c.from}.${c.out}`
     if (seen.has(id)) id += `#${i}` // an output connected twice is a problem, but both lines still show
     seen.add(id)
-    const color = wrong.has(i) ? '#dc2626' : '#556'
+    const color = wrong.has(i) ? '#c93a3a' : '#8a93a3' // --danger and the edge grey of index.css
     return {
       ...old.get(id), id, source: c.from, sourceHandle: c.out, target: c.to, targetHandle: c.in, data: { index: i },
       markerEnd: { type: MarkerType.ArrowClosed, color }, style: { stroke: color, strokeWidth: 1.5 },
@@ -93,7 +93,7 @@ export function Canvas({ doc, check, picked, onPick, onAdd, onMove, onConnect, o
   useEffect(() => {
     if (!measured || fitted.current) return
     fitted.current = true
-    void flow.fitView({ maxZoom: 1, padding: 0.15 })
+    void flow.fitView({ maxZoom: 1, padding: '8%' })
   }, [measured, flow])
 
   // stable, or React Flow reports the selection again on every render
@@ -129,14 +129,20 @@ export function Canvas({ doc, check, picked, onPick, onAdd, onMove, onConnect, o
         onPaneContextMenu={(e) => menu(e)}
         deleteKeyCode={['Backspace', 'Delete']} minZoom={0.1}
       >
-        <Background />
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} color="#d3d8e0" />
         <Controls showInteractive={false} />
+        {!empty && <MiniMap pannable zoomable style={{ width: 150, height: 96 }} nodeColor="#c3c9d3" nodeStrokeWidth={0} nodeBorderRadius={6} maskColor="rgb(243 244 247 / 0.7)" />}
       </ReactFlow>
       {empty && (
         <div className="empty">
-          <p>Drag a block from the left onto the canvas.</p>
-          <p>Connect ports: drag from an output on the right of a block to an input on the left of another.</p>
-          <p>Press Run when the model has no problems.</p>
+          <div className="empty-card">
+            <h3>An empty model</h3>
+            <ol>
+              <li>Drag a block from the left onto the canvas.</li>
+              <li>Connect ports: drag from an output on the right of a block to an input on the left of another.</li>
+              <li>Press Run when the model has no problems.</li>
+            </ol>
+          </div>
         </div>
       )}
     </div>

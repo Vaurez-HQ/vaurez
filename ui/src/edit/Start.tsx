@@ -1,3 +1,4 @@
+import { Icon } from '../look'
 import { openModel, saveModel, type Files } from './api'
 import { fileName, load } from './prefs'
 
@@ -26,31 +27,39 @@ export async function makeNew(): Promise<string | null> {
   }
 }
 
-const when = (seconds: number) => new Date(seconds * 1000).toLocaleString()
+const when = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 export function Start({ files }: { files: Files }) {
   const known = new Map(files.files.map((f) => [f.file, f]))
   const recent = load().recent.filter((r) => r.root === files.root && known.has(r.file)).map((r) => known.get(r.file)!)
-  const table = (list: Files['files']) => (
-    <table className="files">
-      <tbody>
-        {list.map((f) => (
-          <tr key={f.file}>
-            <td><a href={fileUrl(f.file)}>{f.name}</a></td>
-            <td className="muted">{f.file}</td>
-            <td className="muted">{when(f.modified)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+  const folder = files.root.split(/[\\/]/).filter(Boolean).pop() ?? files.root
+  const list = (items: Files['files']) => (
+    <div className="files">
+      {items.map((f) => (
+        <a key={f.file} className="file" href={fileUrl(f.file)}>
+          <span className="tile f-other"><Icon name="file" /></span>
+          <span className="file-name">{f.name}</span>
+          <span className="mono">{f.file}</span>
+          <span className="when">{when(f.modified)}</span>
+        </a>
+      ))}
+    </div>
   )
   return (
-    <div className="start">
-      <h1>{files.root}</h1>
-      <button onClick={() => makeNew().then((f) => { if (f) location.href = fileUrl(f) })}>New model</button>
-      {recent.length > 0 && <><h2>Recent</h2>{table(recent)}</>}
-      <h2>Files in this folder</h2>
-      {files.files.length ? table(files.files) : <p className="muted">No model files here yet.</p>}
-    </div>
+    <main className="start">
+      <div className="start-inner">
+        <header className="start-head">
+          <span className="brand" aria-hidden="true">vz</span>
+          <div>
+            <h1>{folder}</h1>
+            <div className="muted mono" title={files.root}>{files.root}</div>
+          </div>
+          <button className="primary" onClick={() => makeNew().then((f) => { if (f) location.href = fileUrl(f) })}><Icon name="plus" />New model</button>
+        </header>
+        {recent.length > 0 && <><h2>Recent</h2>{list(recent)}</>}
+        <h2>Files in this folder</h2>
+        {files.files.length ? list(files.files) : <div className="start-none">No model files here yet. New model makes the first one.</div>}
+      </div>
+    </main>
   )
 }
