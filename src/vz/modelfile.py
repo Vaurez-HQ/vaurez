@@ -12,6 +12,7 @@ from pathlib import Path
 import vz
 import vz.blocks as blocks
 from vz import dist
+from vz.blocks.move import VIA
 from vz.blocks.queue import DISCIPLINES
 from vz.blocks.resource_blocks import PREEMPTED, RELEASE
 from vz.blocks.routing import POLICIES
@@ -37,6 +38,7 @@ CATALOG = {
     "Source": {**_BLOCK, "interarrival": _TIME, "entity": Field("entity"), "limit": _INT},
     "Sink": {**_BLOCK, "lost": _FLAG},
     "Delay": {**_BLOCK, "delay": _TIME},
+    "Move": {**_BLOCK, "to": _PLACE, "speed": _TIME, "via": Field("choice", VIA)},
     "Queue": {**_BLOCK, "discipline": Field("choice", DISCIPLINES), "priority": Field("string"),
               "timeout": _TIME, "on_at_head": _CODE},
     "SelectOutput": {**_BLOCK, "probs": Field("list"), "choose": _CODE, "policy": Field("choice", POLICIES),
@@ -621,6 +623,7 @@ ABOUT = {
     "Source": ("Flow", "Makes entities, one per interarrival time."),
     "Sink": ("Flow", "Takes entities out of the model and counts them."),
     "Delay": ("Flow", "Holds each entity for a time, many at once."),
+    "Move": ("Space", "Walks each entity to a place; the walk takes distance over speed."),
     "Queue": ("Flow", "Holds entities in order until the next block takes them."),
     "SelectOutput": ("Flow", "Sends each entity out one of several ports."),
     "Seize": ("Resources", "Takes units from a resource pool, waiting while none are free."),

@@ -72,7 +72,7 @@ def test_about_covers_the_catalog():
     about = describe()["about"]
     assert list(about) == list(CATALOG)
     for name, a in about.items():
-        assert a["group"] in {"Flow", "Resources", "Batching", "Control", "Custom"}, name
+        assert a["group"] in {"Flow", "Space", "Resources", "Batching", "Control", "Custom"}, name
         assert a["text"] and "\n" not in a["text"], name
 
 
