@@ -26,8 +26,9 @@ Field = namedtuple("Field", "kind options", defaults=((),))
 DISTS = ("const", "expo", "uniform", "tri", "normal", "lognormal", "erlang", "gamma", "weibull", "empirical")
 
 _CODE, _TIME, _NUMBER, _INT, _FLAG = Field("code"), Field("time"), Field("number"), Field("int"), Field("flag")
+_PLACE = Field("place")
 _BLOCK = {"capacity": _NUMBER, "on_full": Field("choice", ON_FULL), "accept": _CODE,
-          "on_enter": _CODE, "on_exit": _CODE, "on_blocked": _CODE}
+          "on_enter": _CODE, "on_exit": _CODE, "on_blocked": _CODE, "place": _PLACE}
 _SEIZE = {"resources": Field("quantities"), "alternatives": Field("alternatives"), "priority": _NUMBER,
           "preempt": _FLAG, "timeout": _TIME, "where": _CODE}
 
@@ -53,7 +54,8 @@ CATALOG = {
     "Wait": {**_BLOCK, "condition": _CODE, "timeout": _TIME, "signal_on": Field("pools"), "on_free": _CODE},
     "Custom": {**_BLOCK, "process": _CODE, "inputs": _INT, "outputs": _INT, "start": _CODE},
     "ResourcePool": {"capacity": _NUMBER, "schedule": Field("schedule"), "period": _NUMBER,
-                     "failures": Field("failures"), "clock": Field("choice", CLOCKS), "unit_attrs": _CODE},
+                     "failures": Field("failures"), "clock": Field("choice", CLOCKS), "unit_attrs": _CODE,
+                     "place": _PLACE},
 }
 
 
@@ -82,7 +84,7 @@ _RUN = ("until", "warmup", "replications")
 # Names the engine sets or reads on an entity, which a traced attr would shadow: the class's own,
 # plus what Entity.__init__, Model.new_entity, and Batch set on instances.
 # ponytail: instance names retyped here; a new public one the engine sets must be added by hand.
-_ENTITY_NAMES = {*vars(Entity), "id", "block", "created_at", "held", "members"}
+_ENTITY_NAMES = {*vars(Entity), "id", "block", "created_at", "held", "members", "at"}
 _CONNECTION = ("from", "out", "to", "in")
 # What the code namespace provides besides the entity types; an entity type of one of these names would shadow it.
 _PROVIDED = {name: getattr(vz, name) for name in vz.__all__} | _CLASSES
@@ -211,6 +213,7 @@ _CHECKS = {
     "code": lambda v, ctx: 'must be {"code": "<python expression>"}',
     "schedule": lambda v, ctx: None if _pairs(v, _int) else "must be a list of [t, k] pairs, k an int",
     "failures": _failures,
+    "place": lambda v, ctx: None if isinstance(v, str) and v else "must be a place id",
 }
 
 

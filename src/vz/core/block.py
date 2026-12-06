@@ -8,13 +8,21 @@ from vz.core.ports import InPort, OutPort, drain, lose, offer, withdraw
 ON_FULL = ("block", "drop")
 
 
+def place_id(id, place):
+    """A block's or pool's `place` as a place id: None, a place of the model's space, or its id."""
+    place = getattr(place, "id", place)
+    if place is not None and (not isinstance(place, str) or not place):
+        raise ValueError(f"{id}: place must be a place of the model's space or its id, got {place!r}")
+    return place
+
+
 def _policy_ok(p) -> bool:
     return isinstance(p, InPort) or (isinstance(p, str) and p in ON_FULL)
 
 
 class Block:
     def __init__(self, id, *, capacity=math.inf, on_full="block", accept=None,
-                 on_enter=None, on_exit=None, on_blocked=None):
+                 on_enter=None, on_exit=None, on_blocked=None, place=None):
         if not isinstance(id, str) or not id:
             raise ValueError("block id must be a non-empty string")
         if isinstance(capacity, bool) or not capacity >= 1:  # also rejects NaN
@@ -22,6 +30,7 @@ class Block:
         if not _policy_ok(on_full) and not callable(on_full):
             raise ValueError(f"{id}: on_full must be one of {ON_FULL}, an InPort, or a callable")
         self.id = id
+        self.place = place_id(id, place)
         self.capacity = capacity
         self.on_full = on_full
         self.accept = accept
@@ -66,7 +75,8 @@ class Block:
         """Parameters written to the trace header. Subclasses extend."""
         return {"capacity": None if self.capacity == math.inf else self.capacity,
                 "on_full": repr(self.on_full) if isinstance(self.on_full, InPort) else self.on_full,
-                "accept": self.accept}
+                "accept": self.accept,
+                **({} if self.place is None else {"place": self.place})}  # absent when unset: old headers stay as they were
 
     # Lifecycle.
     def _setup(self):
@@ -74,6 +84,9 @@ class Block:
         self.contents = []
         for p in self.inputs:
             p.waiting.clear()
+
+    def _elaborated(self):
+        """The model is wired and about to run: check what needs the whole model (raise SimError)."""
 
     def _start(self):
         """Start processes at t=0."""

@@ -100,6 +100,8 @@ def transfer(entity, src, dst, enter_data=None, exit_data=None, sblock=None):
     sblock._remove(entity)
     dblock.contents.append(entity)
     entity.block = dblock
+    if dblock.place is not None:
+        entity.at = dblock.place  # in a placed block, it is at that place (a jump, if it was elsewhere)
     model.record("enter", entity, dblock, dst, data=enter_data)
     if sblock.on_exit:
         sblock.on_exit(entity, sblock)

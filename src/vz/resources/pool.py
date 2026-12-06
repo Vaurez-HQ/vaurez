@@ -1,4 +1,5 @@
 """Resource pools and their units."""
+from vz.core.block import place_id
 from vz.core.callables import call
 from vz.dist import as_sampler
 
@@ -38,9 +39,10 @@ class ResourcePool:
     `unit_attrs`: callable(index) -> dict of attributes set on each unit."""
 
     def __init__(self, id, capacity=1, *, schedule=None, period=None, failures=None, clock="calendar",
-                 unit_attrs=None):
+                 unit_attrs=None, place=None):
         if not isinstance(id, str) or not id:
             raise ValueError("pool id must be a non-empty string")
+        self.place = place_id(id, place)  # where its units are drawn; nothing in the run reads it
         if clock not in CLOCKS:
             raise ValueError(f"{id}: clock must be one of {CLOCKS}")
         if clock != "calendar" and not failures:
@@ -74,7 +76,8 @@ class ResourcePool:
 
     def params(self) -> dict:
         return {"capacity": self.capacity, "size": self.size, "schedule": self.schedule,
-                "period": self.period, "failures": self.failures, "clock": self.clock}
+                "period": self.period, "failures": self.failures, "clock": self.clock,
+                **({} if self.place is None else {"place": self.place})}
 
     @property
     def env(self):
