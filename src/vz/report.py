@@ -7,9 +7,14 @@ from collections import defaultdict
 from vz.core.trace import meta, rows
 from vz.stats import DELTA, per_rep, pool_levels, summarize, var_levels
 
-CSS = """body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:1100px;color:#222}
-table{border-collapse:collapse;margin:.5rem 0 1.5rem}td,th{border:1px solid #ccc;padding:.25rem .6rem;text-align:left}
-th{background:#f3f3f3}h2{margin-top:2.5rem;border-bottom:1px solid #ddd}"""
+# The same colours and type as the editor (ui/src/index.css); written out here because a report is one file.
+CSS = """body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;margin:0 auto;padding:2.5rem 2rem 4rem;
+max-width:1100px;color:#161a21;background:#fff;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+h1{font-size:1.7rem;letter-spacing:-.02em;margin:0 0 1.5rem}h2{font-size:1.15rem;letter-spacing:-.01em;margin:2.75rem 0 .9rem;
+padding-bottom:.45rem;border-bottom:1px solid #e1e4ea}h3{font-size:.95rem;margin:1.5rem 0 .5rem;color:#434b58}
+table{border-collapse:collapse;margin:.5rem 0 1.5rem;font-size:13px}td,th{border-bottom:1px solid #e1e4ea;padding:.4rem .9rem .4rem .7rem;
+text-align:left;vertical-align:top}th{background:#f3f4f7;color:#434b58;font-weight:600;border-bottom-color:#cbd0d9;white-space:nowrap}
+tr:hover td{background:#f7f8fa}a{color:#0a6451}"""
 
 
 def _plotly():
@@ -217,16 +222,16 @@ def diagram(m) -> str:
     width = (max(cols) + 1) * (W + GX) + 20
     height = max(len(bs) for bs in cols.values()) * (H + GY) + 20
     parts = ['<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto">'
-             '<path d="M0,0 L8,4 L0,8 z" fill="#888"/></marker></defs>']
+             '<path d="M0,0 L8,4 L0,8 z" fill="#8a93a3"/></marker></defs>']
     for c in g["connections"]:
         (x1, y1), (x2, y2) = pos[c["from"]], pos[c["to"]]
-        parts.append(f'<line x1="{x1 + W}" y1="{y1 + H / 2}" x2="{x2}" y2="{y2 + H / 2}" stroke="#888" '
+        parts.append(f'<line x1="{x1 + W}" y1="{y1 + H / 2}" x2="{x2}" y2="{y2 + H / 2}" stroke="#8a93a3" '
                      f'marker-end="url(#arr)"/>')
     for b in g["blocks"]:
         x, y = pos[b["id"]]
-        parts.append(f'<rect x="{x}" y="{y}" width="{W}" height="{H}" rx="5" fill="#f3f6fb" stroke="#557"/>'
+        parts.append(f'<rect x="{x}" y="{y}" width="{W}" height="{H}" rx="5" fill="#fff" stroke="#cbd0d9"/>'
                      f'<text x="{x + W / 2}" y="{y + 15}" text-anchor="middle" font-size="12">{html.escape(b["id"])}</text>'
-                     f'<text x="{x + W / 2}" y="{y + 29}" text-anchor="middle" font-size="10" fill="#666">'
+                     f'<text x="{x + W / 2}" y="{y + 29}" text-anchor="middle" font-size="10" fill="#6b7482">'
                      f'{html.escape(b.get("type", ""))}</text>')
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">{"".join(parts)}</svg>'
     return _section("diagram", "Model diagram", svg)

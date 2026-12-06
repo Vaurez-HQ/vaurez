@@ -17,8 +17,10 @@ export function EntityPanel({ rep, eid, onClose }: { rep: number; eid: number; o
   }, [rep, eid])
   return (
     <div className="drawer">
-      <button onClick={onClose}>Close</button>
-      <h3>Entity {eid}</h3>
+      <div className="drawer-head">
+        <h3>Entity {eid}</h3>
+        <button onClick={onClose}>Close</button>
+      </div>
       {err && <div className="err">{err}</div>}
       {rows && (
         <table>

@@ -72,7 +72,7 @@ export default function App({ at }: { at?: Record<string, Pt> }) {
   const pickRep = (r: number) => { setEid(null); setRep(r) }
 
   if (loadErr) return <div className="err">{loadErr}</div>
-  if (!meta) return <div>loading</div>
+  if (!meta) return <div className="loading">Loading the run</div>
   return (
     <div className="app">
       <Controls
