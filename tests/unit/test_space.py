@@ -143,3 +143,9 @@ def test_bad_speed():
     for speed in (0, -1, math.nan, "fast"):
         with pytest.raises(ValueError, match="speed"):
             Space(speed=speed)
+
+
+def test_a_path_gets_the_next_free_id_even_among_places_named_like_paths():
+    sp = Space()
+    sp.point("p1", 0, 0), sp.point("p2", 1, 0), sp.point("p3", 2, 0)
+    assert [sp.path("p1", "p2").id, sp.path("p2", "p3").id] == ["p4", "p5"]

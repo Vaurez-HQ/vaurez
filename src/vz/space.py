@@ -3,6 +3,7 @@
 A location is None (nowhere), a place id, `(path id, distance from the path's `from` end)`, or
 `("xy", x, y)` for a point off every path (a straight walk cut short)."""
 import heapq
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -142,7 +143,7 @@ class Space:
         if a == b:
             raise ValueError(f"space: a path from {a!r} to itself")
         if id is None:
-            id = next(f"p{n}" for n in range(1, len(self.paths) + 2) if f"p{n}" not in self.paths and f"p{n}" not in self.places)
+            id = next(f"p{n}" for n in itertools.count(1) if f"p{n}" not in self.paths and f"p{n}" not in self.places)
         self._new_id(id)
         line = (self.places[a].anchor, *(_pt(p, id) for p in points), self.places[b].anchor)
         self.paths[id] = path = Path(id, a, b, line, bool(oneway))
