@@ -19,8 +19,8 @@ def test_ports_match_the_built_blocks(path):
         assert ports(item) == ([p.name for p in block.inputs], [p.name for p in block.outputs]), item["id"]
 
 
-def test_there_are_eight_example_files():
-    assert len(FILES) == 8
+def test_there_are_nine_example_files():
+    assert len(FILES) == 9
 
 
 @pytest.mark.parametrize("item,want", [

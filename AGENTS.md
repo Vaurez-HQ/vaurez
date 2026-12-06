@@ -13,16 +13,17 @@ A discrete-event simulator on SimPy, built to compete with AnyLogic. Phase 1 is 
 | path | what |
 |---|---|
 | `src/vz/core/` | `model.py` (Model, Var, run loop), `ports.py` (offer/accept handshake, the only place entities move), `block.py` (Block base), `trace.py` (schema, recorder, read/write), `entity.py`, `callables.py` (rng-by-arity convention), `errors.py` |
-| `src/vz/blocks/` | Source, Sink, Delay, Queue, SelectOutput, Seize, Release, Service, Batch, Unbatch, Split, Combine, Hold, Wait, Custom |
+| `src/vz/blocks/` | Source, Sink, Delay, Move, Queue, SelectOutput, Seize, Release, Service, Batch, Unbatch, Split, Combine, Hold, Wait, Custom |
 | `src/vz/resources/` | `pool.py` (pools, schedules, failures), `dispatch.py` (requests, grants, preemption) |
 | `src/vz/dist.py` | distributions, `as_sampler`, `rate_schedule` |
+| `src/vz/space.py` | `Space`: places (point, area, line), paths, walls, and `route` (the shortest way over the paths). A block or pool takes `place=`; an entity carries its location in `.at`; `blocks/move.py` walks it and records a `move` row. Spec: `docs/superpowers/specs/2026-12-06-2d-animation-design.md` |
 | `src/vz/stats.py`, `report.py`, `cli.py`, `invariants.py` | summaries, HTML report, `vz` CLI, trace invariants |
 | `src/vz/modelfile.py` | model files (`.vz.json`): `CATALOG` of block fields, `problems` (static check, runs no code), `build` and `load` (the same `Model` the Python API builds) |
 | `src/vz/serve/` | `vz serve`: FastAPI app (`app.py`), state replay and snapshots (`state.py`), chart series (`series.py`); serves the built UI from `static/` (gitignored). `vz edit`: the editor server (`edit.py`: serves one working folder and only the `.vz.json` files in it, `inside` is the gate; list, open, check without running code, save, save as, rename, and run: one child process per run, `runner.py`, then the replay routes and the report on the last run) |
 | `ui/` | Replay UI and, in `ui/src/edit/`, the model editor (`doc.ts`: every edit as a pure function on the document): React, TypeScript, Vite, React Flow, elkjs, uPlot; vitest tests; Playwright browser tests in `ui/e2e/`; builds into `src/vz/serve/static/` |
 | `src/vz/validation/` | analytical cases behind `vz validate` |
 | `tests/` | `blocks/` (one suite per block), `unit/`, `golden/`, `analytical/`, `oracle/` (Ciw), `property/` (hypothesis), `determinism/`, `invariants/`, `adversarial/`, `modelfile/` |
-| `examples/`, `examples/dogfood/` | small examples; five dogfood models, each with its EXPECTED numbers written before it ran; each `.py` has a `.vz.json` twin that gives the same trace rows (`tests/modelfile/test_pairs.py`) |
+| `examples/`, `examples/dogfood/` | small examples; six dogfood models (`hospital_floor` is the one with a space), each with its EXPECTED numbers written before it ran; each `.py` has a `.vz.json` twin that gives the same trace rows (`tests/modelfile/test_pairs.py`) |
 | `bench/` | performance benchmarks and floors |
 | `docs/superpowers/specs/2026-11-30-vz-core-design.md` | the design spec; every behavior decision lands here |
 | `docs/superpowers/plans/` | one plan per phase or fix round |

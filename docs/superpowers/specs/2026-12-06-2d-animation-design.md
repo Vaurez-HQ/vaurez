@@ -1,7 +1,7 @@
 # vz 2D: space, real movement, and the floor view (Phase 5a)
 
 Date: 2026-12-06
-Status: approved by Harshit on 2026-12-06, with spots (attractors) added at his request. Nothing is built.
+Status: approved by Harshit on 2026-12-06, with spots (attractors) added at his request. Stage 1 (the engine) built 2026-12-06; stages 2 to 4 not started.
 Builds on: `2026-11-30-vz-core-design.md` (roadmap item 5, the trace, the port layer), `2026-12-01-replay-ui-design.md`, `2026-12-02-model-file-design.md`, `2026-12-02-editor-design.md`.
 
 Harshit decided (2026-12-06): movement is real. A drawn floor plan, entities walk paths with a distance and a speed that cost sim time, resources are visible at stations, queues are lines of people. "Like AnyLogic's 2D." Everything else below is my call; correct any.
@@ -235,3 +235,24 @@ Four stages, each one usable on its own, each ending in a look by Harshit.
 - The straight line of `via="straight"` ignores walls.
 - Insert a Move from a connection's right-click menu.
 - Performance of the figure layer past about 20,000 on screen.
+
+## Built: stage 1, the engine (decisions and deviations)
+
+Plan: `docs/superpowers/plans/2026-12-06-2d-stage1-engine.md`.
+
+- **One line in the port layer.** `transfer` stamps the entity's location when the block it enters has a place. No rule of movement changed. It is the one point every entry passes, and a hook in each block would have been fifteen places to forget one.
+- **A third kind of location, a free point.** A `via="straight"` walk cut short ends off every path, so a location may also be `("xy", x, y)`, written `{"x", "y"}` in a `move` row's `from`. It can be left only by another straight walk; a paths walk from it is an error naming the point.
+- **A path in a model file must carry an id.** The Python API numbers paths (`p1`, `p2`, skipping ids in use); `move` rows name paths, so a file's ids must not depend on list order.
+- **Ties between equal routes** go to the smaller tuple of path ids as the search meets them. That is exact for exactly equal lengths and always the same for a given space.
+- **`time` is 0** for a walk of no length or at infinite speed; a speed must be above 0, and a constant that is not is refused when the block is made.
+- **The static check's three Move rules** run on plain values only. A `to` or `place` written as Python is left to the build and the run, which name the block when it is wrong.
+- **The hospital floor is a new dogfood model**, `examples/dogfood/hospital_floor` (`.py` and `.vz.json`), not a change to `hospital_ed`, which stays as it was. It has 8 beds, so a patient waits in the waiting room for a bed, walks to it, and waits there for staff. Results against what was written down first: `docs/dogfood/hospital_floor.md`.
+- **The editor lists Move already**, in a Space group, since its palette comes from the catalog. `to` and `place` show as a plain text box until stage 3.
+- **Found on the way:** the random-model tests caught path numbering failing when places were themselves named `p1`, `p2`. Fixed, with a test.
+- **Checked:** every model with no space gives the trace file it gave before this work (`tests/determinism/test_no_space_unchanged.py`, digests taken first).
+
+### Left open after stage 1
+
+- A walker blocked at its destination stands at the place's anchor, which is also where the next walker arrives.
+- `vz run` shows a distance column; the HTML report has nothing on walking yet (stage 4).
+- Spots are in the space and its JSON, but nothing reads them until the Floor views (stages 2 and 3).
