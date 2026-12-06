@@ -54,3 +54,20 @@ def test_a_model_with_no_moves_has_no_distance_keys():
     a, b = m.add(Source("src", 1.0, limit=1)), m.add(Sink("sink"))
     m.connect(a.out, b.inp)
     assert not [k for k in m.run(until=5).stats if "distance" in k[2] or "speed" in k[2]]
+
+
+def test_a_walk_cut_short_counts_only_what_was_walked():
+    from helpers import _At
+    m = Model()
+    sp = m.space = Space(speed=2)
+    sp.point("a", 0, 0), sp.point("b", 10, 0)
+    sp.path("a", "b")
+    src, walk, sink = m.add(Source("src", 1.0, limit=1, place="a")), m.add(Move("walk", to="b")), m.add(Sink("sink"))
+    back, home = m.add(Move("back", to="a")), m.add(Sink("home"))
+    m.connect(src.out, walk.inp), m.connect(walk.out, sink.inp), m.connect(back.out, home.inp)
+    # the walk of 10 starts at 1 and takes 5; at 3.5 the walker has done 5 and is sent back
+    m.add(_At("pull", 3.5, lambda: walk.remove(walk.contents[0], to=back.inp)))
+    st = m.run(until=20).stats
+    assert st[("block", "walk", "mean_distance")].mean == 5.0
+    assert st[("block", "back", "mean_distance")].mean == 5.0
+    assert st[("system", "", "mean_distance")].mean == 10.0

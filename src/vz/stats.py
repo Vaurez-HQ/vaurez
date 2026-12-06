@@ -312,6 +312,7 @@ def _one_rep(rs, blocks, until, warm):
     gate = {}  # Hold block -> step of open (1) / closed (0)
     walks = {}  # Move block -> ([lengths], [speeds]) of its walks after warmup
     walked, sys_walked = defaultdict(float), []  # root entity -> distance so far; totals of departed roots
+    walking = {}  # entity -> (block, t0, length, time, index in that block's lengths or None) of its walk
     for _, _, t, kind, e, b, _, _, _, data in rs:
         d = DELTA.get(kind)
         if d:
@@ -342,6 +343,15 @@ def _one_rep(rs, blocks, until, warm):
                     speeds.append(d["length"] / d["time"])
             if e in born:
                 walked[e] += d["length"]
+            walking[e] = (b, t, d["length"], d["time"], len(lengths) - 1 if t >= warm else None)
+        elif kind == "exit" and e in walking and walking[e][0] == b:
+            _, t0, length, time, i = walking.pop(e)
+            if t < t0 + time:  # cut short: only the part walked counts
+                done = length * (t - t0) / time
+                if i is not None:
+                    walks[b][0][i] = done
+                if e in born:
+                    walked[e] -= length - done
         if kind == "batch":
             batched.set(t, batched.level + 1)
         elif kind == "unbatch":
