@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 
 // The colour family of a block type: the palette group it sits in.
 const FAMILY: Record<string, string> = {
-  Source: 'flow', Sink: 'flow', Delay: 'flow', Queue: 'flow', SelectOutput: 'flow',
+  Source: 'flow', Sink: 'flow', Delay: 'flow', Queue: 'flow', SelectOutput: 'flow', Move: 'flow',
   Seize: 'res', Release: 'res', Service: 'res', Pool: 'res', ResourcePool: 'res',
   Batch: 'batch', Unbatch: 'batch', Split: 'batch', Combine: 'batch',
   Hold: 'control', Wait: 'control',
@@ -15,6 +15,7 @@ const GLYPH: Record<string, ReactNode> = {
   Source: <><circle cx="3.5" cy="8" r="1.6" fill="currentColor" stroke="none" /><path d="M6.5 8h7M10.5 5l3 3-3 3" /></>,
   Sink: <path d="M2 8h7.5M6.5 5l3 3-3 3M13 3.5v9" />,
   Delay: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2 1.3" /></>,
+  Move: <><path d="M2.5 12.5c1.5-5.5 5-2.5 7.5-7.5" strokeDasharray="1.8 2.2" /><path d="M7.8 4.2h3.4v3.4" /></>,
   Queue: <><rect x="2" y="5.5" width="3" height="5" rx="0.8" /><rect x="6.5" y="5.5" width="3" height="5" rx="0.8" /><rect x="11" y="5.5" width="3" height="5" rx="0.8" /></>,
   SelectOutput: <path d="M2 8h3.5M5.5 8c3 0 3-4 6-4h2.5M5.5 8c3 0 3 4 6 4h2.5" />,
   Seize: <path d="M8 2.5v6M5.5 6 8 8.5 10.5 6M3 10.5V13h10v-2.5" />,

@@ -21,6 +21,7 @@ from vz.core.entity import Entity, traced
 from vz.core.errors import SimError
 from vz.core.model import Model
 from vz.resources.pool import CLOCKS, ResourcePool
+from vz.space import Space
 
 Field = namedtuple("Field", "kind options", defaults=((),))
 
@@ -81,7 +82,7 @@ def _defaults(cls) -> dict:
 
 _CLASSES = {**{name: getattr(blocks, name) for name in blocks.__all__}, "ResourcePool": ResourcePool}
 _DEFAULTS = {name: _defaults(cls) for name, cls in _CLASSES.items()}
-_TOP = ("vz_model", "name", "notes", "seed", "run", "entities", "vars", "code", "pools", "blocks", "connections")
+_TOP = ("vz_model", "name", "notes", "seed", "run", "entities", "vars", "code", "space", "pools", "blocks", "connections")
 _RUN = ("until", "warmup", "replications")
 # Names the engine sets or reads on an entity, which a traced attr would shadow: the class's own,
 # plus what Entity.__init__, Model.new_entity, and Batch set on instances.
@@ -92,7 +93,7 @@ _CONNECTION = ("from", "out", "to", "in")
 _PROVIDED = {name: getattr(vz, name) for name in vz.__all__} | _CLASSES
 
 # What a checker knows besides the value: the parameter's name and options, and the declared names.
-_Ctx = namedtuple("_Ctx", "name options pools entities")
+_Ctx = namedtuple("_Ctx", "name options pools entities places")
 
 
 def _num(v) -> bool:
@@ -215,8 +216,181 @@ _CHECKS = {
     "code": lambda v, ctx: 'must be {"code": "<python expression>"}',
     "schedule": lambda v, ctx: None if _pairs(v, _int) else "must be a list of [t, k] pairs, k an int",
     "failures": _failures,
-    "place": lambda v, ctx: None if isinstance(v, str) and v else "must be a place id",
+    "place": lambda v, ctx: None if isinstance(v, str) and v in (ctx.places or ()) else (
+        f"no place {v!r}" + ("" if ctx.places is not None else ": the model has no space")),
 }
+
+_IMAGES = ("png", "jpg", "jpeg", "webp", "svg")
+_SPACE = ("unit", "speed", "width", "height", "image", "places", "paths", "walls")
+_PLACE_KEYS = {"point": ("x", "y"), "area": ("x", "y", "w", "h", "spots"), "line": ("points", "spacing")}
+
+
+def _point(p) -> bool:
+    return isinstance(p, list) and len(p) == 2 and all(map(_num, p))
+
+
+def _space_problems(space, add):
+    """The problems of a document's `space`. Returns (place ids, the places some path touches)."""
+    if not isinstance(space, dict):
+        add("space", "must be an object")
+        return set(), set()
+
+    def above0(where, v):
+        if not (_num(v) and v > 0):
+            add(where, "must be a number above 0")
+
+    def points(where, v, least=0):
+        if not (isinstance(v, list) and all(map(_point, v))):
+            add(where, "must be a list of points, each two numbers")
+            return False
+        if len(v) < least:
+            add(where, f"needs at least {least} points")
+        return len(v) >= least
+
+    def items(key):
+        value = space.get(key, [])
+        if not isinstance(value, list):
+            add(f"space.{key}", "must be a list")
+            return []
+        for i, item in enumerate(value):
+            if not isinstance(item, dict):
+                add(f"space.{key}[{i}]", "must be an object")
+        return [(i, item) for i, item in enumerate(value) if isinstance(item, dict)]
+
+    for key in space:
+        if key not in _SPACE:
+            add(f"space.{key}", f"unknown key; allowed: {', '.join(_SPACE)}")
+    if "unit" in space and not isinstance(space["unit"], str):
+        add("space.unit", "must be a string")
+    for key in ("speed", "width", "height"):
+        if space.get(key) is not None:
+            above0(f"space.{key}", space[key])
+    image = space.get("image")
+    if image is not None and not isinstance(image, dict):
+        add("space.image", "must be an object")
+    elif image is not None:
+        for key in image:
+            if key not in ("file", "x", "y", "width"):
+                add(f"space.image.{key}", "unknown key; allowed: file, x, y, width")
+        file = image.get("file")
+        if not isinstance(file, str) or not file or "/" in file or "\\" in file or file.startswith("."):
+            add("space.image.file", "must be the name of a picture beside the model file, with no folders in it")
+        elif file.rsplit(".", 1)[-1].lower() not in _IMAGES or "." not in file:
+            add("space.image.file", f"must be a picture: {', '.join(_IMAGES)}")
+        for key in ("x", "y"):
+            if key in image and not _num(image[key]):
+                add(f"space.image.{key}", "must be a number")
+        if "width" in image:
+            above0("space.image.width", image["width"])
+
+    taken, places = set(), {}
+
+    def new_id(where, id):
+        if not isinstance(id, str) or not id.isidentifier() or keyword.iskeyword(id):
+            add(where, f"id must be a Python identifier, got {id!r}")
+            return False
+        if id in taken:
+            add(where, f"duplicate id {id!r}; ids are unique across places and paths")
+            return False
+        taken.add(id)
+        return True
+
+    for i, item in items("places"):
+        if not new_id(f"space.places[{i}].id", item.get("id")):
+            continue
+        label, kind = f"space.{item['id']}", item.get("kind")
+        places[item["id"]] = item
+        if not isinstance(kind, str) or kind not in _PLACE_KEYS:
+            add(f"{label}.kind", f"must be one of {json.dumps(list(_PLACE_KEYS))}, got {kind!r}")
+            continue
+        for key in item:
+            if key not in ("id", "kind", "anchor", *_PLACE_KEYS[kind]):
+                add(f"{label}.{key}", f"unknown key for a {kind}; allowed: {', '.join(('anchor', *_PLACE_KEYS[kind]))}")
+        if "anchor" in item and not _point(item["anchor"]):
+            add(f"{label}.anchor", "must be a point: two numbers")
+        if kind == "line":
+            points(f"{label}.points", item.get("points"), 2)
+            if "spacing" in item:
+                above0(f"{label}.spacing", item["spacing"])
+            continue
+        box = True
+        for key in ("x", "y"):
+            if not _num(item.get(key)):
+                add(f"{label}.{key}", "must be a number")
+                box = False
+        if kind == "area":
+            for key in ("w", "h"):
+                above0(f"{label}.{key}", item.get(key))
+                box = box and _num(item.get(key)) and item[key] > 0
+            if "spots" in item and points(f"{label}.spots", item["spots"]) and box and not all(
+                    item["x"] <= sx <= item["x"] + item["w"] and item["y"] <= sy <= item["y"] + item["h"]
+                    for sx, sy in item["spots"]):
+                add(f"{label}.spots", "a spot is outside the area")
+
+    touched = set()
+    for i, item in items("paths"):
+        if not new_id(f"space.paths[{i}].id", item.get("id")):
+            continue
+        label = f"space.{item['id']}"
+        for key in item:
+            if key not in ("id", "from", "to", "points", "oneway"):
+                add(f"{label}.{key}", "unknown key; allowed: from, to, points, oneway")
+        ends = True
+        for key in ("from", "to"):
+            if not isinstance(item.get(key), str) or item[key] not in places:
+                add(f"{label}.{key}", f"no place {item.get(key)!r}")
+                ends = False
+        if ends and item["from"] == item["to"]:
+            add(label, f"a path from {item['from']!r} to itself")
+        elif ends:
+            touched |= {item["from"], item["to"]}
+        if "points" in item:
+            points(f"{label}.points", item["points"])
+        if "oneway" in item and not isinstance(item["oneway"], bool):
+            add(f"{label}.oneway", "must be true or false")
+    for i, item in items("walls"):
+        points(f"space.walls[{i}]", item.get("points"), 2)
+    return set(places), touched
+
+
+def _move_problems(doc, block_items, place_ids, touched, add):
+    """What a Move needs from the rest of the document: a destination, a route to it, and entities
+    that are somewhere. Skips whatever is written as code: only a build can know that."""
+    blocks = {item["id"]: item for label, item in block_items if label == item.get("id")}
+    after = {}  # block id -> ids of the blocks its outputs lead to
+    for c in doc.get("connections", []) if isinstance(doc.get("connections"), list) else []:
+        if isinstance(c, dict) and all(isinstance(c.get(k), str) and c[k] in blocks for k in ("from", "to")):
+            after.setdefault(c["from"], []).append(c["to"])
+    moves = {id: b for id, b in blocks.items() if b.get("type") == "Move"}
+    if moves and "space" not in doc:
+        for id in moves:
+            add(id, "a Move needs a space: add `space` to the model")
+        return
+    for id, b in moves.items():
+        to = b.get("to")
+        if to is None:
+            nxt = next(iter(after.get(id, [])), None)
+            to = blocks[nxt].get("place") if nxt else None
+            if nxt and to is None:
+                add(f"{id}.to", f"no `to`, and {nxt}, the block after it, has no place")
+        if isinstance(to, str) and to in place_ids and to not in touched and b.get("via", "paths") == "paths":
+            add(f"{id}.to", f"no path reaches {to}; draw one, or set via to straight")
+    # Entities made by a Source with no place have no location until a placed block or a Move.
+    for src, b in blocks.items():
+        if b.get("type") != "Source" or b.get("place") is not None:
+            continue
+        seen, todo = set(), list(after.get(src, []))
+        while todo:
+            id = todo.pop()
+            if id in seen:
+                continue
+            seen.add(id)
+            if id in moves:
+                add(id, f"entities from {src} reach it with no location: give {src}, or a block between them, a place")
+            elif blocks[id].get("place") is None:
+                todo += after.get(id, [])
+
+
 
 
 def problems(doc) -> list:
@@ -285,7 +459,7 @@ def problems(doc) -> list:
                 pass  # null says the Python default; a Custom block with only `start` has no process
             else:
                 field = catalog[key]
-                message = _CHECKS[field.kind](value, _Ctx(key, field.options, pool_ids, entity_names))
+                message = _CHECKS[field.kind](value, _Ctx(key, field.options, pool_ids, entity_names, place_ids))
                 if message:
                     add(f"{label}.{key}", message)
         for key in catalog:
@@ -338,6 +512,7 @@ def problems(doc) -> list:
         if "initial" in item and not _num(item["initial"]):
             add(f"{where}.initial", "must be a number")
 
+    place_ids, touched = _space_problems(doc["space"], add) if "space" in doc else (None, set())
     taken = set()
     pools = ids("pools", taken)
     pool_ids = set(taken)
@@ -367,6 +542,7 @@ def problems(doc) -> list:
                 add(f"connections[{i}].{key}", "must be a non-empty string")
             elif key in ("from", "to") and value not in block_ids:
                 add(f"connections[{i}].{key}", f"no block {value!r}")
+    _move_problems(doc, block_items, place_ids or set(), touched, add)
     return out
 
 
@@ -460,6 +636,11 @@ def build(doc: dict) -> Model:
             model.var(v["name"], v.get("initial", 0))
         except _BUILD_ERRORS as ex:
             fail(f"vars.{v['name']}", ex)
+    if "space" in doc:
+        try:
+            model.space = Space.from_json(doc["space"])
+        except _BUILD_ERRORS as ex:
+            fail("space", ex)
     name = doc.get("name", "model")
     # fresh per build: two builds share nothing. `__name__` is the module of what the code defines;
     # the angle brackets keep it from matching a real module's (the vz_source gate keys on it).
