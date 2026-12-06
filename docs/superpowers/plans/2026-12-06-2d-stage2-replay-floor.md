@@ -47,7 +47,7 @@
  "key": {entity: number},        # when it came (or will come) to that place: the order in a line
  "slot": {entity: int},          # its slot at a place that is not a line
  "used": {place id: {slot: entity}},
- "walk": {entity: [t0, time, from, to, paths, block, cut]},  # cut: None, or the t it was cut short
+ "walk": {entity: [t0, time, from, to, paths, block, cut, had]},  # cut: None, or the t it was cut short; had: the slot it left
  "ent": {entity: [type, attrs]}}
 ```
 

@@ -51,7 +51,7 @@ def test_a_walk_reserves_its_slot_and_ends_at_the_exit():
     rows = [created(0), (1, "exit", 0, "src"), (1, "enter", 0, "walk"), (1, "move", 0, "walk", walk)]
     f = play(rows)
     assert f["at"] == {"0": "ward"} and f["key"] == {"0": 6.0} and f["slot"] == {"0": 0}
-    assert f["walk"]["0"] == [1, 5.0, "door", "ward", ["p1"], "walk", None] and f["used"]["door"] == {}
+    assert f["walk"]["0"] == [1, 5.0, "door", "ward", ["p1"], "walk", None, 0] and f["used"]["door"] == {}
     f = play(rows + [(6, "exit", 0, "walk"), (6, "enter", 0, "room")])
     assert f["walk"] == {} and f["at"] == {"0": "ward"} and f["slot"] == {"0": 0} and f["key"] == {"0": 6.0}
 

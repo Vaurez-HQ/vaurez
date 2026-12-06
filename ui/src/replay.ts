@@ -15,10 +15,11 @@ export interface State {
   gates: Record<string, boolean>
   floor?: Floor
 }
-// A location in a move row: a place id, [path id, distance], or ['xy', x, y].
-export type Loc = string | [string, number] | ['xy', number, number]
-// [t0, time, from, to, paths, block, cut]; cut: null, or the t the walk was cut short
-export type Walk = [number, number, Loc, string, string[], string, number | null]
+// A location in a move row: a place id, a point along a path, or a point off every path.
+export type Loc = string | { path: string; at: number } | { x: number; y: number }
+// [t0, time, from, to, paths, block, cut, had]; cut: null, or the t the walk was cut short;
+// had: the slot it stood on at `from`, or null
+export type Walk = [number, number, Loc, string, string[], string, number | null, number | null]
 export interface Floor {
   of: Record<string, string>
   lines: string[]
@@ -93,7 +94,7 @@ function floorRow(f: Floor, r: Row): void {
       break
     }
     case 'move':
-      f.walk[k] = [t, data!.time, data!.from, data!.to, data!.paths, b!, null]
+      f.walk[k] = [t, data!.time, data!.from, data!.to, data!.paths, b!, null, f.at[k] === data!.from ? (f.slot[k] ?? null) : null]
       arrive(f, k, data!.to, t + data!.time)
       break
     case 'exit': {

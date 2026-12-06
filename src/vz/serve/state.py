@@ -78,7 +78,8 @@ def _floor(f: dict, row: Row) -> None:
             f["walk"].pop(k, None)
             _arrive(f, k, place, t)
     elif kind == "move":
-        f["walk"][k] = [t, data["time"], data["from"], data["to"], data["paths"], b, None]
+        had = f["slot"].get(k) if f["at"].get(k) == data["from"] else None  # the slot it leaves: the page starts the walk there
+        f["walk"][k] = [t, data["time"], data["from"], data["to"], data["paths"], b, None, had]
         _arrive(f, k, data["to"], t + data["time"])
     elif kind == "exit":
         w = f["walk"].get(k)
