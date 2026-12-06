@@ -1,7 +1,7 @@
 # vz 2D: space, real movement, and the floor view (Phase 5a)
 
 Date: 2026-12-06
-Status: draft, waiting for Harshit's approval. Nothing is built.
+Status: approved by Harshit on 2026-12-06, with spots (attractors) added at his request. Nothing is built.
 Builds on: `2026-11-30-vz-core-design.md` (roadmap item 5, the trace, the port layer), `2026-12-01-replay-ui-design.md`, `2026-12-02-model-file-design.md`, `2026-12-02-editor-design.md`.
 
 Harshit decided (2026-12-06): movement is real. A drawn floor plan, entities walk paths with a distance and a speed that cost sim time, resources are visible at stations, queues are lines of people. "Like AnyLogic's 2D." Everything else below is my call; correct any.
@@ -78,10 +78,17 @@ One per model. Coordinates are in distance units (the unit is the user's: metres
 Place kinds:
 
 - **point** (`x`, `y`): a spot. Several entities there stack, with a count.
-- **area** (`x`, `y`, `w`, `h`): a room, a ward, a waiting room. Entities stand on a grid inside it, in arrival order.
+- **area** (`x`, `y`, `w`, `h`, optional `spots`): a room, a ward, a waiting room. Entities stand on a grid inside it, in arrival order, unless it has spots.
 - **line** (`points`, `spacing`): a queue line. The first point is the head. Entities stand along it head first, `spacing` apart; past the tail they bunch with a count.
 
 Every place has an **anchor**, the point paths attach to and walkers arrive at: a point is its own anchor, an area's is its centre, a line's is its tail. `anchor: [x, y]` overrides it.
+
+**Spots** (AnyLogic's attractors) are exact standing points inside an area: beds in a ward, chairs in a waiting room, desks. `spots` is an ordered list of `[x, y]`, each inside its area.
+
+- An entity that comes to be at the area (it enters a block placed there, or its Move there ends) takes the free spot earliest in the list and keeps it until it is no longer at that place.
+- With every spot taken, the rest stand on the grid in the space left, and take no spot later: a spot is given on arrival only.
+- A pool placed on an area with spots, with no block on that area, stands its idle unit `i` on spot `i`.
+- Spots change nothing in the simulation. A walk still ends at the area's anchor and its length is to the anchor; the figure is then drawn on its spot. So spots are not in any trace row: who has which spot follows from the rows by the rule above, and the server's state and the page's state both apply it.
 
 Paths join only at places. A junction is a point place with no block on it. So the path network is a plain graph: places are nodes, paths are edges, an edge's length is its polyline's length.
 
@@ -126,14 +133,15 @@ Stats added, from `move` rows after warmup: per Move block `mean_distance` and `
             "image": {"file": "ed-floor.png", "x": 0, "y": 0, "width": 60},
             "places": [{"id": "door", "kind": "point", "x": 2, "y": 20},
                        {"id": "desk_line", "kind": "line", "points": [[12, 20], [12, 30]], "spacing": 0.6},
-                       {"id": "beds", "kind": "area", "x": 30, "y": 8, "w": 14, "h": 10}],
+                       {"id": "beds", "kind": "area", "x": 30, "y": 8, "w": 14, "h": 10,
+                        "spots": [[32, 10], [36, 10], [40, 10], [32, 16], [36, 16], [40, 16]]}],
             "paths": [{"id": "p1", "from": "door", "to": "desk_line"},
                       {"id": "p2", "from": "desk_line", "to": "beds", "points": [[22, 24]]}],
             "walls": [{"points": [[0, 0], [60, 0], [60, 40], [0, 40], [0, 0]]}]}
   ```
 - `place` joins the fields every block has, and the pool's. Its kind is new: `place`, a choice among the space's place ids.
 - `Move` joins the catalog: `to` (kind `place`, or Python), `speed` (kind `time`), `via` (choice).
-- The static check (`problems`, which runs no code) covers: ids unique across places and paths; a path's ends are places; sizes and spacing above 0; a block's `place` and a Move's `to` exist; a Move with no `to` whose output leads to a block with no place; a Move that some Source reaches with no placed block on the way, the Source included (those entities would have no location); a Move with `via: "paths"` whose `to` no path touches; the image file's name (no folders, a picture's suffix).
+- The static check (`problems`, which runs no code) covers: ids unique across places and paths; a path's ends are places; sizes and spacing above 0; every spot inside its area; a block's `place` and a Move's `to` exist; a Move with no `to` whose output leads to a block with no place; a Move that some Source reaches with no placed block on the way, the Source included (those entities would have no location); a Move with `via: "paths"` whose `to` no path touches; the image file's name (no folders, a picture's suffix).
 
 ### Python API
 
@@ -144,7 +152,7 @@ from vz.space import Space
 sp = m.space = Space(speed=1.4, unit="m", width=60, height=40)
 door = sp.point("door", 2, 20)
 line = sp.line("desk_line", [(12, 20), (12, 30)], spacing=0.6)
-beds = sp.area("beds", 30, 8, 14, 10)
+beds = sp.area("beds", 30, 8, 14, 10, spots=[(32, 10), (36, 10), (40, 10)])
 sp.path(door, line)
 sp.path(line, beds, points=[(22, 24)])
 
@@ -162,10 +170,10 @@ The Replay tab gets a switch, **Flow | Floor**. Floor shows when the trace has a
 - **The floor:** the image, walls, places (areas as soft rooms with their name, lines as a faint track, points as a small mark), and paths as light dashed lines. Pan by drag, zoom by wheel, fit on open.
 - **Entities:** a figure each (a head and shoulders shape; a plain dot when zoomed far out). Colour is by entity type, or by a traced attribute picked from a "colour by" list (acuity, priority).
   - Walking: drawn along the `move` row's route at `length * (t - t0) / time`, facing the way it walks.
-  - In a block with a place: standing at that place by its kind's rule (line, grid, stack).
+  - In a block with a place: standing at that place by its kind's rule (line, spot or grid, stack).
   - In a block with no place: standing where it last was.
   - Blocked: a small mark on the figure. The flow view's "n blocked" becomes visible people who cannot go on.
-- **Resources:** each unit is a figure of another shape and colour. Idle units stand in their pool's place. A busy unit stands beside its holder. A failed unit is greyed at the pool's place. Units past the current shift capacity are not drawn. A pool with no place is not drawn.
+- **Resources:** each unit is a figure of another shape and colour. Idle units stand in their pool's place, on its spots if it has them. A busy unit stands beside its holder. A failed unit is greyed at the pool's place. Units past the current shift capacity are not drawn. A pool with no place is not drawn.
 - **Places** show a count when crowded; hovering one lists the blocks on it and how many are in each.
 - Clicking a figure opens the entity drawer that exists; the charts stay at the side.
 - **Scrub backward** works as now: the server's snapshots (`serve/state.py`) and the page's state (`ui/src/replay.ts`) both learn the `move` row and keep, per entity, its location and its walk in progress.
@@ -177,7 +185,7 @@ A line shows entities in the order they came. For a queue whose discipline is no
 
 The Edit tab gets the same switch, **Logic | Floor**. Logic is the flowchart, unchanged. Floor edits the space and what sits where.
 
-- **Tools:** select, point, area, line, path, wall, image, scale. Drawing a path is a drag from one place to another; a click on the way adds a bend. Shapes move, reshape by their handles, and delete, with the undo history, copy, and right-click menu the flowchart has.
+- **Tools:** select, point, area, line, spot, path, wall, image, scale. The spot tool adds a spot with a click inside an area, or fills the area with rows of them ("6 spots, 2 rows"); spots drag like any shape. Drawing a path is a drag from one place to another; a click on the way adds a bend. Shapes move, reshape by their handles, and delete, with the undo history, copy, and right-click menu the flowchart has.
 - **Scale:** click two points on the picture and type the real distance between them; the image is resized to fit. A ruler shows the unit.
 - **Putting things at places:** drag a block or pool from a list at the side onto a place, or pick `place` in its settings panel. A place shows the names of what is on it.
 - **Move** is in the palette, in a new group, Space. Selecting a Move on the floor highlights its destination and the route from the place of the block before it.
@@ -198,7 +206,8 @@ Nothing here is 3D, but three choices keep it cheap: coordinates are real distan
 - **Property:** the hypothesis recipes gain a random small space and Move stages; all invariants hold.
 - **Model file:** the Python and `.vz.json` twins of the dogfood model below give the same rows; each static-check rule has a test.
 - **Dogfood:** `hospital_ed` gets a floor (door, triage desk and its line, lab, treatment beds, resus bay, exit) in both forms, with EXPECTED numbers written before it runs.
-- **UI:** unit tests for position along a route, the three place layouts, and the state mirror of `move`; Playwright for draw a place and a path, put a block on a place, run, see the Floor view, scrub back.
+- **Spots:** one fixture of rows gives the same spot per entity from `serve/state.py` and from `ui/src/replay.ts`: first free on arrival, kept until leaving, overflow to the grid, a scrub backward landing on the same answer.
+- **UI:** unit tests for position along a route, the place layouts, and the state mirror of `move`; Playwright for draw a place and a path, put a block on a place, run, see the Floor view, scrub back.
 
 ## Build order
 
@@ -216,11 +225,12 @@ Four stages, each one usable on its own, each ending in a look by Harshit.
 - **A place-less hop is a jump, not an error.** It keeps old models valid as places are added one by one.
 - **The background image is a file beside the model**, not inside the JSON. Model files stay small and diffable; a trace moved alone loses its picture.
 - **Paths join only at places.** Simpler than free junctions; a junction costs one click.
+- **Spots are for the eye.** They do not change a walk's length or any number. That keeps them out of the engine and the trace.
 
 ## Left open
 
 - A line's order follows arrival, not the queue's discipline. The trace does not say who is next; a `pick` row would.
-- An area's grid is the UI's guess. Named spots (bed 1, bed 2) that a block fills in order are not built.
+- Spots the model can use: a walk that ends at the spot itself, a model that picks the spot (this patient to bed 4), a spot per resource unit that the entity goes to. All three need the spot in the engine and the trace.
 - Routing by time when paths have their own speed limits; one-way paths are in, speed limits are not.
 - The straight line of `via="straight"` ignores walls.
 - Insert a Move from a connection's right-click menu.
