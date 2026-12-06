@@ -1,0 +1,227 @@
+# vz 2D: space, real movement, and the floor view (Phase 5a)
+
+Date: 2026-12-06
+Status: draft, waiting for Harshit's approval. Nothing is built.
+Builds on: `2026-11-30-vz-core-design.md` (roadmap item 5, the trace, the port layer), `2026-12-01-replay-ui-design.md`, `2026-12-02-model-file-design.md`, `2026-12-02-editor-design.md`.
+
+Harshit decided (2026-12-06): movement is real. A drawn floor plan, entities walk paths with a distance and a speed that cost sim time, resources are visible at stations, queues are lines of people. "Like AnyLogic's 2D." Everything else below is my call; correct any.
+
+## Intent
+
+Today a model is a flowchart and nothing in it has a place. Moving from one block to the next takes zero sim time, and the replay's gliding dots are for the eye only. A buyer comparing vz with AnyLogic wants to see their floor: people walking from the door to triage, a line forming at the desk, nurses at beds. And the walk must count: a ward 40 m from the lab has longer lab turnarounds than one 5 m away, and the model should say so.
+
+## Goals
+
+- A model can have a **space**: a floor with a scale, places, paths between them, walls, and a background image.
+- A **Move** block: an entity walks from where it is to a place, along the paths, and the walk takes `distance / speed` of sim time.
+- Blocks and pools can sit at a place. Entities in a block are drawn there; a queue at a line is a line of people; idle resource units are drawn at their pool's place and busy ones beside the entity that holds them.
+- A **Floor view** in the replay: the run played on the floor, with the same play, pause, speed, scrub backward, charts, and entity drawer as the flow view.
+- A **Floor view** in the editor: draw places, paths, and walls, set the scale, put blocks at places.
+- Both the Python API and the model file (`.vz.json`), giving the same trace rows, as everywhere else.
+- **A model with no space is untouched**: the same trace file, header included, byte for byte.
+
+## Non-goals (later, each its own spec)
+
+- Resources that walk (a nurse going to the patient, a forklift, an AGV). In 5a a unit is at its pool's place or beside its holder, and gets there in zero time.
+- Entities that get in each other's way: path capacity, congestion, pedestrian physics. Walkers pass through each other.
+- Conveyors (spacing, accumulation). The roadmap names them; they are a second movement block on the same space.
+- More than one floor, lifts, stairs.
+- 3D. The space is built so 3D is another view of it (see "For 3D").
+- Free movement off the paths, and routing around walls. Walls are drawn, not solved.
+- Pictures or sprites per entity type. Figures are drawn shapes.
+
+## Anti-goals
+
+- Movement that is drawn but not simulated, or simulated but drawn differently. The animation shows the `move` rows of the trace and nothing else.
+- A route worked out twice, once in Python and once in TypeScript, that could differ. The engine picks the route and writes it down; the UI only draws it.
+- Any change to the port layer. Entities still move between blocks only through ports, in zero time. Walking happens inside a block.
+- A valid model of today giving a different trace.
+
+## Approaches considered
+
+### How walking costs time
+
+| | Approach | Trade-off |
+|---|---|---|
+| **A (picked)** | A `Move` block. The entity is inside it while it walks | no change to ports or to any existing block; old models are untouched by construction; the walk is an ordinary block visit, so stats, the journey table, capacity, `remove()`, and hooks already work on it; costs one more block on the canvas per walk |
+| B | Travel on connections: when both ends have places, the transfer takes time | no extra block; but an entity in transit is in no block, which breaks the handshake (`exit` then `enter` back to back), the invariants, blocking, and `remove()`. It rewrites the one layer everything rests on |
+| C | A `travel=` option on every block | nothing new on the canvas; every block grows a second delay with its own interrupt and blocking rules, and a walk cannot be measured or capped on its own |
+
+A is also what AnyLogic does (MoveTo). B stays possible later as sugar: the editor can insert a Move on a connection.
+
+### How the floor is drawn
+
+| | Approach | Trade-off |
+|---|---|---|
+| **A (picked)** | Our own Canvas 2D renderer with its own pan and zoom | no new dependency; the replay's dots already work this way; fine to about 20,000 figures a frame |
+| B | PixiJS (WebGL) | faster past that; a new dependency and a second render stack before anyone needs it |
+| C | React Flow with custom nodes | reuses pan, zoom, and selection; it is a graph tool, and walls, images, polylines, and thousands of figures all fight it |
+
+`ponytail:` Canvas 2D; move the figure layer to WebGL if a model with tens of thousands of walkers drops frames. The 3D view will bring three.js on its own.
+
+## Design
+
+### The space
+
+One per model. Coordinates are in distance units (the unit is the user's: metres, feet), x to the right, y down, as on a drawing.
+
+| Thing | What it is |
+|---|---|
+| `unit` | a label for the distance unit, shown on the ruler. Default `"m"` |
+| `speed` | the default walking speed, distance units per time unit. Default 1 |
+| `width`, `height` | the floor's size, for the first view and the editor's page |
+| `image` | an optional background: a file beside the model file, with `x`, `y`, and `width` in distance units (height follows the picture) |
+| **places** | where things are. Each has an `id` and a kind |
+| **paths** | polylines between two places. `from`, `to`, optional inner `points`, optional `oneway` |
+| **walls** | polylines. Drawn only |
+
+Place kinds:
+
+- **point** (`x`, `y`): a spot. Several entities there stack, with a count.
+- **area** (`x`, `y`, `w`, `h`): a room, a ward, a waiting room. Entities stand on a grid inside it, in arrival order.
+- **line** (`points`, `spacing`): a queue line. The first point is the head. Entities stand along it head first, `spacing` apart; past the tail they bunch with a count.
+
+Every place has an **anchor**, the point paths attach to and walkers arrive at: a point is its own anchor, an area's is its centre, a line's is its tail. `anchor: [x, y]` overrides it.
+
+Paths join only at places. A junction is a point place with no block on it. So the path network is a plain graph: places are nodes, paths are edges, an edge's length is its polyline's length.
+
+### Where an entity is
+
+Every entity has a location: nothing, a place, or a point part way along a path (a path id and a distance from its `from` end).
+
+- Created in a block that has a place (Source, Custom, Split, Batch): it is at that place. A clone starts where its original is. A batch entity starts at the Batch block's place, or where its first member is. Unbatched members come out where the batch is.
+- Entering a block that has a place: it is at that place. If it was somewhere else and no Move came between, it jumps there in zero time. That is allowed (a model may not care about one walk) and the Floor views draw such a connection dashed.
+- Entering a block with no place: it stays where it was.
+- After a Move: it is at the Move's destination.
+
+### Move
+
+`Move(id, to=None, *, speed=None, via="paths", **block_kw)`. One input, one output.
+
+- **`to`**: a place, or `callable(entity[, rng]) -> place` (the nearest free bed, the shortest line). Left out, it is the place of the block this Move's output is connected to, which makes the common case need no settings: `Source(place=door) -> Move -> Queue(place=waiting)`.
+- **`speed`**: a number, a Dist, or `callable(entity, t[, rng])`, sampled once as the walk starts (a wheelchair is slower than a walker). Left out, the space's `speed`. It must be a real number above 0; `math.inf` means the walk takes no time.
+- **`via`**: `"paths"` (the shortest route over the path network, by length; ties go to the route whose path ids sort first, so a seed always gives the same route) or `"straight"` (one straight line, for a model with no paths drawn).
+- When an entity enters, Move works out the route and its length `L`, samples the speed `v`, records one `move` row, holds the entity for `L / v`, sets its location to the destination, and sends it on. If the next block is full, the entity waits blocked at the destination, like any block's blocked entity.
+- **Removed mid-walk** (`remove()`, a timeout elsewhere): the entity's location is the point it had reached, `L * (now - t0) / T` along the route. A later Move starts from that point.
+- Capacity, `on_full`, `accept`, and the hooks are the Block ones. `capacity=5` on a Move is a corridor that holds five.
+
+Errors, each naming the block: an entity with no location reaches a Move ("give the block that creates it a place"); no route from where it is to `to`; `to` is not a place of this model; a Move in a model with no space.
+
+### Trace
+
+- **Header.** `graph.space` holds the space as written (places, paths, walls, speed, unit, size, image file name). A block or pool with a place lists `place` in its params. Both keys are absent when not set, so a model with no space has the header it has today.
+- **One new kind, `move`.** Recorded by the Move block as a walk starts: `entity`, `block`, and `data = {"from": place id or {"path", "at"}, "to": place id, "paths": [path ids in order, [] for straight], "length": L, "time": T}`. `time` may be 0.
+- Nothing is recorded at arrival: it is at `t + time`, unless an `exit` of that entity from that block comes first, which is a walk cut short.
+- A jump (entering a placed block from elsewhere) needs no row: the `enter` and the header say it.
+
+Invariants added: a `move` row only at a Move block, for an entity that is in it, at most once per visit; `length` and `time` are numbers >= 0; `to` and every path id exist in the header's space; consecutive paths share a place.
+
+Stats added, from `move` rows after warmup: per Move block `mean_distance` and `mean_speed`; system `mean_distance` per departed root entity. Time spent walking is already the Move block's time in block.
+
+### Model file
+
+- A new top key `space`, shaped as the table above:
+  ```json
+  "space": {"unit": "m", "speed": 1.4, "width": 60, "height": 40,
+            "image": {"file": "ed-floor.png", "x": 0, "y": 0, "width": 60},
+            "places": [{"id": "door", "kind": "point", "x": 2, "y": 20},
+                       {"id": "desk_line", "kind": "line", "points": [[12, 20], [12, 30]], "spacing": 0.6},
+                       {"id": "beds", "kind": "area", "x": 30, "y": 8, "w": 14, "h": 10}],
+            "paths": [{"id": "p1", "from": "door", "to": "desk_line"},
+                      {"id": "p2", "from": "desk_line", "to": "beds", "points": [[22, 24]]}],
+            "walls": [{"points": [[0, 0], [60, 0], [60, 40], [0, 40], [0, 0]]}]}
+  ```
+- `place` joins the fields every block has, and the pool's. Its kind is new: `place`, a choice among the space's place ids.
+- `Move` joins the catalog: `to` (kind `place`, or Python), `speed` (kind `time`), `via` (choice).
+- The static check (`problems`, which runs no code) covers: ids unique across places and paths; a path's ends are places; sizes and spacing above 0; a block's `place` and a Move's `to` exist; a Move with no `to` whose output leads to a block with no place; a Move that some Source reaches with no placed block on the way, the Source included (those entities would have no location); a Move with `via: "paths"` whose `to` no path touches; the image file's name (no folders, a picture's suffix).
+
+### Python API
+
+```python
+from vz.blocks import Move
+from vz.space import Space
+
+sp = m.space = Space(speed=1.4, unit="m", width=60, height=40)
+door = sp.point("door", 2, 20)
+line = sp.line("desk_line", [(12, 20), (12, 30)], spacing=0.6)
+beds = sp.area("beds", 30, 8, 14, 10)
+sp.path(door, line)
+sp.path(line, beds, points=[(22, 24)])
+
+src  = m.add(Source("arrivals", dist.expo(10), place=door))
+walk = m.add(Move("to_desk"))                    # to: the next block's place
+q    = m.add(Queue("desk", place=line))
+```
+
+`Space` is plain data plus `route(a, b)` and `length(...)`. It lives in `src/vz/space.py`; Move in `src/vz/blocks/move.py`. A user who wants another routing rule subclasses `Space` and overrides `route`.
+
+### Floor view: the replay
+
+The Replay tab gets a switch, **Flow | Floor**. Floor shows when the trace has a space and is then the default. `vz serve` gets it too: it is the same app.
+
+- **The floor:** the image, walls, places (areas as soft rooms with their name, lines as a faint track, points as a small mark), and paths as light dashed lines. Pan by drag, zoom by wheel, fit on open.
+- **Entities:** a figure each (a head and shoulders shape; a plain dot when zoomed far out). Colour is by entity type, or by a traced attribute picked from a "colour by" list (acuity, priority).
+  - Walking: drawn along the `move` row's route at `length * (t - t0) / time`, facing the way it walks.
+  - In a block with a place: standing at that place by its kind's rule (line, grid, stack).
+  - In a block with no place: standing where it last was.
+  - Blocked: a small mark on the figure. The flow view's "n blocked" becomes visible people who cannot go on.
+- **Resources:** each unit is a figure of another shape and colour. Idle units stand in their pool's place. A busy unit stands beside its holder. A failed unit is greyed at the pool's place. Units past the current shift capacity are not drawn. A pool with no place is not drawn.
+- **Places** show a count when crowded; hovering one lists the blocks on it and how many are in each.
+- Clicking a figure opens the entity drawer that exists; the charts stay at the side.
+- **Scrub backward** works as now: the server's snapshots (`serve/state.py`) and the page's state (`ui/src/replay.ts`) both learn the `move` row and keep, per entity, its location and its walk in progress.
+- A trace with no image file to hand (opened with `vz serve` from elsewhere) draws without the background and says so once.
+
+A line shows entities in the order they came. For a queue whose discipline is not FIFO that is not the order they will leave in; see "Left open".
+
+### Floor view: the editor
+
+The Edit tab gets the same switch, **Logic | Floor**. Logic is the flowchart, unchanged. Floor edits the space and what sits where.
+
+- **Tools:** select, point, area, line, path, wall, image, scale. Drawing a path is a drag from one place to another; a click on the way adds a bend. Shapes move, reshape by their handles, and delete, with the undo history, copy, and right-click menu the flowchart has.
+- **Scale:** click two points on the picture and type the real distance between them; the image is resized to fit. A ruler shows the unit.
+- **Putting things at places:** drag a block or pool from a list at the side onto a place, or pick `place` in its settings panel. A place shows the names of what is on it.
+- **Move** is in the palette, in a new group, Space. Selecting a Move on the floor highlights its destination and the route from the place of the block before it.
+- The problems list, the status line, and Run work the same in both views. A problem about a place or path selects it on the floor.
+- Every space edit is a pure function in `ui/src/edit/doc.ts`, like every other edit.
+- The server serves a model's background image from the model's folder, and takes an upload into it: picture suffixes only (`png`, `jpg`, `jpeg`, `webp`, `svg`), a size cap, never outside the folder (`inside` stays the gate). An SVG is only ever shown through `<img>`, so nothing in it runs.
+
+### For 3D
+
+Nothing here is 3D, but three choices keep it cheap: coordinates are real distances, not pixels; the route is in the trace, so a 3D view needs no routing; places and walls are plain geometry a 3D view can extrude.
+
+## Tests
+
+- **Golden:** a deterministic walk (known lengths and speed, exact `move` rows and arrival times); a route with a tie; a walk cut short and the next Move starting from the point reached; a jump; `via="straight"`; speed from a callable.
+- **Analytical:** M/M/1 with a walk of fixed length before the queue and after it: time in system is W plus the two walk times, against the closed form, as a `vz validate` case. A corridor (`capacity` on a Move) as an M/D/c/c loss system against Erlang B.
+- **Invariants** for `move`, with a broken trace per rule.
+- **Determinism:** the same seed gives the same file. **Unchanged models:** every golden, dogfood, and example trace is byte-identical to `main`, header included.
+- **Property:** the hypothesis recipes gain a random small space and Move stages; all invariants hold.
+- **Model file:** the Python and `.vz.json` twins of the dogfood model below give the same rows; each static-check rule has a test.
+- **Dogfood:** `hospital_ed` gets a floor (door, triage desk and its line, lab, treatment beds, resus bay, exit) in both forms, with EXPECTED numbers written before it runs.
+- **UI:** unit tests for position along a route, the three place layouts, and the state mirror of `move`; Playwright for draw a place and a path, put a block on a place, run, see the Floor view, scrub back.
+
+## Build order
+
+Four stages, each one usable on its own, each ending in a look by Harshit.
+
+1. **Engine:** `Space`, locations, `Move`, the `move` row, invariants, stats, the model file, validate cases, the hospital floor. Ends with `vz run` and `vz trace` showing real walks.
+2. **Replay Floor view.** Ends with the hospital run playing on its floor.
+3. **Editor Floor view.** Ends with a floor drawn from nothing in the browser.
+4. **The report:** walking distances in the tables. Small.
+
+## Decisions I made that you may want to change
+
+- **Resources do not walk in 5a.** "Resources visible at stations" reads as static to me. Walking staff and vehicles are the next spec, and the biggest gap against AnyLogic after this.
+- **No congestion.** Walkers pass through each other; a corridor's limit is a Move's `capacity`.
+- **A place-less hop is a jump, not an error.** It keeps old models valid as places are added one by one.
+- **The background image is a file beside the model**, not inside the JSON. Model files stay small and diffable; a trace moved alone loses its picture.
+- **Paths join only at places.** Simpler than free junctions; a junction costs one click.
+
+## Left open
+
+- A line's order follows arrival, not the queue's discipline. The trace does not say who is next; a `pick` row would.
+- An area's grid is the UI's guess. Named spots (bed 1, bed 2) that a block fills in order are not built.
+- Routing by time when paths have their own speed limits; one-way paths are in, speed limits are not.
+- The straight line of `via="straight"` ignores walls.
+- Insert a Move from a connection's right-click menu.
+- Performance of the figure layer past about 20,000 on screen.
