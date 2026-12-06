@@ -63,9 +63,11 @@ interface Props {
   onMove: (to: Record<string, { x: number; y: number }>) => void
   onConnect: (from: string, out: string, to: string, inp: string) => void
   onRemove: (nodes: string[], edges: number[]) => void
+  // a right click: on a node, on a connection (its index), or on the empty canvas (neither)
+  onMenu: (at: { x: number; y: number; node?: string; edge?: number }) => void
 }
 
-export function Canvas({ doc, check, picked, onPick, onAdd, onMove, onConnect, onRemove }: Props) {
+export function Canvas({ doc, check, picked, onPick, onAdd, onMove, onConnect, onRemove, onMenu }: Props) {
   const flow = useReactFlow()
   // Nodes and edges live in React Flow's state (it keeps measured sizes and selection there);
   // the document is the truth and is copied in on every change.
@@ -105,6 +107,12 @@ export function Canvas({ doc, check, picked, onPick, onAdd, onMove, onConnect, o
     onAdd(type, at.x - 80, at.y - 28) // the pointer holds the middle of the new node
   }
 
+  const menu = (e: { preventDefault: () => void; clientX: number; clientY: number }, on: { node?: string; edge?: number } = {}) => {
+    e.preventDefault()
+    onMenu({ x: e.clientX, y: e.clientY, ...on })
+  }
+  const empty = blocks(doc).length + pools(doc).length === 0
+
   return (
     <div className="canvas" onDrop={drop} onDragOver={(e) => { if (e.dataTransfer.types.includes(DRAG_TYPE)) e.preventDefault() }}>
       <ReactFlow
@@ -115,11 +123,22 @@ export function Canvas({ doc, check, picked, onPick, onAdd, onMove, onConnect, o
         onConnect={(c: Connection) => { if (c.sourceHandle && c.targetHandle) onConnect(c.source, c.sourceHandle, c.target, c.targetHandle) }}
         onDelete={({ nodes: ns, edges: es }) => onRemove(ns.map((n) => n.id), es.map((e) => (e.data as { index: number }).index))}
         onSelectionChange={selectionChanged}
+        onNodeContextMenu={(e, n) => menu(e, { node: n.id })}
+        onSelectionContextMenu={(e, ns) => menu(e, { node: ns[0]?.id })}
+        onEdgeContextMenu={(e, edge) => menu(e, { edge: (edge.data as { index: number }).index })}
+        onPaneContextMenu={(e) => menu(e)}
         deleteKeyCode={['Backspace', 'Delete']} minZoom={0.1}
       >
         <Background />
         <Controls showInteractive={false} />
       </ReactFlow>
+      {empty && (
+        <div className="empty">
+          <p>Drag a block from the left onto the canvas.</p>
+          <p>Connect ports: drag from an output on the right of a block to an input on the left of another.</p>
+          <p>Press Run when the model has no problems.</p>
+        </div>
+      )}
     </div>
   )
 }

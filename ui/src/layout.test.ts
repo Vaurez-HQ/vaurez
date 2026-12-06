@@ -28,6 +28,22 @@ test('layout gives every block a node and every connection an edge, flowing righ
   expect(x(source)).toBeLessThan(x(sink))
 })
 
+test('layout with given positions: those blocks sit there, the rest keep the automatic place, lines meet their blocks', async () => {
+  const auto = await layout(graph)
+  const [a, b] = graph.blocks.map((x: any) => x.id)
+  const l = await layout(graph, { [a]: { x: 1000, y: -500 }, [b]: { x: 0, y: 0 } })
+  const node = (lay: typeof l, id: string) => lay.nodes.find((n) => n.id === id)!
+  expect(node(l, a)).toMatchObject({ x: 1000, y: -500 })
+  expect(node(l, b)).toMatchObject({ x: 0, y: 0 })
+  for (const n of l.nodes) if (n.id !== a && n.id !== b) expect(node(l, n.id)).toEqual(node(auto, n.id))
+  l.edges.forEach((e) => {
+    const f = node(l, e.from)
+    const t = node(l, e.to)
+    expect(e.points[0]).toEqual({ x: f.x + f.w, y: f.y + f.h / 2 })
+    expect(e.points.at(-1)).toEqual({ x: t.x, y: t.y + t.h / 2 })
+  })
+})
+
 test('counters at row 4999 match counts computed from where', () => {
   const s = assembly.states[4] as unknown as State
   expect(s.seq).toBe(4999)

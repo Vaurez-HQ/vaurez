@@ -613,11 +613,33 @@ def _json_default(default):
     return default.__name__ if isinstance(default, type) else default
 
 
+# The palette's words: a group and one plain line per type. `describe` hands them to the editor.
+ABOUT = {
+    "Source": ("Flow", "Makes entities, one per interarrival time."),
+    "Sink": ("Flow", "Takes entities out of the model and counts them."),
+    "Delay": ("Flow", "Holds each entity for a time, many at once."),
+    "Queue": ("Flow", "Holds entities in order until the next block takes them."),
+    "SelectOutput": ("Flow", "Sends each entity out one of several ports."),
+    "Seize": ("Resources", "Takes units from a resource pool, waiting while none are free."),
+    "Release": ("Resources", "Gives back the units an entity seized."),
+    "Service": ("Resources", "Seize, delay, and release in one block."),
+    "ResourcePool": ("Resources", "A pool of units that entities seize and release."),
+    "Batch": ("Batching", "Packs several entities into one."),
+    "Unbatch": ("Batching", "Unpacks a batch into the entities it holds."),
+    "Split": ("Batching", "Makes clones of each entity; they leave by their own port."),
+    "Combine": ("Batching", "Lets an original go on once its clones have all arrived."),
+    "Hold": ("Control", "A gate: entities pass while it is open and wait while closed."),
+    "Wait": ("Control", "Keeps entities until they are freed or a condition holds."),
+    "Custom": ("Custom", "Runs your own Python process for each entity."),
+}
+
+
 def describe() -> dict:
     """The catalog as JSON, for the editor: per type its fields in panel order (the type's own, then
     the ones every block shares) with kind, options, default, and whether required or shared; and
-    each distribution's parameter names."""
+    each distribution's parameter names; and each type's palette group and one-line text."""
     return {
+        "about": {name: {"group": ABOUT[name][0], "text": ABOUT[name][1]} for name in CATALOG},
         "types": {
             name: sorted(({"name": key, "kind": field.kind, "options": list(field.options),
                            "default": _json_default(_DEFAULTS[name][key]),

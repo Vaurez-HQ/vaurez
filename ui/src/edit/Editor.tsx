@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import App from '../App'
 import { layout } from '../layout'
-import { cancelRun, checkModel, getRun, hasReplay, openModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
-import { Canvas, DRAG_TYPE } from './Canvas'
+import { cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
+import { Canvas } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { Menu } from './Menu'
+import { Palette, POOL } from './Palette'
 import { Panel } from './Panel'
+import { clearDraft, load as loadPrefs, offer, readDraft, recent, save as savePrefs, writeDraft } from './prefs'
+import { askName, fileUrl, makeNew } from './Start'
 
 // What a new block starts with, so it is valid the moment it lands: the fields its type cannot do without.
 const STARTS: Record<string, Record<string, unknown>> = {
@@ -14,12 +18,12 @@ const STARTS: Record<string, Record<string, unknown>> = {
   SelectOutput: { probs: [0.5, 0.5] },
   Custom: { process: null },
 }
-const POOL = 'Pool'
 
 // A file with no positions gets the replay's automatic layout; pools go in a row under the blocks.
-async function placed(doc: Doc): Promise<Doc> {
+// `all` (Tidy layout): every block and pool is placed again.
+async function placed(doc: Doc, all = false): Promise<Doc> {
   const bs = blocks(doc)
-  const loose = (i: { x?: unknown; y?: unknown }) => typeof i.x !== 'number' || typeof i.y !== 'number'
+  const loose = (i: { x?: unknown; y?: unknown }) => all || typeof i.x !== 'number' || typeof i.y !== 'number'
   const to: Record<string, { x: number; y: number }> = {}
   let floor = Math.max(0, ...bs.filter((b) => !loose(b)).map((b) => b.y! + 120))
   if (bs.some(loose)) {
@@ -34,7 +38,50 @@ async function placed(doc: Doc): Promise<Doc> {
   return Object.keys(to).length ? move(doc, to) : doc
 }
 
-export function Editor({ opened }: { opened: Opened }) {
+const SHORTCUTS = [
+  ['Ctrl+S', 'save'],
+  ['Ctrl+Z', 'undo'],
+  ['Ctrl+Shift+Z, Ctrl+Y', 'redo'],
+  ['Ctrl+A', 'select all'],
+  ['Ctrl+C', 'copy the selection'],
+  ['Ctrl+X', 'cut the selection'],
+  ['Ctrl+V', 'paste'],
+  ['Ctrl+D', 'duplicate the selection'],
+  ['Delete, Backspace', 'delete the selection'],
+  ['Shift+drag', 'select with a box'],
+  ['Ctrl+click', 'add to the selection'],
+  ['Right click', 'the menu for a block, a connection, or the canvas'],
+  ['?', 'this list'],
+  ['Escape', 'close a menu or this list'],
+]
+
+// The document the screen shows now, for the crash screen's download.
+let current: { name: string; doc: Doc } | null = null
+
+// Crash (an error inside the editor): say so, offer a reload and the document as it was. The draft
+// in local storage already holds the edits.
+class Crash extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+  static getDerivedStateFromError(error: Error) { return { error } }
+  render() {
+    if (!this.state.error) return this.props.children
+    const download = () => {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(current!.doc, null, 2)], { type: 'application/json' }))
+      a.download = current!.name
+      a.click()
+    }
+    return (
+      <div className="err">
+        The editor stopped on an error: {this.state.error.message}. Your unsaved edits are kept as a draft in this browser.
+        <button onClick={() => location.reload()}>Reload</button>
+        {current && <button onClick={download}>Download the document</button>}
+      </div>
+    )
+  }
+}
+
+export function Editor({ opened, root }: { opened: Opened; root: string }) {
   const why = broken(opened.doc)
   if (why) {
     return (
@@ -44,10 +91,10 @@ export function Editor({ opened }: { opened: Opened }) {
       </div>
     )
   }
-  return <ReactFlowProvider><Screen opened={opened} /></ReactFlowProvider>
+  return <Crash><ReactFlowProvider><Screen opened={opened} root={root} /></ReactFlowProvider></Crash>
 }
 
-function Screen({ opened }: { opened: Opened }) {
+function Screen({ opened, root }: { opened: Opened; root: string }) {
   const flow = useReactFlow()
   const [h, setH] = useState<History | null>(null)
   const [saved, setSaved] = useState<Doc | null>(null) // the document as it is on disk
@@ -65,19 +112,45 @@ function Screen({ opened }: { opened: Opened }) {
   const [run, setRun] = useState<RunStatus>({ state: 'idle', id: 0 })
   const [shown, setShown] = useState<number | null>(null) // the finished run that Replay and Results show
   const [ranDoc, setRanDoc] = useState<Doc | null>(null) // the document that run was made from
+  // where that document has its blocks: the Replay tab puts them there
+  const ranAt = useMemo(() => ranDoc ? Object.fromEntries(blocks(ranDoc).filter((b) => typeof b.x === 'number' && typeof b.y === 'number').map((b) => [b.id, { x: b.x!, y: b.y! }])) : undefined, [ranDoc])
   const started = useRef<Doc | null>(null) // the document of the run now going
   const [hidden, setHidden] = useState(0) // the failed run whose message was dismissed
+  const [restore, setRestore] = useState<{ doc: Doc; stamp: string | null; changed: boolean } | null>(null) // a draft from before, on offer
+  const [auto, setAuto] = useState(() => loadPrefs().autosave)
+  const leaving = useRef(false) // asked already: no second warning from the browser
+  const menu = useRef<HTMLDetailsElement>(null)
+  // the right-click menu; `paste`: whether there was a copy when it opened
+  const [context, setContext] = useState<{ x: number; y: number; node?: string; edge?: number; paste?: boolean } | null>(null)
+  const closeContext = useCallback(() => setContext(null), [])
+  const [help, setHelp] = useState(false) // the shortcut list
 
-  const load = useCallback((o: Opened) => {
+  const load = useCallback((o: Opened, text?: string) => {
     placed(o.doc).catch(() => o.doc).then((doc) => {
-      setH(start(doc)); setSaved(doc); setStamp(o.stamp); setSelected(null); setNotice(null)
+      setH(start(doc)); setSaved(doc); setStamp(o.stamp); setSelected(null); setNotice(text ? { text } : null)
+      setRestore(offer(readDraft(root, o.file), doc, o.stamp))
     })
-  }, [])
+  }, [root])
   useEffect(() => load(opened), [opened, load])
 
   const doc = h?.doc
   const dirty = doc !== saved
   const change = useCallback((next: Doc) => setH((cur) => cur && commit(cur, next)), [])
+  useEffect(() => { if (doc) current = { name: opened.name, doc } }, [doc, opened.name])
+  useEffect(() => { document.title = `${dirty ? '*' : ''}${opened.name}` }, [dirty, opened.name])
+
+  // Drafts: unsaved edits go to local storage on every edit; saved (or undone back to saved) clears
+  // it. A draft on offer is left alone until Restore or Discard.
+  // ponytail: written on every edit; a timer if writing a big model makes typing slow
+  // Editing past the offer replaces the old draft: the newest edits are the ones a crash must keep.
+  const undrafted = useRef(false) // told once that the browser would not keep a draft
+  useEffect(() => {
+    if (!doc || (restore && !dirty)) return
+    if (!dirty) return clearDraft(root, opened.file)
+    if (writeDraft(root, opened.file, doc, stamp) || undrafted.current) return
+    undrafted.current = true
+    setNotice({ text: 'This browser would not keep a draft (its storage is full or off). Save to keep your edits.' })
+  }, [doc, dirty, stamp, restore, root, opened.file])
 
   // Check after every edit, a moment after the last one. An answer to an older document is dropped.
   useEffect(() => {
@@ -87,52 +160,150 @@ function Screen({ opened }: { opened: Opened }) {
     return () => { live = false; clearTimeout(timer) }
   }, [doc])
 
-  const save = useCallback((force = false) => {
-    if (!doc) return
-    saveModel(doc, stamp, force).then(
-      (r) => { setSaved(doc); setStamp(r.stamp); setNotice(null) },
-      (e: Error & { status?: number }) => setNotice({ text: `Not saved: ${e.message}`, stale: e.status === 409 }),
-    )
-  }, [doc, stamp])
+  // A failed save always sets `stale` (true or false): auto save waits while that notice shows.
+  // Saves go one at a time, each with the stamp the one before it got back: two at once would
+  // send the same stamp, and the second would look like a file changed on disk.
+  const live = useRef({ doc, stamp, dirty })
+  useEffect(() => { live.current = { doc, stamp, dirty } })
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const save = useCallback((force = false): Promise<boolean> => {
+    const next = queue.current.then(() => {
+      const { doc, stamp } = live.current
+      if (!doc) return false
+      return saveModel(opened.file, doc, stamp, force).then(
+        (r) => { live.current.stamp = r.stamp; setSaved(doc); setStamp(r.stamp); setNotice(null); return true },
+        (e: Error & { status?: number }) => { setNotice({ text: `Not saved: ${e.message}`, stale: e.status === 409 }); return false },
+      )
+    })
+    queue.current = next
+    return next
+  }, [opened.file])
   const reload = () => {
     if (dirty && !confirm('Drop your unsaved edits and load the file from disk?')) return
-    openModel().then(load, (e: Error) => setNotice({ text: e.message }))
+    clearDraft(root, opened.file)
+    openModel(opened.file).then((o) => load(o), (e: Error) => setNotice({ text: e.message }))
   }
 
+  // Auto save: 1 s after the last edit; stops at a failed save (a stale file shows Overwrite or Load).
+  useEffect(() => {
+    if (!auto || !dirty || notice?.stale !== undefined) return
+    const timer = setTimeout(() => save(), 1000)
+    return () => clearTimeout(timer)
+  }, [auto, dirty, notice, save])
+
+  // Changed on disk: asked when the window comes back into view.
+  // ponytail: no file watcher; a watcher if someone edits the JSON side by side with the editor
+  useEffect(() => {
+    const look = () => {
+      if (document.visibilityState !== 'visible') return
+      // after any save now going, and against the stamp and edits of the moment the answer comes
+      queue.current.then(() => getStamp(opened.file)).then(({ stamp: now }) => {
+        const { stamp, dirty } = live.current
+        if (now === stamp) return
+        if (now === null) setNotice({ text: `${opened.name} is not on disk any more. Overwrite writes it again.`, stale: true })
+        else if (dirty) setNotice({ text: `${opened.name} changed on disk.`, stale: true })
+        else openModel(opened.file).then((o) => load(o, `${opened.name} changed on disk; loaded it again.`), () => {})
+      }, () => {})
+    }
+    window.addEventListener('focus', look)
+    document.addEventListener('visibilitychange', look)
+    return () => { window.removeEventListener('focus', look); document.removeEventListener('visibilitychange', look) }
+  }, [opened.file, opened.name, load])
+
+  // Moving to another file is a page load (the file is in the URL). Asked first when there are
+  // unsaved edits; they stay as a draft either way.
+  const navigate = (url: string) => { leaving.current = true; location.href = url }
+  const mayLeave = () => !dirty || confirm(`${opened.name} has unsaved edits. Leave it? They stay as a draft you can restore when you open it again.`)
+  const fileNew = () => { if (mayLeave()) makeNew().then((f) => { if (f) navigate(fileUrl(f)) }) }
+  const saveAs = () => {
+    const to = askName('Save as: file name', opened.file)
+    if (!to || !doc) return
+    saveModel(to, doc, null, false, true).then(
+      () => { if (!restore) clearDraft(root, opened.file); navigate(fileUrl(to)) }, // a draft still on offer is not this document
+      (e: Error) => alert(`Not saved: ${e.message}`),
+    )
+  }
+  const rename = async () => {
+    const to = askName('Rename to', opened.file)
+    if (!to || to === opened.file) return
+    // the file moves on disk, so the edits go into it first
+    if ((dirty || stamp === null) && !(confirm('Rename saves your edits first. Go on?') && await save())) return
+    renameModel(opened.file, to).then(
+      (r) => {
+        const draft = readDraft(root, opened.file)
+        if (draft) { writeDraft(root, r.file, draft.doc, draft.stamp); clearDraft(root, opened.file) }
+        const p = loadPrefs()
+        savePrefs(recent({ ...p, recent: p.recent.filter((x) => x.root !== root || x.file !== opened.file) }, root, r.file))
+        navigate(fileUrl(r.file))
+      },
+      (e: Error) => alert(`Not renamed: ${e.message}`),
+    )
+  }
+  // A click outside the File menu closes it.
+  useEffect(() => {
+    const close = (e: PointerEvent) => { if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false }
+    window.addEventListener('pointerdown', close)
+    return () => window.removeEventListener('pointerdown', close)
+  }, [])
+
+  // What the keys and the right-click menu do to the canvas.
+  const copy = (ids: string[]) => { if (doc && ids.length) clip.current = { clip: copyOf(doc, ids), times: 0 } }
+  // Pastes the copy a step further each time, so copies do not stack; or with its corner at `at`.
+  const pasteClip = (at?: { x: number; y: number }) => {
+    if (!doc || !clip.current) return
+    const c = clip.current.clip
+    const items = [...c.blocks, ...c.pools]
+    const step = 30 * ++clip.current.times
+    const [dx, dy] = at ? [at.x - Math.min(...items.map((i) => i.x ?? 0)), at.y - Math.min(...items.map((i) => i.y ?? 0))] : [step, step]
+    const pasted = paste(doc, c, dx, dy)
+    change(pasted.doc)
+    pick(pasted.ids)
+  }
+  const cut = (ids: string[]) => { if (doc && ids.length) { copy(ids); change(remove(doc, ids)); pick([]) } }
+  const selectAll = () => { if (doc) pick([...blocks(doc), ...pools(doc)].map((i) => i.id)) }
+  const tidy = () => {
+    if (!doc) return
+    placed(doc, true).then((next) => {
+      change(next)
+      setTimeout(() => void flow.fitView({ maxZoom: 1, padding: 0.15 }), 50) // once React Flow has the new places
+    }, (e: Error) => setNotice({ text: `Tidy layout failed: ${e.message}` }))
+  }
+
+  // Registered again on every render, so it always sees the document and selection on the screen.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return
+      const mod = e.metaKey || e.ctrlKey
       const k = e.key.toLowerCase()
-      if (k === 's') { e.preventDefault(); save() }
-      // in a text box, undo belongs to the text being typed
-      if ((e.target as HTMLElement).closest?.('input, textarea, select')) return
+      if (mod && k === 's') { e.preventDefault(); save() }
+      if (k === 'escape') setHelp(false)
+      // in a text box, keys belong to the text being typed; on another tab, there is no canvas
+      if ((e.target as HTMLElement).closest?.('input, textarea, select') || tab !== 'edit') return
+      if (!mod) { if (e.key === '?') setHelp(true); return }
       if (k === 'z') { e.preventDefault(); setH((cur) => cur && (e.shiftKey ? redo(cur) : undo(cur))) }
       if (k === 'y') { e.preventDefault(); setH((cur) => cur && redo(cur)) }
-      if (!doc) return
-      if ((k === 'c' || k === 'd') && picked.length) clip.current = { clip: copyOf(doc, picked), times: 0 }
+      if (k === 'a') { e.preventDefault(); selectAll() }
+      if (k === 'x') { e.preventDefault(); cut(picked) }
+      if (k === 'c' || k === 'd') copy(picked)
       if ((k === 'v' || k === 'd') && clip.current) {
         e.preventDefault() // also keeps Ctrl+D from bookmarking the page
-        const step = 30 * ++clip.current.times // each paste lands a step further, so copies do not stack
-        const pasted = paste(doc, clip.current.clip, step, step)
-        change(pasted.doc)
-        pick(pasted.ids)
+        pasteClip()
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [save, doc, picked, change, pick])
+  })
   useEffect(() => {
     if (!dirty) return
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    const warn = (e: BeforeUnloadEvent) => { if (!leaving.current) e.preventDefault() }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
   // A run may be going, or finished, from before this page loaded.
   useEffect(() => {
-    getRun().then(setRun, () => {})
-    hasReplay().then((yes) => { if (yes) setShown((cur) => cur ?? 0) })
-  }, [])
+    // The kept run is this file's or it is not shown: a run belongs to the file it came from.
+    getRun().then((r) => { setRun(r); if (r.replay_of === opened.file) setShown((cur) => cur ?? 0) }, () => {})
+  }, [opened.file])
   // While a run is on, ask how it is going a few times a second. Each answer is a new object,
   // which sets up the next ask; any other state ends the chain.
   useEffect(() => {
@@ -140,7 +311,7 @@ function Screen({ opened }: { opened: Opened }) {
     const timer = setTimeout(() => getRun().then(
       (next) => {
         setRun(next)
-        if (next.state === 'done') { setShown(next.id); setRanDoc(started.current); setTab('replay') }
+        if (next.state === 'done' && started.current) { setShown(next.id); setRanDoc(started.current); setTab('replay') } // not another file's run
       },
       (e: Error) => setRun({ state: 'failed', id: run.id, error: `lost the server: ${e.message}` }),
     ), 300)
@@ -156,7 +327,7 @@ function Screen({ opened }: { opened: Opened }) {
       if (!confirm('This model holds Python code. Running the model runs that code on this computer.\n\nRun it?')) return
       sessionStorage.setItem(trusted, 'yes')
     }
-    startRun(doc).then((status) => { started.current = doc; setRun(status) }, (e: Error) => setNotice({ text: `Could not run: ${e.message}` }))
+    startRun(doc, opened.file).then((status) => { started.current = doc; setRun(status) }, (e: Error) => setNotice({ text: `Could not run: ${e.message}` }))
   }
   const failed = run.state === 'failed' && hidden !== run.id
   const stale = tab !== 'edit' && ranDoc !== null && ranDoc !== doc
@@ -178,10 +349,45 @@ function Screen({ opened }: { opened: Opened }) {
     setSelected(t.node ?? (typeof c?.from === 'string' ? c.from : null))
   }
 
+  const contextItems = (c: NonNullable<typeof context>): [string, (() => void) | null][] => {
+    if (c.edge !== undefined) return [['Delete', () => change(disconnect(doc, [c.edge!]))]]
+    if (c.node !== undefined) {
+      const ids = picked.includes(c.node) ? picked : [c.node]
+      return [
+        ['Duplicate', () => { copy(ids); pasteClip() }],
+        ['Copy', () => copy(ids)],
+        ['Cut', () => cut(ids)],
+        ['Delete', () => { change(remove(doc, ids)); pick([]) }],
+      ]
+    }
+    return [
+      ['Paste here', c.paste ? () => pasteClip(flow.screenToFlowPosition({ x: c.x, y: c.y })) : null],
+      ['Select all', selectAll],
+      ['Tidy layout', tidy],
+    ]
+  }
+  const onMenu = (c: NonNullable<typeof context>) => {
+    if (c.node !== undefined && !picked.includes(c.node)) pick([c.node]) // the menu acts on what it shows picked
+    setContext({ ...c, paste: clip.current !== null })
+  }
+
   return (
     <div className="app">
       <div className="bar">
-        <b>{opened.name}</b>
+        <details className="menu" ref={menu} onClick={(e) => { if ((e.target as HTMLElement).closest('.items')) menu.current!.open = false }}>
+          <summary>File</summary>
+          <div className="items">
+            <button onClick={fileNew}>New</button>
+            <button onClick={() => { if (mayLeave()) navigate('/') }}>Open</button>
+            <button onClick={() => save()}>Save</button>
+            <button onClick={saveAs}>Save as</button>
+            <button onClick={rename}>Rename</button>
+            {shown === null
+              ? <><span className="muted">Download trace</span><span className="muted">Download report</span></>
+              : <><a href="/api/run/trace" download>Download trace</a><a href={`/api/run/report?run=${shown}`} download={`${opened.name.replace(/\.vz\.json$/, '')}-report.html`}>Download report</a></>}
+          </div>
+        </details>
+        <b title={opened.path}>{opened.name}</b>
         <span className="tabs">
           <button className={tab === 'edit' ? 'on' : ''} onClick={() => setTab('edit')}>Edit</button>
           <button className={tab === 'replay' ? 'on' : ''} disabled={shown === null} title={shown === null ? 'run the model first' : undefined} onClick={() => setTab('replay')}>Replay</button>
@@ -191,6 +397,8 @@ function Screen({ opened }: { opened: Opened }) {
           <>
             <span className={dirty ? 'dirty' : 'muted'}>{dirty ? 'unsaved edits' : 'saved'}</span>
             <button onClick={() => save()} disabled={!dirty && stamp !== null}>Save</button>
+            <label title="save 1 s after each edit"><input type="checkbox" checked={auto}
+              onChange={(e) => { const on = e.target.checked; savePrefs({ ...loadPrefs(), autosave: on }); setAuto(on) }} /> Auto save</label>
             <button onClick={() => setH(undo(h))} disabled={!h.past.length}>Undo</button>
             <button onClick={() => setH(redo(h))} disabled={!h.future.length}>Redo</button>
             <span className="muted">{check.problems.length ? `${check.problems.length} problem${check.problems.length > 1 ? 's' : ''}` : 'no problems'}</span>
@@ -199,6 +407,7 @@ function Screen({ opened }: { opened: Opened }) {
         {stale && <span className="dirty">the model has changed since this run</span>}
         {tab === 'results' && <a href="/api/run/trace">Download the trace</a>}
         <span className="grow" />
+        <button title="keyboard shortcuts (?)" onClick={() => setHelp(true)}>?</button>
         {run.state === 'running'
           ? (
             <>
@@ -215,6 +424,13 @@ function Screen({ opened }: { opened: Opened }) {
           <button onClick={() => setNotice(null)}>Dismiss</button>
         </div>
       )}
+      {restore && (
+        <div className="note">
+          This file has unsaved edits from before{restore.changed ? ', and the file has changed on disk since they were made' : ''}.
+          <button onClick={() => { change(restore.doc); if (restore.changed) setStamp(restore.stamp); setRestore(null) }}>Restore</button>
+          <button onClick={() => { clearDraft(root, opened.file); setRestore(null) }}>Discard</button>
+        </div>
+      )}
       {failed && (
         <div className="err">
           <div>
@@ -226,20 +442,14 @@ function Screen({ opened }: { opened: Opened }) {
         </div>
       )}
       <div className="main" style={{ display: tab === 'edit' ? undefined : 'none' }}>
-        <div className="palette">
-          {[...Object.keys(opened.catalog.types).filter((t) => t !== 'ResourcePool'), POOL].map((type) => (
-            <div key={type} className={`chip${type === POOL ? ' pool' : ''}`} draggable title="drag onto the canvas, or click"
-              onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, type); e.dataTransfer.effectAllowed = 'copy' }} onClick={() => addAtMiddle(type)}>
-              {type}
-            </div>
-          ))}
-        </div>
+        <Palette types={Object.keys(opened.catalog.types)} about={opened.catalog.about} onAdd={addAtMiddle} />
         <div className="chart" ref={canvas}>
           <Canvas
             doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
             onMove={(to) => change(move(doc, to))}
             onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
             onRemove={(nodes, edges) => change(remove(disconnect(doc, edges), nodes))}
+            onMenu={onMenu}
           />
         </div>
         <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />
@@ -251,8 +461,23 @@ function Screen({ opened }: { opened: Opened }) {
       )}
       {/* Keyed by the run, so a new run starts the replay and the report afresh. The replay gets its
           own React Flow store: inside the editor's it would share nodes with the canvas. */}
-      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} /></ReactFlowProvider></div>}
+      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} /></ReactFlowProvider></div>}
       {tab === 'results' && shown !== null && <iframe className="tab" key={shown} src={`/api/run/report?run=${shown}`} title="Results" />}
+      {context && <Menu x={context.x} y={context.y} items={contextItems(context)} onClose={closeContext} />}
+      {help && (
+        <div className="help" onClick={() => setHelp(false)}>
+          <div role="dialog" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
+            <h3>Keyboard shortcuts</h3>
+            <table>
+              <tbody>
+                {SHORTCUTS.map(([keys, what]) => <tr key={keys}><td><kbd>{keys}</kbd></td><td>{what}</td></tr>)}
+              </tbody>
+            </table>
+            <p className="muted">Ctrl is Cmd on a Mac. Only Ctrl+S works while typing in a box.</p>
+            <button onClick={() => setHelp(false)}>Close</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
