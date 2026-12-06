@@ -309,3 +309,24 @@ Plan: `docs/superpowers/plans/2026-12-06-2d-stage1-engine.md`.
 - A walker blocked at its destination stands at the place's anchor, which is also where the next walker arrives.
 - `vz run` shows a distance column; the HTML report has nothing on walking yet (stage 4).
 - Spots are in the space and its JSON, but nothing reads them until the Floor views (stages 2 and 3).
+
+## Built: stage 2, the replay's Floor view (decisions and deviations)
+
+Plan: `docs/superpowers/plans/2026-12-06-2d-stage2-replay-floor.md`.
+
+- **The replay state has a `floor` part**, only for a trace with a space: where each entity stands, its walk, its slot, its type and attributes. `serve/state.py` and `ui/src/replay.ts` mirror it line for line, and a fixture made from the hospital floor pins them to each other at every checkpoint. A trace with no space has no `floor` key and replays as before.
+- **A slot is taken when the walk starts, not when it ends.** Every change then comes from a row, so the snapshots and the page need no clock of their own. Seen on screen: a spot stays empty while its owner walks to it.
+- **A walk is drawn from where the figure stood to where it will stand.** The route itself is the `move` row's; the page adds a leg from the slot it left and a leg to the slot it has. Those two legs are not in the walk's length, so a figure goes a little faster on screen than its speed. It is on its spot exactly when the engine says it arrived. A figure leaving a line starts at the line's head.
+- **The page never routes.** `ui/src/floor/geometry.ts` only measures along polylines; a fixture of Python's own points (anchors, and points along real walks) pins it.
+- **Figure size is guessed from the drawing**: the tightest line spacing, else a sixtieth of the extent. Stage 3 gives a shape its own size.
+- **Idle units** stand on their place's spots when no block shares the place, else in a row along the room's top edge. Which idle units are off shift is not in the trace: the lowest numbered ones are drawn.
+- **Every place shows its count** when it has anyone, not only when crowded.
+- **Not built here:** the background image (stage 4 brings the upload and the route that serves it).
+- **Found on the way:** overflow grid cells could land on a spot; the grid now skips cells a spot covers.
+
+### Left open after stage 2
+
+- A line draws in arrival order; for a priority queue that is not the order of leaving (as the spec says).
+- More in an area than its spots and grid cells: the grid wraps onto itself; the count tells.
+- Entities cut short at the same point are drawn on top of each other.
+

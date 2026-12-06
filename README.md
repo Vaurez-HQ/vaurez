@@ -97,8 +97,10 @@ desk = m.add(Queue("desk", place=line))
 `speed` is a number, a distribution, or `callable(entity, t[, rng])`; `via="straight"` ignores the
 paths. `capacity=5` makes it a corridor for five. Each walk is one `move` row in the trace, with
 its route, length, and time; `vz run` shows the mean distance per Move. A model with no space runs
-exactly as before. Try `uv run vz run examples/dogfood/hospital_floor.py --until 4000`. The floor
-is not drawn yet: the views that play a run on it come next
+exactly as before. Try `uv run vz run examples/dogfood/hospital_floor.py --until 4000`. Replay such a run
+(`vz serve`, or Run in `vz edit`) and it plays on its floor: figures walk their routes, stand in
+lines and on spots, and each resource unit stands in its room or beside whoever holds it. A
+`Floor | Flow` switch keeps the flowchart one click away. Drawing the floor in the editor comes next
 ([spec](docs/superpowers/specs/2026-12-06-2d-animation-design.md)).
 
 ![Replay UI: hospital ED at t = 4000](docs/replay/flow.png)
