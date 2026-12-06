@@ -1,8 +1,10 @@
 # vz 2D: space, real movement, and the floor view (Phase 5a)
 
 Date: 2026-12-06
-Status: approved by Harshit on 2026-12-06, with spots (attractors) added at his request. Stage 1 (the engine) built 2026-12-06; stages 2 to 4 not started.
+Status: approved by Harshit on 2026-12-06, with spots (attractors) added at his request. Stage 1 (the engine) built 2026-12-06. **The section "Shapes, looks, and dynamic properties" and the new build order were added on 2026-12-06 and wait for his approval**; nothing of them is built.
 Builds on: `2026-11-30-vz-core-design.md` (roadmap item 5, the trace, the port layer), `2026-12-01-replay-ui-design.md`, `2026-12-02-model-file-design.md`, `2026-12-02-editor-design.md`.
+
+Harshit decided (2026-12-06), later the same day: the animation gets AnyLogic's level of freedom (any shape, any property an expression), and the user writes in one language, Python. No JavaScript, unless it cannot be done without.
 
 Harshit decided (2026-12-06): movement is real. A drawn floor plan, entities walk paths with a distance and a speed that cost sim time, resources are visible at stations, queues are lines of people. "Like AnyLogic's 2D." Everything else below is my call; correct any.
 
@@ -17,6 +19,7 @@ Today a model is a flowchart and nothing in it has a place. Moving from one bloc
 - Blocks and pools can sit at a place. Entities in a block are drawn there; a queue at a line is a line of people; idle resource units are drawn at their pool's place and busy ones beside the entity that holds them.
 - A **Floor view** in the replay: the run played on the floor, with the same play, pause, speed, scrub backward, charts, and entity drawer as the flow view.
 - A **Floor view** in the editor: draw places, paths, and walls, set the scale, put blocks at places.
+- **Freedom over the animation:** shapes drawn anywhere on the floor, a look of the user's own for each entity type and pool, and any property of any of them written as a Python expression over the run.
 - Both the Python API and the model file (`.vz.json`), giving the same trace rows, as everywhere else.
 - **A model with no space is untouched**: the same trace file, header included, byte for byte.
 
@@ -28,7 +31,8 @@ Today a model is a flowchart and nothing in it has a place. Moving from one bloc
 - More than one floor, lifts, stairs.
 - 3D. The space is built so 3D is another view of it (see "For 3D").
 - Free movement off the paths, and routing around walls. Walls are drawn, not solved.
-- Pictures or sprites per entity type. Figures are drawn shapes.
+- Controls on the canvas that change a run (sliders, buttons). A replay is of a run that is over; they belong to live mode (roadmap item 4), and the shapes built here carry over to it.
+- Code that draws each frame by hand (a custom paint routine), and sprite sheets.
 
 ## Anti-goals
 
@@ -193,6 +197,48 @@ The Edit tab gets the same switch, **Logic | Floor**. Logic is the flowchart, un
 - Every space edit is a pure function in `ui/src/edit/doc.ts`, like every other edit.
 - The server serves a model's background image from the model's folder, and takes an upload into it: picture suffixes only (`png`, `jpg`, `jpeg`, `webp`, `svg`), a size cap, never outside the folder (`inside` stays the gate). An SVG is only ever shown through `<img>`, so nothing in it runs.
 
+### Shapes, looks, and dynamic properties
+
+*Added 2026-12-06. Waits for approval.*
+
+**Shapes.** The space gains `shapes`: things drawn on the floor that are not places. Kinds: `line`, `polyline`, `rect`, `oval`, `text`, `image`, `chart` (a small live chart of a block's contents, a pool's busy units, an exit's count, or a variable), and `group` (shapes that move, turn, and scale together). Every shape has `x`, `y`, `rotation`, `scale`, `opacity`, `visible`, `fill`, `stroke`, `stroke_width`, and `z` (what is on top), plus its kind's own (`w`, `h`, a corner radius; `points`; `text`, its size and alignment; an image `file`). `repeat: n` draws a shape n times, each copy knowing its index `i`. Places keep their built-in drawing and gain `style` (fill, outline, label, shown or not).
+
+**Looks.** An entity type and a pool may each have a `look`: a group of shapes drawn where the entity (or unit) is, turned to face the way it walks if asked. With no look, the built-in figure.
+
+**Any property may be Python.** A property is a constant or an expression, written as every other piece of logic in a model is: a callable in the Python API, `{"code": "<expression>"}` in the file, the same `py` switch in the editor. What the expression is given depends on where it sits:
+
+| Where | Signature | Example |
+|---|---|---|
+| a shape | `lambda s` | `fill = lambda s: "red" if s.pool("doctors").busy == s.pool("doctors").capacity else "green"` |
+| a repeated shape | `lambda s, i` | `visible = lambda s, i: i < s.block("waiting").contents` |
+| an entity's look | `lambda e, s` | `fill = lambda e, s: "crimson" if s.t - e.since > 60 else "steelblue"` |
+| a unit's look | `lambda u, s` | `opacity = lambda u, s: 0.3 if u.failed else 1` |
+
+- `s` is the run at a moment, read only: `s.t`; `s.block(id)` with `.contents`, `.entities`, `.blocked`, `.open`; `s.pool(id)` with `.busy`, `.capacity`, `.failed`, `.units`; `s.var(name)`; `s.out(sink)`.
+- `e` is an entity: its traced attributes by name, `e.id`, `e.type`, `e.block`, `e.at`, `e.since` (when it entered its block), `e.created`, `e.blocked`, `e.walking`, `e.holding`. `u` is a unit: `u.index`, `u.busy`, `u.holder`, `u.failed`, and its attributes.
+- An expression reads what the run recorded, not live Python objects. To animate anything else, record it: a traced attribute, a model variable, or `model.emit`. That is the one difference from AnyLogic's expressions, and it is what lets the animation rewind.
+- Expressions get no rng and cannot change anything. One that raises, or gives a value of the wrong kind, marks its shape with the error and falls back to the property's default; the animation never stops for it.
+
+**How it runs: Python works the animation out from the trace, and the page only plays it.**
+
+- A child process (as a run is) replays the trace once per replication and evaluates the expressions, writing a **track** per dynamic property: its value over time. The page draws tracks. No Python runs while playing, so scrub backward works as before, and no expression runs in the editor's own server.
+- An expression is evaluated again only when something it read has changed (the view notes what each one reads). One that reads `s.t` is also sampled every `tick` of sim time (a setting of the space; by default a two-thousandth of the run), and the page slides numbers and colours between samples. So a bar that grows with time is smooth, and a colour that flips at an event flips at that event's exact time.
+- **Tracks are made from the trace and the drawing, never by the run.** The trace does not change when a look changes, and a look can be changed and seen on the same run without running the model again. AnyLogic cannot do that.
+- **Trust.** These expressions are the model's code. `vz edit` asks before the first evaluation as it asks before Run. `vz serve TRACE` draws constants only, unless given the model file and `--trust`.
+
+**Clicks.** A shape may name what a click does, from a fixed list: open the entity's drawer, show a block's or pool's chart, select a block in the editor. Code on click has nothing to change in a replay; it comes with live mode.
+
+### Approaches considered for dynamic properties
+
+| | Approach | Trade-off |
+|---|---|---|
+| A | JavaScript expressions, evaluated in the page each frame | true per-frame freedom; a second language for the user, which Harshit ruled out unless needed. It is not needed |
+| B | No expressions: a property binds to a traced attribute or a variable | one language, nothing new to run; every dynamic look needs model code, and changing a look means running the model again |
+| **C (picked)** | Python expressions over the recorded run, worked out by a child process into tracks | one language; looks change without a rerun; rewind kept; costs a pass over the trace, and an expression sees what was recorded, not live objects |
+| D | Python in the page (Pyodide) | one language and per-frame; a download of several megabytes, slow frames, and the run's state copied into a second Python |
+
+C includes B: binding to an attribute is the one-line expression `lambda e, s: e.colour`.
+
 ### For 3D
 
 Nothing here is 3D, but three choices keep it cheap: coordinates are real distances, not pixels; the route is in the trace, so a 3D view needs no routing; places and walls are plain geometry a 3D view can extrude.
@@ -207,16 +253,20 @@ Nothing here is 3D, but three choices keep it cheap: coordinates are real distan
 - **Model file:** the Python and `.vz.json` twins of the dogfood model below give the same rows; each static-check rule has a test.
 - **Dogfood:** `hospital_ed` gets a floor (door, triage desk and its line, lab, treatment beds, resus bay, exit) in both forms, with EXPECTED numbers written before it runs.
 - **Spots:** one fixture of rows gives the same spot per entity from `serve/state.py` and from `ui/src/replay.ts`: first free on arrival, kept until leaving, overflow to the grid, a scrub backward landing on the same answer.
+- **Shapes and tracks:** each shape kind draws; a property as a constant and as Python; a track changes at the exact time of the event that changed what it read, and not otherwise; a time reader is sampled and slid between samples; `repeat`; an expression that raises marks its shape and the rest plays on; the same trace and drawing give the same tracks; a changed look gives new tracks with no new run; the trace is byte-identical with and without a drawing.
 - **UI:** unit tests for position along a route, the place layouts, and the state mirror of `move`; Playwright for draw a place and a path, put a block on a place, run, see the Floor view, scrub back.
 
 ## Build order
 
 Four stages, each one usable on its own, each ending in a look by Harshit.
 
-1. **Engine:** `Space`, locations, `Move`, the `move` row, invariants, stats, the model file, validate cases, the hospital floor. Ends with `vz run` and `vz trace` showing real walks.
-2. **Replay Floor view.** Ends with the hospital run playing on its floor.
-3. **Editor Floor view.** Ends with a floor drawn from nothing in the browser.
-4. **The report:** walking distances in the tables. Small.
+1. **Engine:** `Space`, locations, `Move`, the `move` row, invariants, stats, the model file, validate cases, the hospital floor. Ends with `vz run` and `vz trace` showing real walks. *Built.*
+2. **Replay Floor view,** with the built-in figures. Ends with the hospital run playing on its floor.
+3. **Shapes, looks, and expressions:** the shape model in the file and the Python API, the track builder (the child process), and the page drawing tracks. Ends with the hospital floor dressed by hand-written shapes and looks.
+4. **Editor Floor view:** the floor tools, the shape tools, and a property panel where any property switches to Python. Ends with a floor and its animation made from nothing in the browser.
+5. **The report:** walking distances in the tables. Small.
+
+Stages 3 and 4 are about as much work as stages 1 and 2 together.
 
 ## Decisions I made that you may want to change
 
@@ -225,6 +275,8 @@ Four stages, each one usable on its own, each ending in a look by Harshit.
 - **A place-less hop is a jump, not an error.** It keeps old models valid as places are added one by one.
 - **The background image is a file beside the model**, not inside the JSON. Model files stay small and diffable; a trace moved alone loses its picture.
 - **Paths join only at places.** Simpler than free junctions; a junction costs one click.
+- **Expressions read the recorded run, not live objects.** It is the price of one language plus rewind. Anything can be recorded.
+- **Clicks do a fixed list of things,** no code, until live mode.
 - **Spots are for the eye.** They do not change a walk's length or any number. That keeps them out of the engine and the trace.
 
 ## Left open
@@ -235,6 +287,9 @@ Four stages, each one usable on its own, each ending in a look by Harshit.
 - The straight line of `via="straight"` ignores walls.
 - Insert a Move from a connection's right-click menu.
 - Performance of the figure layer past about 20,000 on screen.
+- The cost of building tracks on a very long trace; building only the stretch being played is the upgrade.
+- More shape kinds (curves, arcs, polygons with holes) and gradients.
+- A user's own chart kinds on the canvas.
 
 ## Built: stage 1, the engine (decisions and deviations)
 
