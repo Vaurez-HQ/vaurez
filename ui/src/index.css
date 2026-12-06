@@ -103,7 +103,19 @@ textarea { resize: vertical; line-height: 1.5; }
 .running::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent-soft); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .main { flex: 1; display: flex; min-height: 0; }
-.chart { flex: 1; min-width: 0; }
+.chart { flex: 1; min-width: 0; position: relative; }
+.view-switch { position: absolute; top: 12px; right: 12px; z-index: 6; box-shadow: var(--shadow-1); }
+.floor { position: absolute; inset: 0; overflow: hidden; background: var(--canvas); }
+.floor canvas { display: block; cursor: grab; touch-action: none; font-family: var(--sans); }
+.floor canvas:active { cursor: grabbing; }
+.floor-bar { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 8px; }
+.floor-bar label { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; }
+.floor-legend { position: absolute; left: 12px; bottom: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); pointer-events: none; }
+.floor-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.floor-legend i { width: 9px; height: 9px; border-radius: 50%; }
+.floor-legend i.sq { border-radius: 2px; }
+.floor-tip { position: absolute; z-index: 7; pointer-events: none; background: var(--ink); color: #fff; font-size: 12px; padding: 6px 9px; border-radius: 7px; white-space: nowrap; }
+.floor-tip b { display: block; font-weight: 600; }
 .tab { flex: 1; min-height: 0; border: 0; width: 100%; background: var(--surface); }
 
 /* Banners */
