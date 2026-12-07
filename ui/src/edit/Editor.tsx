@@ -469,7 +469,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             <button className={floor ? '' : 'on'} onClick={() => setFloor(false)}>Logic</button>
             <button className={floor ? 'on' : ''} onClick={() => setFloor(true)}>Floor</button>
           </div>
-          {floor ? <FloorEdit doc={doc} file={opened.file} sel={floorSel} onSel={setFloorSel} onChange={change} onNotice={(text) => setNotice({ text })} /> : <Canvas
+          {floor ? <FloorEdit doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={change} onNotice={(text) => setNotice({ text })} /> : <Canvas
             doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
             onMove={(to) => change(move(doc, to))}
             onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}

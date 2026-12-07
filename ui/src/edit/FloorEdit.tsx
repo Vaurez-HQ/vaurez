@@ -9,7 +9,7 @@ import { byZ, drawShape, type Env } from '../floor/shapes'
 import { pictureUrl, uploadPicture } from './api'
 import type { Doc } from './doc'
 import { hasJsProp } from './ShapeFields'
-import { blocks, pools } from './doc'
+import { blocks, conns, pools } from './doc'
 import { addPath, addPlace, addShape, addSpot, addWall, movePlace, moveShape, moveSpot, newPlaceId, removeFromSpace, setPath, setPlace, setShape, setSpace, setWall, spaceOf, standing, startSpace, type Sel } from './space'
 
 export const TOOLS = ['select', 'point', 'area', 'line', 'spot', 'path', 'wall', 'rect', 'oval', 'text', 'chart', 'stroke', 'scale'] as const
@@ -130,7 +130,26 @@ type Drag =
   | { kind: 'handle'; h: Handle; base: Doc }
   | { kind: 'area'; from: Pt; to: Pt }
 
-export function FloorEdit({ doc, file, sel, onSel, onChange, onNotice }: { doc: Doc; file: string; sel: Sel[]; onSel: (sel: Sel[]) => void; onChange: (doc: Doc) => void; onNotice?: (text: string) => void }) {
+// Where a Move walks: from the place of the nearest placed block before it, to its `to` (or the
+// place of the block after it). ponytail: the two ends only; which paths the walk takes is the
+// engine's to say, so the route itself is not drawn here
+function walkOf(doc: Doc, id: string): { from?: string; to?: string } | null {
+  const all = blocks(doc), b = all.find((q) => q.id === id)
+  if (b?.type !== 'Move') return null
+  const place = (q?: { [k: string]: any }) => (typeof q?.place === 'string' ? q.place : q?.type === 'Move' && typeof q.to === 'string' ? q.to : undefined)
+  const next = all.find((q) => q.id === conns(doc).find((c) => c.from === id)?.to)
+  let from: string | undefined, cur = id
+  for (let n = 0; n < 100 && !from; n++) { // upstream, to the first block that has a place
+    const up = all.find((q) => q.id === conns(doc).find((c) => c.to === cur)?.from)
+    if (!up) break
+    from = place(up)
+    cur = up.id
+  }
+  return { from, to: typeof b.to === 'string' ? b.to : typeof next?.place === 'string' ? next.place : undefined }
+}
+
+// `moves`: the blocks picked in the flowchart; a Move among them shows where it walks.
+export function FloorEdit({ doc, file, sel, moves = [], onSel, onChange, onNotice }: { doc: Doc; file: string; sel: Sel[]; moves?: string[]; onSel: (sel: Sel[]) => void; onChange: (doc: Doc) => void; onNotice?: (text: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef<View | null>(null)
@@ -209,6 +228,22 @@ export function FloorEdit({ doc, file, sel, onSel, onChange, onNotice }: { doc: 
       ctx.textAlign = 'left'
       ctx.fillText('js', x + 2, y - 4)
       ctx.font = `11px ${family}`
+    }
+    // A Move picked in the flowchart: where it walks from and to.
+    for (const id of moves) {
+      const w = walkOf(shown, id)
+      const ends = [w?.from, w?.to].map((pid) => space.places.find((p) => p.id === pid)).filter((p) => p !== undefined).map((p) => S(anchor(p)))
+      if (!ends.length) continue
+      ctx.strokeStyle = ctx.fillStyle = '#b0489b'
+      ctx.lineWidth = 2
+      for (const [x, y] of ends) { ctx.beginPath(); ctx.arc(x, y, 11, 0, 2 * Math.PI); ctx.stroke() }
+      if (ends.length === 2) {
+        ctx.setLineDash([2, 5])
+        ctx.beginPath(); ctx.moveTo(ends[0][0], ends[0][1]); ctx.lineTo(ends[1][0], ends[1][1]); ctx.stroke()
+        ctx.setLineDash([])
+      }
+      const [lx, ly] = ends[ends.length - 1]
+      ctx.fillText(`${id} walks here`, lx + 14, ly + 18)
     }
     // What is picked: an outline, and its handles.
     ctx.strokeStyle = ACCENT
