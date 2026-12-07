@@ -109,6 +109,11 @@ textarea { resize: vertical; line-height: 1.5; }
 .floor canvas { display: block; cursor: grab; touch-action: none; font-family: var(--sans); }
 .floor canvas:active { cursor: grabbing; }
 .floor-bar { position: absolute; top: 12px; left: 12px; display: flex; align-items: center; gap: 8px; }
+.floor-bar.tools { gap: 2px; padding: 3px; background: var(--surface); border-radius: 9px; box-shadow: var(--shadow-1); }
+.floor-bar.tools button { border: 0; box-shadow: none; background: none; height: 26px; padding: 0 10px; border-radius: 6px; color: var(--ink-2); }
+.floor-bar.tools button.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.floor-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--ink-2); text-align: center; padding: 24px; }
+.floor-empty p { max-width: 46ch; margin: 0; }
 .floor-bar label { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 12px; }
 .floor-legend { position: absolute; left: 12px; bottom: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); pointer-events: none; }
 .floor-legend span { display: inline-flex; align-items: center; gap: 5px; }

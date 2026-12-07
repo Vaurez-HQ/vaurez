@@ -6,10 +6,12 @@ import { Icon } from '../look'
 import { cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Canvas } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { FloorEdit } from './FloorEdit'
 import { Menu } from './Menu'
 import { Palette, POOL } from './Palette'
 import { Panel } from './Panel'
 import { clearDraft, load as loadPrefs, offer, readDraft, recent, save as savePrefs, writeDraft } from './prefs'
+import type { Sel } from './space'
 import { askName, fileUrl, makeNew } from './Start'
 
 // What a new block starts with, so it is valid the moment it lands: the fields its type cannot do without.
@@ -127,6 +129,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const [context, setContext] = useState<{ x: number; y: number; node?: string; edge?: number; paste?: boolean } | null>(null)
   const closeContext = useCallback(() => setContext(null), [])
   const [help, setHelp] = useState(false) // the shortcut list
+  const [floor, setFloor] = useState(false) // the Edit tab shows the floor, not the flowchart
+  const [floorSel, setFloorSel] = useState<Sel[]>([]) // what is picked on the floor
 
   const load = useCallback((o: Opened, text?: string) => {
     placed(o.doc).catch(() => o.doc).then((doc) => {
@@ -284,6 +288,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       if (!mod) { if (e.key === '?') setHelp(true); return }
       if (k === 'z') { e.preventDefault(); setH((cur) => cur && (e.shiftKey ? redo(cur) : undo(cur))) }
       if (k === 'y') { e.preventDefault(); setH((cur) => cur && redo(cur)) }
+      if (floor) return // the keys below act on the flowchart's selection
       if (k === 'a') { e.preventDefault(); selectAll() }
       if (k === 'x') { e.preventDefault(); cut(picked) }
       if (k === 'c' || k === 'd') copy(picked)
@@ -452,13 +457,17 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       <div className="main" style={{ display: tab === 'edit' ? undefined : 'none' }}>
         <Palette types={Object.keys(opened.catalog.types)} about={opened.catalog.about} onAdd={addAtMiddle} />
         <div className="chart" ref={canvas}>
-          <Canvas
+          <div className="tabs view-switch">
+            <button className={floor ? '' : 'on'} onClick={() => setFloor(false)}>Logic</button>
+            <button className={floor ? 'on' : ''} onClick={() => setFloor(true)}>Floor</button>
+          </div>
+          {floor ? <FloorEdit doc={doc} sel={floorSel} onSel={setFloorSel} onChange={change} /> : <Canvas
             doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
             onMove={(to) => change(move(doc, to))}
             onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
             onRemove={(nodes, edges) => change(remove(disconnect(doc, edges), nodes))}
             onMenu={onMenu}
-          />
+          />}
         </div>
         <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />
       </div>
