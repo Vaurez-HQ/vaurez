@@ -7,11 +7,12 @@ import { cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveMo
 import { Canvas } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { FloorEdit } from './FloorEdit'
+import { FloorPanel } from './FloorPanel'
 import { Menu } from './Menu'
 import { Palette, POOL } from './Palette'
 import { Panel } from './Panel'
 import { clearDraft, load as loadPrefs, offer, readDraft, recent, save as savePrefs, writeDraft } from './prefs'
-import type { Sel } from './space'
+import { spaceOf, type Sel } from './space'
 import { askName, fileUrl, makeNew } from './Start'
 
 // What a new block starts with, so it is valid the moment it lands: the fields its type cannot do without.
@@ -353,6 +354,13 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     add(type, at.x - 80 + (n % 5) * 24, at.y - 28 + (n % 5) * 24)
   }
   const goTo = (where: string) => {
+    // a problem about a place or a path shows it on the floor
+    const id = /^space\.([A-Za-z_][A-Za-z0-9_]*)/.exec(where)?.[1]
+    const sp = spaceOf(doc)
+    if (id && sp?.places.some((p) => p.id === id)) { setFloor(true); return setFloorSel([{ place: id }]) }
+    if (id && sp?.paths?.some((p) => p.id === id)) { setFloor(true); return setFloorSel([{ path: id }]) }
+    if (where.startsWith('space')) return setFloor(true)
+    setFloor(false)
     const t = target(doc, where)
     const c = t.edge !== undefined ? conns(doc)[t.edge] : undefined
     setSelected(t.node ?? (typeof c?.from === 'string' ? c.from : null))
@@ -469,7 +477,9 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             onMenu={onMenu}
           />}
         </div>
-        <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />
+        {floor
+          ? <FloorPanel doc={doc} check={check} sel={floorSel} onChange={change} onSel={setFloorSel} />
+          : <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />}
       </div>
       {tab === 'edit' && problemCount > 0 && (
         <div className="problems">

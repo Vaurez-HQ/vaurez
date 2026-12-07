@@ -329,3 +329,6 @@ select.missing { text-decoration: none; border-color: var(--danger); }
   .react-flow__minimap { display: none; }
   .sep { display: none; }
 }
+
+.panel .row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.panel .row input[type='number'] { width: 58px; }
