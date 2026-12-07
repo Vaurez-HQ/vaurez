@@ -114,7 +114,12 @@ floor.look(entity="Patient", face=True, on_click="view.open(e)",
 ```
 
 The model's logic stays Python; only the drawing is JavaScript, and it changes no number of the
-run. The page asks before it runs a file's JavaScript. Drawing the floor in the editor comes next
+run. The page asks before it runs a file's JavaScript.
+
+None of this needs code: in `vz edit`, the Edit tab's `Logic | Floor` switch opens the floor editor.
+Draw points, areas, lines, spots, paths, and walls; put blocks and pools on places; draw shapes and
+looks, with a `js` switch on every property; set a plan as the background picture and scale it from
+two points. Then Run plays the model on the floor you drew
 ([spec](docs/superpowers/specs/2026-12-06-2d-animation-design.md)).
 
 ![Replay UI: hospital ED at t = 4000](docs/replay/flow.png)

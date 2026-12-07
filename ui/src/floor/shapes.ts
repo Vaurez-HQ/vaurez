@@ -18,6 +18,7 @@ export interface Env {
   marks: Mark[]
   count: number // shapes drawn this frame
   chart?: (ctx: CanvasRenderingContext2D, of: Record<string, string>, w: number, h: number, s: S) => void
+  picture?: (name: unknown) => HTMLImageElement | undefined // an image shape's picture, once it has loaded
 }
 
 const NAMES = ['s', 'e', 'u', 'i']
@@ -111,7 +112,9 @@ function one(ctx: CanvasRenderingContext2D, sh: Shape, scope: Scope, env: Env, c
       if (fill) { ctx.fillStyle = fill; ctx.fill() }
       if (stroke) { ctx.strokeStyle = stroke; ctx.stroke() }
       if (sh.kind === 'chart' && sh.of) env.chart?.(ctx, sh.of, w, h, scope.s)
-      if (sh.kind === 'image') { // ponytail: the picture itself needs the route that serves a model's folder (stage 4); its box and name until then
+      const img = sh.kind === 'image' ? env.picture?.(sh.file) : undefined
+      if (img) ctx.drawImage(img, 0, 0, w, h)
+      else if (sh.kind === 'image') { // not to hand (still loading, or a trace opened without its folder): its box and name
         ctx.fillStyle = '#6b7482'
         ctx.font = `11px ${env.font}`
         ctx.textAlign = 'left'

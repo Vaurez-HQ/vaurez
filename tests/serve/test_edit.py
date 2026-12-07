@@ -386,3 +386,71 @@ def test_a_name_the_disk_refuses_is_a_400(tmp_path, file):
 
 def test_open_names_the_folder(mm1):
     assert client(mm1.parent).get("/api/model", params={"file": mm1.name}).json()["root"] == str(mm1.parent.resolve())
+
+
+# A model's pictures: uploaded into, and served from, the model's own folder and nowhere else.
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+
+
+def test_a_picture_is_uploaded_beside_the_model_and_served_back(mm1):
+    c = client(mm1.parent)
+    r = c.post("/api/picture", params={**F, "name": "plan.png"}, content=PNG)
+    assert r.status_code == 200 and r.json() == {"name": "plan.png", "bytes": len(PNG)}
+    assert (mm1.parent / "plan.png").read_bytes() == PNG
+    got = c.get("/api/picture", params={**F, "name": "plan.png"})
+    assert got.status_code == 200 and got.content == PNG and got.headers["content-type"] == "image/png"
+    assert c.get("/api/picture", params={**F, "name": "other.png"}).status_code == 404
+    assert not [p.name for p in mm1.parent.iterdir() if p.name.startswith(".vz-")]  # no temp file left
+
+
+def test_a_picture_in_a_sub_folder_goes_beside_its_model(tmp_path):
+    (tmp_path / "ward").mkdir()
+    (tmp_path / "ward" / "m.vz.json").write_text(json.dumps(MM1))
+    c = client(tmp_path)
+    assert c.post("/api/picture", params={"file": "ward/m.vz.json", "name": "a.webp"}, content=PNG).status_code == 200
+    assert (tmp_path / "ward" / "a.webp").exists() and not (tmp_path / "a.webp").exists()
+
+
+@pytest.mark.parametrize("name", ["plan.exe", "plan", "plan.png.html", "../plan.png", "sub/plan.png", "sub\\plan.png", ".plan.png", "",
+                                  "/etc/plan.png", "plan.png\x00.txt", "m.vz.json"])
+def test_a_picture_name_that_is_not_one_is_refused_and_nothing_is_written(mm1, name):
+    c = client(mm1.parent)
+    before = sorted(p.name for p in mm1.parent.iterdir())
+    assert c.post("/api/picture", params={**F, "name": name}, content=PNG).status_code == 400
+    assert c.get("/api/picture", params={**F, "name": name}).status_code == 400
+    assert sorted(p.name for p in mm1.parent.iterdir()) == before and not (mm1.parent.parent / "plan.png").exists()
+
+
+def test_a_picture_needs_a_model_file_in_the_folder(mm1):
+    c = client(mm1.parent)
+    assert c.post("/api/picture", params={"file": "../m.vz.json", "name": "a.png"}, content=PNG).status_code == 400
+    assert c.post("/api/picture", params={"file": "notes.txt", "name": "a.png"}, content=PNG).status_code == 400
+
+
+def test_a_picture_that_is_a_link_out_of_the_folder_is_refused(mm1, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside") / "secret.png"
+    outside.write_bytes(b"secret")
+    (mm1.parent / "plan.png").symlink_to(outside)
+    c = client(mm1.parent)
+    assert c.get("/api/picture", params={**F, "name": "plan.png"}).status_code == 400
+    assert c.post("/api/picture", params={**F, "name": "plan.png"}, content=PNG).status_code == 400
+    assert outside.read_bytes() == b"secret"
+
+
+def test_a_picture_too_big_or_empty_is_refused(mm1, monkeypatch):
+    import vz.serve.edit as edit
+    monkeypatch.setattr(edit, "MAX_PICTURE", 32)
+    c = client(mm1.parent)
+    assert c.post("/api/picture", params={**F, "name": "big.png"}, content=PNG).status_code == 413
+    assert c.post("/api/picture", params={**F, "name": "none.png"}, content=b"").status_code == 422
+    assert not (mm1.parent / "big.png").exists() and not (mm1.parent / "none.png").exists()
+
+
+def test_an_svg_is_served_inert(mm1):
+    c = client(mm1.parent)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    assert c.post("/api/picture", params={**F, "name": "plan.svg"}, content=svg).status_code == 200
+    got = c.get("/api/picture", params={**F, "name": "plan.svg"})
+    assert got.headers["content-type"].startswith("image/svg+xml")
+    assert "sandbox" in got.headers["content-security-policy"] and "default-src 'none'" in got.headers["content-security-policy"]
+    assert got.headers["x-content-type-options"] == "nosniff"

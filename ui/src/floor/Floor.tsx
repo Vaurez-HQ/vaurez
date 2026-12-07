@@ -2,10 +2,12 @@
 // resource unit. Its own canvas with its own pan and zoom; what to draw comes from scene().
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { State } from '../replay'
-import { anchor, maps, type PlaceDoc, type Pt, type SpaceDoc } from './geometry'
+import { anchor, type PlaceDoc, type Pt, type SpaceDoc } from './geometry'
 import { getSeries } from '../api'
 import { compile } from './expr'
+import { usePictures } from './pictures'
 import { runView } from './run'
+import { drawFloor, FAINT, INK, ROOM, SOFT, TRACK, type View } from './draw'
 import { extent, scene, stepOf, type Figure, type Scene } from './scene'
 import { byZ, drawLook, drawShape, value, type Env, type Hit, type Mark, type Shape } from './shapes'
 
@@ -16,17 +18,17 @@ export interface ViewApi { open(e: unknown): void; chart(id: string): void; sele
 // quieter set for the units of each pool.
 const HUES = ['#2f6fde', '#e0752d', '#0e7a62', '#b0489b', '#8a6d1f', '#5b5fc7', '#c2413b', '#3b8ea5']
 const POOLS = ['#4a5568', '#7a5c2e', '#2e6a7a', '#6b4a7a', '#5a6b2e', '#7a2e4a']
-const INK = '#161a21', SOFT = '#6b7482', FAINT = '#cbd0d9', ROOM = '#f1f3f7', BLOCKED = '#d14343'
+const BLOCKED = '#d14343'
 
-interface View { k: number; ox: number; oy: number } // screen = world * k + (ox, oy)
 interface Tip { x: number; y: number; title: string; lines: string[] }
 
 const order = (a: string, b: string) => (isNaN(+a) || isNaN(+b) ? a.localeCompare(b) : +a - +b)
 
-export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api, onClickEntity }: {
+export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api, picture, onClickEntity }: {
   graph: any; state: State; t: number; rep?: number; end?: number
   trusted?: boolean // the user said yes to this file's JavaScript; until then every property draws its default
   api?: ViewApi; onClickEntity?: (eid: number) => void
+  picture?: (name: string) => string // where a picture of this model is served; none: draw without
 }) {
   const space: SpaceDoc = graph.space
   const wrap = useRef<HTMLDivElement>(null)
@@ -51,6 +53,8 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
   const [tip, setTip] = useState<Tip | null>(null)
   const [, redraw] = useState(0)
   const step = stepOf(space)
+  const pictures = usePictures(picture)
+  const background = pictures.get((space as any).image?.file)
 
   const fit = (w = size.w, h = size.h) => {
     if (!w || !h) return
@@ -103,18 +107,13 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, size.w, size.h)
     const S = ([x, y]: Pt): Pt => [x * v.k + v.ox, y * v.k + v.oy]
-    const line = (pts: Pt[]) => {
-      ctx.beginPath()
-      pts.map(S).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
-    }
     const family = getComputedStyle(c).fontFamily
     ctx.font = `11px ${family}`
-    ctx.lineJoin = ctx.lineCap = 'round'
 
     // The drawing: shapes by z (under the floor, over it, over the figures), looks, place styles.
     const run = runView({ graph }, state, t, sc)
     const env: Env = {
-      k: v.k, trusted, font: family, errors: new Map(), hits: [], marks: [], count: 0,
+      k: v.k, trusted, font: family, errors: new Map(), hits: [], marks: [], count: 0, picture: pictures.get,
       chart: (cx, of, w, h) => {
         const ys: number[] | undefined = series && (of.block ? series.contents?.[of.block] : of.pool ? series.busy?.[of.pool] : of.out ? series.out?.[of.out] : series.vars?.[of.var])
         if (!ys || !end) return
@@ -158,77 +157,9 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
       if (message) env.marks.push({ x: S(anchor(p))[0], y: S(anchor(p))[1], message: `${p.id} style: ${message}` })
       return out
     }
-    const styles = new Map(space.places.map((p) => [p.id, styled(p, p.kind === 'area' ? ROOM : p.kind === 'line' ? 'rgb(14 122 98 / 0.13)' : null, p.kind === 'line' ? null : p.kind === 'area' ? FAINT : SOFT)]))
+    const styles = new Map(space.places.map((p) => [p.id, styled(p, p.kind === 'area' ? ROOM : p.kind === 'line' ? TRACK : null, p.kind === 'line' ? null : p.kind === 'area' ? FAINT : SOFT)]))
 
-    // The sheet, when the space says how big it is.
-    if (space.width && space.height) {
-      const [x, y] = S([0, 0])
-      ctx.fillStyle = '#fff'
-      ctx.fillRect(x, y, space.width * v.k, space.height * v.k)
-    }
-    layer(-Infinity, 0)
-    const label = (p: PlaceDoc, x: number, y: number) => {
-      const n = sc.counts[p.id]
-      const text = styles.get(p.id)!.label
-      ctx.fillStyle = SOFT
-      ctx.fillText(text, x, y)
-      if (n) {
-        const w = ctx.measureText(text + ' ').width
-        ctx.fillStyle = INK
-        ctx.fillText(String(n), x + w + 2, y)
-      }
-    }
-    for (const p of space.places) {
-      const st = styles.get(p.id)!
-      if (p.kind === 'area' && st.visible) {
-        const [x, y] = S([p.x!, p.y!])
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        ctx.roundRect(x, y, p.w! * v.k, p.h! * v.k, Math.min(8, step * v.k))
-        if (st.fill) { ctx.fillStyle = st.fill; ctx.fill() }
-        if (st.stroke) { ctx.strokeStyle = st.stroke; ctx.stroke() }
-        label(p, x + 2, y - 6)
-      }
-    }
-    // Paths: light dashes.
-    ctx.strokeStyle = FAINT
-    ctx.lineWidth = 1.25
-    ctx.setLineDash([4, 5])
-    for (const p of maps(space).paths.values()) { line(p.pts); ctx.stroke() }
-    ctx.setLineDash([])
-    for (const p of space.places) {
-      const st = styles.get(p.id)!
-      if (!st.visible) continue
-      if (p.kind === 'line') {
-        if (st.fill) {
-          ctx.strokeStyle = st.fill
-          ctx.lineWidth = Math.max(6, step * v.k * 1.15)
-          line(p.points!)
-          ctx.stroke()
-        }
-        const [x, y] = S(p.points![0])
-        label(p, x - 8, y - Math.max(10, step * v.k))
-      } else if (p.kind === 'point') {
-        const [x, y] = S(anchor(p))
-        ctx.lineWidth = 1.25
-        ctx.beginPath()
-        ctx.arc(x, y, 3, 0, 2 * Math.PI)
-        if (st.fill) { ctx.fillStyle = st.fill; ctx.fill() }
-        if (st.stroke) { ctx.strokeStyle = st.stroke; ctx.stroke() }
-        label(p, x + 7, y - 7)
-      }
-      ctx.strokeStyle = FAINT
-      ctx.lineWidth = 1
-      for (const s of p.spots ?? []) {
-        const [x, y] = S(s)
-        ctx.beginPath()
-        ctx.arc(x, y, Math.max(2.5, step * v.k * 0.62), 0, 2 * Math.PI)
-        ctx.stroke()
-      }
-    }
-    ctx.strokeStyle = '#434b58'
-    ctx.lineWidth = 2
-    for (const w of space.walls ?? []) { line(w.points); ctx.stroke() }
+    drawFloor(ctx, space, v, step, { style: (p) => styles.get(p.id)!, note: (p) => sc.counts[p.id], afterSheet: () => layer(-Infinity, 0), picture: background })
     layer(0, 100.000001)
     const looks = (space as any).looks ?? {}
 
@@ -428,6 +359,7 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
         {legend.filter((v) => by !== 'type' || !graph.space.looks?.entities?.[v]).map((v) => <span key={v}><i style={{ background: hue(v) }} />{v}</span>)}
         {poolIds.map((id, i) => !graph.space.looks?.pools?.[id] && <span key={id}><i className="sq" style={{ background: POOLS[i % POOLS.length] }} />{id.replace(/_/g, ' ')}</span>)}
       </div>
+      {(space as any).image?.file && !background && pictures.missing && <div className="floor-note">The background picture is not to hand: drawn without it.</div>}
       {tip && (
         <div className="floor-tip" style={{ left: tip.x + 14, top: tip.y + 14 }}>
           <b>{tip.title}</b>

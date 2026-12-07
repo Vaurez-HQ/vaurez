@@ -3,13 +3,16 @@ import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import App from '../App'
 import { layout } from '../layout'
 import { Icon } from '../look'
-import { cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
+import { pictureUrl, cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Canvas } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { FloorEdit } from './FloorEdit'
+import { FloorPanel } from './FloorPanel'
 import { Menu } from './Menu'
 import { Palette, POOL } from './Palette'
 import { Panel } from './Panel'
 import { clearDraft, load as loadPrefs, offer, readDraft, recent, save as savePrefs, writeDraft } from './prefs'
+import { spaceOf, type Sel } from './space'
 import { askName, fileUrl, makeNew } from './Start'
 
 // What a new block starts with, so it is valid the moment it lands: the fields its type cannot do without.
@@ -127,6 +130,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const [context, setContext] = useState<{ x: number; y: number; node?: string; edge?: number; paste?: boolean } | null>(null)
   const closeContext = useCallback(() => setContext(null), [])
   const [help, setHelp] = useState(false) // the shortcut list
+  const [floor, setFloor] = useState(false) // the Edit tab shows the floor, not the flowchart
+  const [floorSel, setFloorSel] = useState<Sel[]>([]) // what is picked on the floor
 
   const load = useCallback((o: Opened, text?: string) => {
     placed(o.doc).catch(() => o.doc).then((doc) => {
@@ -284,6 +289,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       if (!mod) { if (e.key === '?') setHelp(true); return }
       if (k === 'z') { e.preventDefault(); setH((cur) => cur && (e.shiftKey ? redo(cur) : undo(cur))) }
       if (k === 'y') { e.preventDefault(); setH((cur) => cur && redo(cur)) }
+      if (floor) return // the keys below act on the flowchart's selection
       if (k === 'a') { e.preventDefault(); selectAll() }
       if (k === 'x') { e.preventDefault(); cut(picked) }
       if (k === 'c' || k === 'd') copy(picked)
@@ -348,6 +354,13 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     add(type, at.x - 80 + (n % 5) * 24, at.y - 28 + (n % 5) * 24)
   }
   const goTo = (where: string) => {
+    // a problem about a place or a path shows it on the floor
+    const id = /^space\.([A-Za-z_][A-Za-z0-9_]*)/.exec(where)?.[1]
+    const sp = spaceOf(doc)
+    if (id && sp?.places.some((p) => p.id === id)) { setFloor(true); return setFloorSel([{ place: id }]) }
+    if (id && sp?.paths?.some((p) => p.id === id)) { setFloor(true); return setFloorSel([{ path: id }]) }
+    if (where.startsWith('space')) return setFloor(true)
+    setFloor(false)
     const t = target(doc, where)
     const c = t.edge !== undefined ? conns(doc)[t.edge] : undefined
     setSelected(t.node ?? (typeof c?.from === 'string' ? c.from : null))
@@ -452,15 +465,21 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       <div className="main" style={{ display: tab === 'edit' ? undefined : 'none' }}>
         <Palette types={Object.keys(opened.catalog.types)} about={opened.catalog.about} onAdd={addAtMiddle} />
         <div className="chart" ref={canvas}>
-          <Canvas
+          <div className="tabs view-switch">
+            <button className={floor ? '' : 'on'} onClick={() => setFloor(false)}>Logic</button>
+            <button className={floor ? 'on' : ''} onClick={() => setFloor(true)}>Floor</button>
+          </div>
+          {floor ? <FloorEdit doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={change} onNotice={(text) => setNotice({ text })} /> : <Canvas
             doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
             onMove={(to) => change(move(doc, to))}
             onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
             onRemove={(nodes, edges) => change(remove(disconnect(doc, edges), nodes))}
             onMenu={onMenu}
-          />
+          />}
         </div>
-        <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />
+        {floor
+          ? <FloorPanel doc={doc} check={check} sel={floorSel} onChange={change} onSel={setFloorSel} />
+          : <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />}
       </div>
       {tab === 'edit' && problemCount > 0 && (
         <div className="problems">
@@ -479,7 +498,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       )}
       {/* Keyed by the run, so a new run starts the replay and the report afresh. The replay gets its
           own React Flow store: inside the editor's it would share nodes with the canvas. */}
-      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} trustKey={`vz-trust:${opened.path}`} onSelect={(id) => { setTab('edit'); setSelected(id) }} /></ReactFlowProvider></div>}
+      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} picture={(name) => pictureUrl(opened.file, name)} trustKey={`vz-trust:${opened.path}`} onSelect={(id) => { setTab('edit'); setSelected(id) }} /></ReactFlowProvider></div>}
       {tab === 'results' && shown !== null && <iframe className="tab" key={shown} src={`/api/run/report?run=${shown}`} title="Results" />}
       {context && <Menu x={context.x} y={context.y} items={contextItems(context)} onClose={closeContext} />}
       {help && (
