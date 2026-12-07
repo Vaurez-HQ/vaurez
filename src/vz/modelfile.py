@@ -21,7 +21,7 @@ from vz.core.entity import Entity, traced
 from vz.core.errors import SimError
 from vz.core.model import Model
 from vz.resources.pool import CLOCKS, ResourcePool
-from vz.space import Space
+from vz.space import Space, look_problems, shapes_problems, style_problems
 
 Field = namedtuple("Field", "kind options", defaults=((),))
 
@@ -221,7 +221,7 @@ _CHECKS = {
 }
 
 _IMAGES = ("png", "jpg", "jpeg", "webp", "svg")
-_SPACE = ("unit", "speed", "width", "height", "image", "places", "paths", "walls")
+_SPACE = ("unit", "speed", "width", "height", "image", "places", "paths", "walls", "shapes", "looks")
 _PLACE_KEYS = {"point": ("x", "y"), "area": ("x", "y", "w", "h", "spots"), "line": ("points", "spacing")}
 
 
@@ -283,6 +283,24 @@ def _space_problems(space, add):
         if "width" in image:
             above0("space.image.width", image["width"])
 
+    # The drawing: shapes, and a look per entity type and pool. The page draws them; no code runs here.
+    if "shapes" in space:
+        for where, msg in shapes_problems(space["shapes"], "space.shapes"):
+            add(where, msg)
+    looks = space.get("looks", {})
+    if not isinstance(looks, dict):
+        add("space.looks", "must be an object")
+    else:
+        for key, group in looks.items():
+            if key not in ("entities", "pools"):
+                add(f"space.looks.{key}", "unknown key; allowed: entities, pools")
+            elif not isinstance(group, dict):
+                add(f"space.looks.{key}", "must be an object")
+            else:
+                for name, look in group.items():
+                    for where, msg in look_problems(look, f"space.looks.{key}.{name}"):
+                        add(where, msg)
+
     taken, places = set(), {}
 
     def new_id(where, id):
@@ -304,8 +322,11 @@ def _space_problems(space, add):
             add(f"{label}.kind", f"must be one of {json.dumps(list(_PLACE_KEYS))}, got {kind!r}")
             continue
         for key in item:
-            if key not in ("id", "kind", "anchor", *_PLACE_KEYS[kind]):
-                add(f"{label}.{key}", f"unknown key for a {kind}; allowed: {', '.join(('anchor', *_PLACE_KEYS[kind]))}")
+            if key not in ("id", "kind", "anchor", "style", *_PLACE_KEYS[kind]):
+                add(f"{label}.{key}", f"unknown key for a {kind}; allowed: {', '.join(('anchor', 'style', *_PLACE_KEYS[kind]))}")
+        if "style" in item:
+            for where, msg in style_problems(item["style"], f"{label}.style"):
+                add(where, msg)
         if "anchor" in item and not _point(item["anchor"]):
             add(f"{label}.anchor", "must be a point: two numbers")
         if kind == "line":

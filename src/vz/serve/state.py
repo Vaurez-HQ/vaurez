@@ -63,7 +63,7 @@ def _floor(f: dict, row: Row) -> None:
     _, t, kind, e, b, _, _, _, data = row
     k = str(e)
     if kind == "create":
-        f["ent"][k] = [data.get("type"), dict(data.get("attrs") or {})]
+        f["ent"][k] = [data.get("type"), dict(data.get("attrs") or {}), t, t]  # type, attrs, created, since (in its block)
         if data.get("clone_of") is not None:
             _copy(f, k, str(data["clone_of"]), t)
         elif b in f["of"]:
@@ -73,6 +73,8 @@ def _floor(f: dict, row: Row) -> None:
         if k in f["ent"] and data:
             f["ent"][k][1].update(data)
     elif kind == "enter":
+        if k in f["ent"]:
+            f["ent"][k][3] = t
         place = f["of"].get(b)
         if place is not None and f["at"].get(k) != place:
             f["walk"].pop(k, None)
@@ -96,6 +98,8 @@ def _floor(f: dict, row: Row) -> None:
         _leave(f, k)
         f["walk"].pop(k, None)
     elif kind == "unbatch":
+        if k in f["ent"]:
+            f["ent"][k][3] = t
         _copy(f, k, str(data["from"]), t)
     elif kind in ("destroy", "drop"):
         _leave(f, k)

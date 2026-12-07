@@ -44,7 +44,7 @@ import math
 from vz import Entity, Model, dist, traced
 from vz.blocks import Combine, Delay, Move, Release, Seize, SelectOutput, Service, Sink, Source, Split
 from vz.resources import ResourcePool
-from vz.space import Space
+from vz.space import Space, chart, js, oval, rect, text
 
 DAY = 1440
 ACUITY_P = [0.03, 0.12, 0.35, 0.35, 0.15]
@@ -67,7 +67,8 @@ floor.point("hall", 16, 20)
 floor.area("waiting", 18, 24, 12, 12, anchor=(24, 24),
            spots=[(x, y) for y in (27, 30, 33) for x in (20, 22.5, 25, 27.5)])
 floor.point("junction", 40, 20)
-floor.area("treatment", 36, 22, 20, 14, anchor=(40, 22), spots=[(x, y) for y in (26, 33) for x in (39, 44, 49, 54)])
+floor.area("treatment", 36, 22, 20, 14, anchor=(40, 22), spots=[(x, y) for y in (26, 33) for x in (39, 44, 49, 54)],
+           style={"fill": js("s.pool('beds').busy >= s.pool('beds').capacity ? '#fbeaea' : '#f1f3f7'")})
 floor.area("resus", 36, 4, 12, 10, anchor=(40, 14), spots=[(39, 8), (45, 8)])
 floor.point("east", 56, 20)
 floor.point("lab", 56, 8)
@@ -85,6 +86,35 @@ floor.path("junction", "east")
 floor.path("east", "lab")
 floor.path("east", "exit", points=[(58, 20)])
 floor.wall([(0, 0), (60, 0), (60, 40), (0, 40), (0, 0)])
+
+# The drawing: for the eye only. No row of the trace depends on it; the page works out each
+# js(...) on every frame of the replay.
+ACUITY_COLOURS = "['#7a1f1f', '#c2413b', '#e0752d', '#c99a1a', '#3b8ea5']"
+floor.draw(
+    text(2, 2.6, "Emergency department", size=1.4),
+    text(2, 4.4, js("'day ' + (1 + Math.floor(s.t / 1440)) + ', ' + String(Math.floor(s.t % 1440 / 60)).padStart(2, '0')"
+                    " + ':' + String(Math.floor(s.t % 60)).padStart(2, '0')"), size=1.1, fill="#6b7482"),
+    # a bed under each treatment spot
+    rect(js("37.6 + 5 * (i % 4)"), js("i < 4 ? 25.2 : 32.2"), 2.8, 1.6, radius=0.3, repeat=8, fill="#dfe6f1", stroke="#b9c4d6"),
+    text(46, 37.5, js("'beds ' + s.pool('beds').busy + ' of ' + s.pool('beds').capacity"), size=1,
+         fill=js("s.pool('beds').busy >= s.pool('beds').capacity ? 'crimson' : '#434b58'")),
+    text(24, 37.5, js("s.block('get_bed').contents + ' waiting for a bed'"), size=1, align="center",
+         fill=js("s.block('get_bed').contents > 6 ? 'crimson' : '#434b58'")),
+    rect(53.5, 2.2, 5, 2.2, radius=0.3, fill="#e7e2f4", stroke="#b8add9", on_click="view.chart('lab')"),
+    text(56, 3.7, js("'lab ' + s.block('lab').contents"), size=0.9, align="center", fill="#5b4a8a"),
+    chart(2, 29, 12, 5, pool="doctors"),
+    text(2, 28.4, "doctors busy", size=0.8, fill="#6b7482"),
+)
+floor.look(entity="Patient", face=True, on_click="view.open(e)", shapes=[
+    # shoulders across the heading, then the head; red once a patient has waited 30 minutes for a bed
+    oval(0, 0, 0.42, 0.78, fill=js(f"e.block === 'get_bed' && s.t - e.since > 30 ? 'crimson' : {ACUITY_COLOURS}[e.acuity - 1]")),
+    oval(0.05, 0, 0.34, 0.34, fill="#f3d9c4"),
+])
+floor.look(pool="doctors", shapes=[rect(-0.3, -0.3, 0.6, 0.6, radius=0.12, fill=js("u.busy ? '#ffffff' : '#eef1f5'"), stroke="#2f6fde",
+                                        stroke_width=2)])
+floor.look(pool="nurses", shapes=[oval(0, 0, 0.6, 0.6, fill=js("u.busy ? '#0e7a62' : '#bfe3d8'"))])
+floor.look(pool="beds", shapes=[])  # the beds are drawn on the floor above
+floor.look(pool="resus_bays", shapes=[])
 
 
 def new_patient(rng):

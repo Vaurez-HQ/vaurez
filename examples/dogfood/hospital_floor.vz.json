@@ -35,7 +35,7 @@
       {"id": "hall", "kind": "point", "x": 16, "y": 20},
       {"id": "waiting", "kind": "area", "x": 18, "y": 24, "w": 12, "h": 12, "spots": [[20, 27], [22.5, 27], [25, 27], [27.5, 27], [20, 30], [22.5, 30], [25, 30], [27.5, 30], [20, 33], [22.5, 33], [25, 33], [27.5, 33]], "anchor": [24, 24]},
       {"id": "junction", "kind": "point", "x": 40, "y": 20},
-      {"id": "treatment", "kind": "area", "x": 36, "y": 22, "w": 20, "h": 14, "spots": [[39, 26], [44, 26], [49, 26], [54, 26], [39, 33], [44, 33], [49, 33], [54, 33]], "anchor": [40, 22]},
+      {"id": "treatment", "kind": "area", "x": 36, "y": 22, "w": 20, "h": 14, "spots": [[39, 26], [44, 26], [49, 26], [54, 26], [39, 33], [44, 33], [49, 33], [54, 33]], "anchor": [40, 22], "style": {"fill": {"js": "s.pool('beds').busy >= s.pool('beds').capacity ? '#fbeaea' : '#f1f3f7'"}}},
       {"id": "resus", "kind": "area", "x": 36, "y": 4, "w": 12, "h": 10, "spots": [[39, 8], [45, 8]], "anchor": [40, 14]},
       {"id": "east", "kind": "point", "x": 56, "y": 20},
       {"id": "lab", "kind": "point", "x": 56, "y": 8},
@@ -58,6 +58,29 @@
     "walls": [
       {"points": [[0, 0], [60, 0], [60, 40], [0, 40], [0, 0]]}
     ]
+,
+    "shapes": [
+      {"kind": "text", "x": 2, "y": 2.6, "text": "Emergency department", "size": 1.4},
+      {"kind": "text", "x": 2, "y": 4.4, "text": {"js": "'day ' + (1 + Math.floor(s.t / 1440)) + ', ' + String(Math.floor(s.t % 1440 / 60)).padStart(2, '0') + ':' + String(Math.floor(s.t % 60)).padStart(2, '0')"}, "size": 1.1, "fill": "#6b7482"},
+      {"kind": "rect", "x": {"js": "37.6 + 5 * (i % 4)"}, "y": {"js": "i < 4 ? 25.2 : 32.2"}, "w": 2.8, "h": 1.6, "radius": 0.3, "repeat": 8, "fill": "#dfe6f1", "stroke": "#b9c4d6"},
+      {"kind": "text", "x": 46, "y": 37.5, "text": {"js": "'beds ' + s.pool('beds').busy + ' of ' + s.pool('beds').capacity"}, "size": 1, "fill": {"js": "s.pool('beds').busy >= s.pool('beds').capacity ? 'crimson' : '#434b58'"}},
+      {"kind": "text", "x": 24, "y": 37.5, "text": {"js": "s.block('get_bed').contents + ' waiting for a bed'"}, "size": 1, "align": "center", "fill": {"js": "s.block('get_bed').contents > 6 ? 'crimson' : '#434b58'"}},
+      {"kind": "rect", "x": 53.5, "y": 2.2, "w": 5, "h": 2.2, "radius": 0.3, "fill": "#e7e2f4", "stroke": "#b8add9", "on_click": "view.chart('lab')"},
+      {"kind": "text", "x": 56, "y": 3.7, "text": {"js": "'lab ' + s.block('lab').contents"}, "size": 0.9, "align": "center", "fill": "#5b4a8a"},
+      {"kind": "chart", "x": 2, "y": 29, "w": 12, "h": 5, "of": {"pool": "doctors"}},
+      {"kind": "text", "x": 2, "y": 28.4, "text": "doctors busy", "size": 0.8, "fill": "#6b7482"}
+    ],
+    "looks": {
+      "entities": {
+        "Patient": {"shapes": [{"kind": "oval", "x": 0, "y": 0, "w": 0.42, "h": 0.78, "fill": {"js": "e.block === 'get_bed' && s.t - e.since > 30 ? 'crimson' : ['#7a1f1f', '#c2413b', '#e0752d', '#c99a1a', '#3b8ea5'][e.acuity - 1]"}}, {"kind": "oval", "x": 0.05, "y": 0, "w": 0.34, "h": 0.34, "fill": "#f3d9c4"}], "face": true, "on_click": "view.open(e)"}
+      },
+      "pools": {
+        "doctors": {"shapes": [{"kind": "rect", "x": -0.3, "y": -0.3, "w": 0.6, "h": 0.6, "radius": 0.12, "fill": {"js": "u.busy ? '#ffffff' : '#eef1f5'"}, "stroke": "#2f6fde", "stroke_width": 2}]},
+        "nurses": {"shapes": [{"kind": "oval", "x": 0, "y": 0, "w": 0.6, "h": 0.6, "fill": {"js": "u.busy ? '#0e7a62' : '#bfe3d8'"}}]},
+        "beds": {"shapes": []},
+        "resus_bays": {"shapes": []}
+      }
+    }
   },
   "pools": [
     {"id": "doctors", "schedule": [[0, 3], [480, 5], [960, 4]], "period": {"code": "DAY"}, "place": "doctors_room"},

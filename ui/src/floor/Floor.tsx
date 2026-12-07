@@ -3,7 +3,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { State } from '../replay'
 import { anchor, maps, type PlaceDoc, type Pt, type SpaceDoc } from './geometry'
+import { getSeries } from '../api'
+import { compile } from './expr'
+import { runView } from './run'
 import { extent, scene, stepOf, type Figure, type Scene } from './scene'
+import { byZ, drawLook, drawShape, value, type Env, type Hit, type Mark, type Shape } from './shapes'
+
+// What a drawing's on_click can do: move the replay, open things. It cannot change the run.
+export interface ViewApi { open(e: unknown): void; chart(id: string): void; select(id: string): void; seek(t: number): void; speed(x: number): void; play(): void; pause(): void }
 
 // Categorical colours for figures (entity type, or the value of the attribute picked), and a
 // quieter set for the units of each pool.
@@ -16,13 +23,27 @@ interface Tip { x: number; y: number; title: string; lines: string[] }
 
 const order = (a: string, b: string) => (isNaN(+a) || isNaN(+b) ? a.localeCompare(b) : +a - +b)
 
-export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: State; t: number; onClickEntity?: (eid: number) => void }) {
+export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api, onClickEntity }: {
+  graph: any; state: State; t: number; rep?: number; end?: number
+  trusted?: boolean // the user said yes to this file's JavaScript; until then every property draws its default
+  api?: ViewApi; onClickEntity?: (eid: number) => void
+}) {
   const space: SpaceDoc = graph.space
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef<View | null>(null)
   const touched = useRef(false) // the user has panned or zoomed: a resize no longer refits
   const last = useRef<Scene>({ figures: [], units: [], counts: {} })
+  const drawn = useRef<{ hits: Hit[]; marks: Mark[] }>({ hits: [], marks: [] })
+  // A chart shape reads the run's series: one fetch per replication, only when a chart is drawn.
+  const [series, setSeries] = useState<any>(null)
+  const charts = JSON.stringify([graph.space.shapes ?? [], graph.space.looks ?? {}]).includes('"chart"')
+  useEffect(() => {
+    if (!charts || !end) return
+    let live = true
+    getSeries(rep, 0, end, 400).then((got) => live && setSeries(got), () => {})
+    return () => { live = false }
+  }, [charts, rep, end])
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [by, setBy] = useState('type')
   const [attrs, setAttrs] = useState<string[]>([])
@@ -86,8 +107,58 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
       ctx.beginPath()
       pts.map(S).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
     }
-    ctx.font = `11px ${getComputedStyle(c).fontFamily}`
+    const family = getComputedStyle(c).fontFamily
+    ctx.font = `11px ${family}`
     ctx.lineJoin = ctx.lineCap = 'round'
+
+    // The drawing: shapes by z (under the floor, over it, over the figures), looks, place styles.
+    const run = runView({ graph }, state, t, sc)
+    const env: Env = {
+      k: v.k, trusted, font: family, errors: new Map(), hits: [], marks: [], count: 0,
+      chart: (cx, of, w, h) => {
+        const ys: number[] | undefined = series && (of.block ? series.contents?.[of.block] : of.pool ? series.busy?.[of.pool] : of.out ? series.out?.[of.out] : series.vars?.[of.var])
+        if (!ys || !end) return
+        const top = Math.max(1, ...ys)
+        let now = 0
+        cx.beginPath()
+        for (let n = 0; n < ys.length && series.t[n] <= t; n++) {
+          const x = (series.t[n] / end) * w, y = h - 2 - (ys[n] / top) * (h - 4)
+          if (n) cx.lineTo(x, y)
+          else cx.moveTo(x, y)
+          now = ys[n]
+        }
+        cx.strokeStyle = '#0e7a62'
+        cx.lineWidth = 1.5
+        cx.stroke()
+        cx.fillStyle = INK
+        cx.font = `11px ${family}`
+        cx.textAlign = 'left'
+        cx.fillText(`${Object.values(of)[0]}: ${now}`, 4, 13)
+      },
+    }
+    const shapes = byZ((space as any).shapes ?? [], { s: run.s }, env)
+    const layer = (from: number, to: number) => {
+      ctx.save()
+      ctx.translate(v.ox, v.oy)
+      for (const [sh, z] of shapes) if (z >= from && z < to) drawShape(ctx, sh, { s: run.s }, env)
+      ctx.restore()
+      ctx.font = `11px ${family}`
+      ctx.textAlign = 'left'
+    }
+    // A place's style: fill, stroke, label, visible; each a constant or JavaScript.
+    const styled = (p: PlaceDoc, fill: string | null, stroke: string | null) => {
+      const st: Shape = (p as any).style ?? {}
+      const out = {
+        visible: value(st, 'visible', 'bool', true, { s: run.s }, env),
+        fill: value<string | null>(st, 'fill', 'colour', fill, { s: run.s }, env),
+        stroke: value<string | null>(st, 'stroke', 'colour', stroke, { s: run.s }, env),
+        label: String(value<string | number>(st, 'label', 'text', p.id.replace(/_/g, ' '), { s: run.s }, env)),
+      }
+      const message = env.errors.get(st)
+      if (message) env.marks.push({ x: S(anchor(p))[0], y: S(anchor(p))[1], message: `${p.id} style: ${message}` })
+      return out
+    }
+    const styles = new Map(space.places.map((p) => [p.id, styled(p, p.kind === 'area' ? ROOM : p.kind === 'line' ? 'rgb(14 122 98 / 0.13)' : null, p.kind === 'line' ? null : p.kind === 'area' ? FAINT : SOFT)]))
 
     // The sheet, when the space says how big it is.
     if (space.width && space.height) {
@@ -95,26 +166,27 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
       ctx.fillStyle = '#fff'
       ctx.fillRect(x, y, space.width * v.k, space.height * v.k)
     }
+    layer(-Infinity, 0)
     const label = (p: PlaceDoc, x: number, y: number) => {
       const n = sc.counts[p.id]
+      const text = styles.get(p.id)!.label
       ctx.fillStyle = SOFT
-      ctx.fillText(p.id.replace(/_/g, ' '), x, y)
+      ctx.fillText(text, x, y)
       if (n) {
-        const w = ctx.measureText(p.id + ' ').width
+        const w = ctx.measureText(text + ' ').width
         ctx.fillStyle = INK
         ctx.fillText(String(n), x + w + 2, y)
       }
     }
     for (const p of space.places) {
-      if (p.kind === 'area') {
+      const st = styles.get(p.id)!
+      if (p.kind === 'area' && st.visible) {
         const [x, y] = S([p.x!, p.y!])
-        ctx.fillStyle = ROOM
-        ctx.strokeStyle = FAINT
         ctx.lineWidth = 1
         ctx.beginPath()
         ctx.roundRect(x, y, p.w! * v.k, p.h! * v.k, Math.min(8, step * v.k))
-        ctx.fill()
-        ctx.stroke()
+        if (st.fill) { ctx.fillStyle = st.fill; ctx.fill() }
+        if (st.stroke) { ctx.strokeStyle = st.stroke; ctx.stroke() }
         label(p, x + 2, y - 6)
       }
     }
@@ -125,20 +197,24 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
     for (const p of maps(space).paths.values()) { line(p.pts); ctx.stroke() }
     ctx.setLineDash([])
     for (const p of space.places) {
+      const st = styles.get(p.id)!
+      if (!st.visible) continue
       if (p.kind === 'line') {
-        ctx.strokeStyle = 'rgb(14 122 98 / 0.13)'
-        ctx.lineWidth = Math.max(6, step * v.k * 1.15)
-        line(p.points!)
-        ctx.stroke()
+        if (st.fill) {
+          ctx.strokeStyle = st.fill
+          ctx.lineWidth = Math.max(6, step * v.k * 1.15)
+          line(p.points!)
+          ctx.stroke()
+        }
         const [x, y] = S(p.points![0])
         label(p, x - 8, y - Math.max(10, step * v.k))
       } else if (p.kind === 'point') {
         const [x, y] = S(anchor(p))
-        ctx.strokeStyle = SOFT
         ctx.lineWidth = 1.25
         ctx.beginPath()
         ctx.arc(x, y, 3, 0, 2 * Math.PI)
-        ctx.stroke()
+        if (st.fill) { ctx.fillStyle = st.fill; ctx.fill() }
+        if (st.stroke) { ctx.strokeStyle = st.stroke; ctx.stroke() }
         label(p, x + 7, y - 7)
       }
       ctx.strokeStyle = FAINT
@@ -153,11 +229,18 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
     ctx.strokeStyle = '#434b58'
     ctx.lineWidth = 2
     for (const w of space.walls ?? []) { line(w.points); ctx.stroke() }
+    layer(0, 100.000001)
+    const looks = (space as any).looks ?? {}
 
     // Units: a square in the pool's colour. Idle: outlined. Busy: filled. Failed: grey, crossed.
     const u = Math.max(2.5, step * v.k * 0.34)
     for (const unit of sc.units) {
       const [x, y] = S([unit.x, unit.y])
+      const look = looks.pools?.[unit.pool]
+      if (look) {
+        drawLook(ctx, look, x, y, 0, { s: run.s, u: run.unit(unit.pool, unit.index) }, env)
+        continue
+      }
       const col = unit.failed ? '#9ca4b0' : POOLS[Math.max(0, poolIds.indexOf(unit.pool)) % POOLS.length]
       ctx.beginPath()
       ctx.roundRect(x - u, y - u, 2 * u, 2 * u, u * 0.3)
@@ -178,8 +261,11 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
     const r = step * v.k * 0.42
     for (const f of sc.figures) {
       const [x, y] = S([f.x, f.y])
+      const look = f.type === null ? undefined : looks.entities?.[f.type]
       ctx.fillStyle = hue(valueOf(f))
-      if (r < 2.5) {
+      if (look) {
+        drawLook(ctx, look, x, y, f.heading, { s: run.s, e: run.entity(f.eid) }, env)
+      } else if (r < 2.5) {
         ctx.beginPath()
         ctx.arc(x, y, 2.5, 0, 2 * Math.PI)
         ctx.fill()
@@ -200,8 +286,55 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
         ctx.stroke()
       }
     }
+    layer(100.000001, Infinity)
+    // An expression that failed: a red mark where its shape is; hover it for the message.
+    for (const m of env.marks) {
+      ctx.fillStyle = BLOCKED
+      ctx.beginPath()
+      ctx.arc(m.x, m.y, 5, 0, 2 * Math.PI)
+      ctx.fill()
+      ctx.fillStyle = '#fff'
+      ctx.font = `bold 9px ${family}`
+      ctx.textAlign = 'center'
+      ctx.fillText('!', m.x, m.y + 3)
+      ctx.textAlign = 'left'
+    }
+    drawn.current = env
     c.dataset.figures = String(sc.figures.length)
+    c.dataset.shapes = String(env.count)
+    c.dataset.first = sc.figures.length ? JSON.stringify(S([sc.figures[0].x, sc.figures[0].y])) : '' // where the first figure is on screen, for the browser test
+    c.dataset.errors = String(env.marks.length)
   })
+
+  // The topmost click region of the drawing under a screen point, if any.
+  const hitAt = ([x, y]: Pt): Hit | null => {
+    const ctx = canvas.current?.getContext('2d')
+    if (!ctx) return null
+    const dpr = window.devicePixelRatio || 1
+    for (const h of [...drawn.current.hits].reverse()) {
+      ctx.save()
+      ctx.setTransform(h.m)
+      ctx.beginPath()
+      h.trace(ctx)
+      const inside = ctx.isPointInPath(x * dpr, y * dpr)
+      ctx.restore()
+      if (inside) return h
+    }
+    return null
+  }
+  const click = (p: Pt) => {
+    const h = hitAt(p)
+    if (h && trusted && api) {
+      try {
+        compile(h.code, ['view', 'e', 'u', 's', 'i'], true)(api, h.scope.e, h.scope.u, h.scope.s, h.scope.i)
+      } catch (err) {
+        setTip({ x: p[0], y: p[1], title: 'on_click failed', lines: [(err as Error).message] })
+      }
+      return
+    }
+    const f = figureAt(p)
+    if (f) onClickEntity?.(f.eid)
+  }
 
   // Pan by drag, zoom by wheel about the pointer, click a figure, hover a place.
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
@@ -248,6 +381,8 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
     return null
   }
   const hover = (p: Pt) => {
+    const mark = drawn.current.marks.find((m) => Math.hypot(m.x - p[0], m.y - p[1]) < 9)
+    if (mark) return setTip({ x: p[0], y: p[1], title: 'drawing error', lines: [mark.message] })
     const pl = placeAt(p)
     if (!pl) return setTip(null)
     const lines = graph.blocks.filter((b: any) => b.place === pl.id).map((b: any) => `${b.id}: ${Object.values(state.where).filter((w) => w === b.id).length}`)
@@ -275,10 +410,7 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
         onPointerUp={(e) => {
           const d = drag.current
           drag.current = null
-          if (d && !d.moved && view.current) {
-            const f = figureAt(local(e))
-            if (f) onClickEntity?.(f.eid)
-          }
+          if (d && !d.moved && view.current) click(local(e))
         }}
         onPointerLeave={() => setTip(null)}
       />
@@ -292,8 +424,9 @@ export function Floor({ graph, state, t, onClickEntity }: { graph: any; state: S
         <button onClick={() => fit()}>Fit</button>
       </div>
       <div className="floor-legend">
-        {legend.map((v) => <span key={v}><i style={{ background: hue(v) }} />{v}</span>)}
-        {poolIds.map((id, i) => <span key={id}><i className="sq" style={{ background: POOLS[i % POOLS.length] }} />{id.replace(/_/g, ' ')}</span>)}
+        {/* the built-in colours only: a type or pool with a look of its own is not in the legend */}
+        {legend.filter((v) => by !== 'type' || !graph.space.looks?.entities?.[v]).map((v) => <span key={v}><i style={{ background: hue(v) }} />{v}</span>)}
+        {poolIds.map((id, i) => !graph.space.looks?.pools?.[id] && <span key={id}><i className="sq" style={{ background: POOLS[i % POOLS.length] }} />{id.replace(/_/g, ' ')}</span>)}
       </div>
       {tip && (
         <div className="floor-tip" style={{ left: tip.x + 14, top: tip.y + 14 }}>

@@ -287,3 +287,24 @@ test('a model with a space replays on its floor, and Flow shows the flowchart', 
   await expect(page.locator('.tab .react-flow__node[data-id="triage"]')).toBeVisible()
   await expect(floor).toHaveCount(0)
 })
+
+test('the floor draws the model\'s shapes and looks, and a click on a patient opens its journey', async ({ page }) => {
+  copyFileSync(join(import.meta.dirname, '../../examples/dogfood/hospital_floor.vz.json'), path('dressed.vz.json'))
+  await page.goto('/?file=dressed.vz.json')
+  await expect(node(page, 'triage')).toBeVisible()
+  answer(page) // one answer covers the model's Python and its drawing's JavaScript
+  await page.getByRole('button', { name: 'Run' }).click()
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 120_000 })
+  const floor = page.locator('.floor canvas')
+  await expect.poll(async () => Number(await floor.getAttribute('data-shapes'))).toBeGreaterThan(10)
+  await expect(floor).toHaveAttribute('data-errors', '0')
+  // t = 0: one patient, at the door (2, 20) of a floor 60 by 40
+  await page.getByRole('combobox').first().selectOption('0.25')
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect.poll(async () => Number(await floor.getAttribute('data-figures')), { timeout: 30_000 }).toBeGreaterThan(0)
+  await page.getByRole('button', { name: 'Pause', exact: true }).click()
+  const at = await floor.evaluate((c: HTMLCanvasElement) => JSON.parse(c.dataset.first ?? 'null'))
+  const box = (await floor.boundingBox())!
+  await page.mouse.click(box.x + at[0], box.y + at[1])
+  await expect(page.getByRole('heading', { name: /^Entity \d+$/ })).toBeVisible()
+})

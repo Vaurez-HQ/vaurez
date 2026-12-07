@@ -60,7 +60,7 @@ export function scene(meta: { graph: any }, state: State, t: number): Scene {
   const where: Record<string, Pt> = {}
   const add = (k: string, [x, y]: Pt, heading: number, walking: boolean) => {
     where[k] = [x, y]
-    const [type, attrs] = f.ent[k] ?? [null, {}]
+    const [type, attrs] = f.ent[k] ?? [null, {}, 0, 0]
     figures.push({ eid: Number(k), x, y, heading, walking, blocked: k in state.blocked, type, attrs })
   }
   for (const k of new Set([...Object.keys(f.at), ...Object.keys(f.walk)])) {

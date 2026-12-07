@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMeta, getState, RowStream } from './api'
 import { Charts } from './Charts.tsx'
 import { Controls } from './Controls'
 import { Dots } from './Dots'
 import { EntityPanel } from './EntityPanel'
-import { Floor } from './floor/Floor'
+import { Floor, type ViewApi } from './floor/Floor'
+import { hasJs } from './floor/shapes'
 import { Flowchart } from './Flowchart'
 import type { Graph, Layout, Pt } from './layout'
 import { GLIDE_MS, Player, type Glide } from './player'
@@ -12,13 +13,16 @@ import { GLIDE_MS, Player, type Glide } from './player'
 interface Meta { graph: Graph; reps: number[]; end: number }
 
 // `at`: where `vz edit` has the blocks of the model that was run; `vz serve` lays them out itself.
-export default function App({ at }: { at?: Record<string, Pt> }) {
+// `trustKey`: where this tab keeps the answer to "run this file's code?" (`vz edit` shares it with Run).
+// `onSelect`: `vz edit` shows that block in the Edit tab.
+export default function App({ at, trustKey = 'vz-trust:serve', onSelect }: { at?: Record<string, Pt>; trustKey?: string; onSelect?: (id: string) => void }) {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [rep, setRep] = useState(0)
   const [lay, setLay] = useState<Layout | null>(null)
   const [eid, setEid] = useState<number | null>(null)
   const [flow, setFlow] = useState(false) // a run with a space opens on its floor
+  const [trusted, setTrusted] = useState(false)
   const player = useRef<Player | null>(null)
   const [, setVer] = useState(0) // one bump per frame
   const [view, setView] = useState({ t: 0, state: null as Player['state'] | null, glides: [] as Glide[] })
@@ -28,6 +32,18 @@ export default function App({ at }: { at?: Record<string, Pt> }) {
   useEffect(() => {
     getMeta().then((m) => { setMeta({ graph: m.meta.graph, reps: m.reps, end: m.end }); setRep(m.reps[0]) }, (e: Error) => setLoadErr(e.message))
   }, [])
+
+  // A drawing's JavaScript runs in this page, so ask first, once per file and tab. Until yes, shapes draw their defaults.
+  useEffect(() => {
+    const sp = meta?.graph.space
+    if (!sp || !hasJs([sp.shapes, sp.looks, sp.places])) return
+    let answer = sessionStorage.getItem(trustKey)
+    if (answer === null) {
+      answer = confirm("This model's drawing holds JavaScript. Showing it runs that code in this page.\n\nRun it?") ? 'yes' : 'no'
+      sessionStorage.setItem(trustKey, answer)
+    }
+    setTrusted(answer === 'yes')
+  }, [meta, trustKey])
 
   // One player and one rAF loop per rep.
   useEffect(() => {
@@ -71,6 +87,15 @@ export default function App({ at }: { at?: Record<string, Pt> }) {
     if (!p.isReady) void p.seek(p.t)
   }
   const onEntity = useCallback((e: number) => setEid(e), [])
+  const api = useMemo<ViewApi>(() => ({
+    open: (e) => { const id = typeof e === 'number' ? e : (e as any)?.id; if (Number.isFinite(id)) setEid(id) },
+    chart: (id) => document.querySelector(`[data-chart="${CSS.escape(String(id))}"]`)?.scrollIntoView({ block: 'center' }),
+    select: (id) => onSelect?.(String(id)),
+    seek: (t) => { if (Number.isFinite(+t)) void player.current?.seek(+t) },
+    speed: (x) => { if (player.current && +x > 0) player.current.speed = +x },
+    play: () => { if (player.current) player.current.playing = true },
+    pause: () => { if (player.current) player.current.playing = false },
+  }), [onSelect])
   const pickRep = (r: number) => { setEid(null); setRep(r) }
 
   if (loadErr) return <div className="err">{loadErr}</div>
@@ -90,7 +115,7 @@ export default function App({ at }: { at?: Record<string, Pt> }) {
               <button className={flow ? 'on' : ''} onClick={() => setFlow(true)}>Flow</button>
             </div>
           )}
-          {view.state && meta.graph.space && !flow && <Floor graph={meta.graph} state={view.state} t={view.t} onClickEntity={onEntity} />}
+          {view.state && meta.graph.space && !flow && <Floor graph={meta.graph} state={view.state} t={view.t} rep={rep} end={meta.end} trusted={trusted} api={api} onClickEntity={onEntity} />}
           {view.state && (!meta.graph.space || flow) && (
             <Flowchart graph={meta.graph} at={at} state={view.state} onReady={setLay}>
               {lay && <Dots positions={lay} state={view.state} glides={view.glides} onClickEntity={onEntity} />}

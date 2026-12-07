@@ -330,3 +330,27 @@ Plan: `docs/superpowers/plans/2026-12-06-2d-stage2-replay-floor.md`.
 - More in an area than its spots and grid cells: the grid wraps onto itself; the count tells.
 - Entities cut short at the same point are drawn on top of each other.
 
+## Built: stage 3, shapes, looks, and expressions (decisions and deviations)
+
+Plan: `docs/superpowers/plans/2026-12-07-2d-stage3-shapes-looks.md`.
+
+- **The shape model.** `space.shapes` (a list), `space.looks` (`entities` by type name, `pools` by pool id), and `style` on a place. Kinds: `line`, `polyline`, `rect`, `oval`, `text`, `image`, `chart`, `group`. In Python: `rect`, `oval`, `line`, `polyline`, `text`, `image`, `chart`, `group`, and `js` from `vz.space`, then `Space.draw(...)`, `Space.look(entity=... or pool=..., shapes=[...], face=, on_click=)`, and `style=` on a place. One checker (`shape_problems`) serves the API, which raises, and the model file's static check, which reports and never raises.
+- **Units.** Lengths are in the space's unit and scale with the zoom; `stroke_width` is in screen pixels; `rotation` is in degrees. A `rect` is placed by its top left, an `oval` by its centre, a look's shapes round (0, 0), where the figure is.
+- **`z`.** Below 0 a shape draws under the built-in floor; from 0 to 100 over it and under the figures; above 100 over the figures.
+- **A drawing changes no row.** The engine never reads it; a test runs one model with and without a drawing and compares rows. With nothing drawn the header has no new key.
+- **One name list for every expression:** `s`, `e`, `u`, `i`, with what does not apply left undefined. Built-in names of `e` (`id`, `block`, `since`, ...) win over a traced attribute of the same name.
+- **`e.since` and `e.created` are in the replay state** (`ent` grew two fields in both mirrors), so a scrub gives the same values as playing there.
+- **An expression that fails** (does not parse, throws, or gives the wrong kind of value) puts a red mark on its shape with the message on hover; the property takes its default and everything else plays on. `s.block`, `s.pool`, and `s.var` throw on a name the model does not have, so a typo says so.
+- **Trust is one answer per file and tab,** shared with Run's question: a file trusted to run its Python is trusted to draw. A file with JavaScript and no Python asks when its replay opens. A "no" keeps every property at its constant or default for the tab. `vz serve` asks once per tab.
+- **Clicks.** `on_click` on a shape, a group (its shapes inherit it), or a look runs with `view`, `e`, `u`, `s`, `i`. `view.select(id)` shows the block in the Edit tab in `vz edit` and does nothing in `vz serve`. A look with no `on_click` still opens the drawer, as the built-in figure does.
+- **`chart`** draws the existing series (a block's contents, a pool's busy units, an exit's count, a variable) up to the moment on screen, with the value now.
+- **Not built here:** an `image` shape draws as an outlined box with its file name until stage 4 brings the route that serves a picture from the model's folder. `u` has no attributes of its own: the trace records none for a unit.
+- **The hospital floor is dressed** in both twins: beds under the treatment spots, a title and a clock, live counts that turn red, a lab box that opens the lab's chart, a chart of busy doctors, patients coloured by acuity who turn red after 30 minutes waiting for a bed, and looks for doctors and nurses.
+
+### Left open after stage 3
+
+- Every expression of every shape is evaluated every frame, on screen or not.
+- `stroke_width` is not corrected for a shape's own `scale`.
+- A `repeat` is capped at 10,000 copies.
+- The editor shows none of this yet: shapes and looks are written by hand until stage 4.
+
