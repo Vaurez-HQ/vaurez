@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from hypothesis import strategies as st
 
 from vz import Entity, Model, dist, traced
-from vz.blocks import (Batch, Combine, Custom, Delay, Hold, Queue, Release, Seize, SelectOutput, Service, Sink,
+from vz.blocks import (Batch, Combine, Custom, Delay, Hold, Move, Queue, Release, Seize, SelectOutput, Service, Sink,
                        Source, Split, Unbatch)
 from vz.resources import ResourcePool
+from vz.space import Space
 
 
 class Job(Entity):
@@ -63,6 +64,14 @@ class HoldS:
 
 
 @dataclass(frozen=True)
+class MoveS:
+    to: int  # the place, by index; a recipe with no space skips the stage
+    speed: float
+    capacity: float
+    straight: bool
+
+
+@dataclass(frozen=True)
 class SeizeS:
     size: int
     inner: tuple
@@ -74,6 +83,7 @@ class Recipe:
     stages: tuple
     feedback: float  # probability of looping back to the start; 0 means no feedback edge
     remover: bool  # a Custom start process removes random entities
+    places: int = 0  # the space's points, joined in a ring; 0 means no space, and Move stages are skipped
 
 
 # Part D scales these up for the overnight run: VZ_HYP_DEPTH (nesting) and VZ_HYP_WIDTH (stages per chain).
@@ -94,6 +104,7 @@ def leaf(can_drop):
         st.builds(ServiceS, st.integers(1, 3), MEAN,
                   st.sampled_from([None, "resume", "restart", *(["drop"] if can_drop else [])])),
         st.builds(HoldS, st.sampled_from([1.0, 3.0, 7.0])),
+        st.builds(MoveS, st.integers(0, 4), st.sampled_from([0.5, 2.0, math.inf]), CAP, st.booleans()),
     )
 
 
@@ -112,7 +123,7 @@ def chains(depth, can_drop, min_size=0):
 
 
 recipes = st.builds(Recipe, st.sampled_from([0.3, 1.0, 2.5]), chains(DEPTH, True, min_size=1),
-                    st.sampled_from([0.0, 0.0, 0.2]), st.booleans())
+                    st.sampled_from([0.0, 0.0, 0.2]), st.booleans(), st.sampled_from([0, 0, 2, 3, 5]))
 
 
 def build(recipe, seed) -> Model:
@@ -135,7 +146,12 @@ def build(recipe, seed) -> Model:
         return outs
 
     def stage(s, outs):
-        if isinstance(s, QueueS):
+        if isinstance(s, MoveS):
+            if not recipe.places:
+                return outs
+            b = add(Move(name("move"), to=f"p{s.to % recipe.places}", speed=s.speed, capacity=s.capacity,
+                         via="straight" if s.straight else "paths"))
+        elif isinstance(s, QueueS):
             b = add(Queue(name("queue"), capacity=s.capacity, discipline=s.discipline, on_full=s.on_full))
         elif isinstance(s, DelayS):
             b = add(Delay(name("delay"), dist.expo(s.mean) if s.expo and s.mean else s.mean, capacity=s.capacity))
@@ -181,7 +197,14 @@ def build(recipe, seed) -> Model:
         link(outs, b.inp)
         return [b.out]
 
-    src = add(Source("src", dist.expo(recipe.interarrival), entity=lambda: Job(priority=m.rng.randint(0, 2))))
+    if recipe.places:  # points on a ring, so every place is reachable; the Source is at the first
+        sp = m.space = Space()
+        for i in range(recipe.places):
+            sp.point(f"p{i}", 3.0 * i, (7 * i) % 5)
+        for i in range(recipe.places - (recipe.places == 2)):
+            sp.path(f"p{i}", f"p{(i + 1) % recipe.places}")
+    src = add(Source("src", dist.expo(recipe.interarrival), entity=lambda: Job(priority=m.rng.randint(0, 2)),
+                     place="p0" if recipe.places else None))
     sink = m.add(Sink("sink"))
     if recipe.feedback:
         entry = add(Delay("entry", 0.0))

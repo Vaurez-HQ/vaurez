@@ -68,9 +68,40 @@ departs), keep them in a `Wait` and call `free_all()`.
   rows at one instant (a loop where nothing takes time), and warns when it ends in a deadlock.
 
 `examples/` has an M/M/1, a clinic (priorities, shifts, breakdowns), and an assembly line (batching,
-fork and join, gates). `examples/dogfood/` has five larger models, each with its problem statement
+fork and join, gates). `examples/dogfood/` has six larger models, each with its problem statement
 and the expected numbers written before it was run: a factory line, a hospital emergency department,
-a call center, a warehouse, and an (s, S) inventory.
+a call center, a warehouse, an (s, S) inventory, and the emergency department again on a floor.
+
+### A floor, and walks that take time
+
+A model may have a space: places, the paths between them, and walls. Blocks and pools sit at places,
+and a `Move` block walks an entity to one. The walk takes its length over the walker's speed.
+
+```python
+from vz.blocks import Move
+from vz.space import Space
+
+sp = m.space = Space(speed=1.4, unit="m")          # the default walking speed
+door = sp.point("door", 2, 20)
+line = sp.line("desk_line", [(12, 20), (12, 30)])  # a queue line; its first point is the head
+beds = sp.area("beds", 30, 8, 14, 10, spots=[(32, 10), (36, 10)])
+sp.path(door, line)
+sp.path(line, beds, points=[(22, 24)])             # a bend on the way
+
+src  = m.add(Source("arrivals", dist.expo(10), place=door))
+walk = m.add(Move("to_desk"))                      # to: the place of the next block
+desk = m.add(Queue("desk", place=line))
+```
+
+`Move(id, to=None, *, speed=None, via="paths")`: `to` is a place or `callable(entity[, rng])`;
+`speed` is a number, a distribution, or `callable(entity, t[, rng])`; `via="straight"` ignores the
+paths. `capacity=5` makes it a corridor for five. Each walk is one `move` row in the trace, with
+its route, length, and time; `vz run` shows the mean distance per Move. A model with no space runs
+exactly as before. Try `uv run vz run examples/dogfood/hospital_floor.py --until 4000`. Replay such a run
+(`vz serve`, or Run in `vz edit`) and it plays on its floor: figures walk their routes, stand in
+lines and on spots, and each resource unit stands in its room or beside whoever holds it. A
+`Floor | Flow` switch keeps the flowchart one click away. Drawing the floor in the editor comes next
+([spec](docs/superpowers/specs/2026-12-06-2d-animation-design.md)).
 
 ![Replay UI: hospital ED at t = 4000](docs/replay/flow.png)
 

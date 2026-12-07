@@ -4,6 +4,7 @@ import { Charts } from './Charts.tsx'
 import { Controls } from './Controls'
 import { Dots } from './Dots'
 import { EntityPanel } from './EntityPanel'
+import { Floor } from './floor/Floor'
 import { Flowchart } from './Flowchart'
 import type { Graph, Layout, Pt } from './layout'
 import { GLIDE_MS, Player, type Glide } from './player'
@@ -17,6 +18,7 @@ export default function App({ at }: { at?: Record<string, Pt> }) {
   const [rep, setRep] = useState(0)
   const [lay, setLay] = useState<Layout | null>(null)
   const [eid, setEid] = useState<number | null>(null)
+  const [flow, setFlow] = useState(false) // a run with a space opens on its floor
   const player = useRef<Player | null>(null)
   const [, setVer] = useState(0) // one bump per frame
   const [view, setView] = useState({ t: 0, state: null as Player['state'] | null, glides: [] as Glide[] })
@@ -82,7 +84,14 @@ export default function App({ at }: { at?: Record<string, Pt> }) {
       {p?.error && <div className="err">{p.error.message}<button onClick={retry}>Retry</button></div>}
       <div className="main">
         <div className="chart">
-          {view.state && (
+          {meta.graph.space && (
+            <div className="tabs view-switch">
+              <button className={flow ? '' : 'on'} onClick={() => setFlow(false)}>Floor</button>
+              <button className={flow ? 'on' : ''} onClick={() => setFlow(true)}>Flow</button>
+            </div>
+          )}
+          {view.state && meta.graph.space && !flow && <Floor graph={meta.graph} state={view.state} t={view.t} onClickEntity={onEntity} />}
+          {view.state && (!meta.graph.space || flow) && (
             <Flowchart graph={meta.graph} at={at} state={view.state} onReady={setLay}>
               {lay && <Dots positions={lay} state={view.state} glides={view.glides} onClickEntity={onEntity} />}
             </Flowchart>

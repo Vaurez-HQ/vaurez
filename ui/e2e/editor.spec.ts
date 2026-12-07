@@ -268,3 +268,22 @@ test('a run belongs to its file: another file does not show it', async ({ page }
   await open(page, 'ran.vz.json', 4)
   await expect(page.getByRole('button', { name: 'Replay' })).toBeEnabled()
 })
+
+test('a model with a space replays on its floor, and Flow shows the flowchart', async ({ page }) => {
+  copyFileSync(join(import.meta.dirname, '../../examples/dogfood/hospital_floor.vz.json'), path('floor.vz.json'))
+  await page.goto('/?file=floor.vz.json')
+  await expect(node(page, 'triage')).toBeVisible()
+  answer(page) // the trust question: this model holds Python
+  await page.getByRole('button', { name: 'Run' }).click()
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 120_000 })
+  await expect(page.getByRole('button', { name: 'Floor', exact: true })).toHaveClass('on')
+  const floor = page.locator('.floor canvas')
+  await expect(floor).toHaveAttribute('data-figures', '0')
+  await expect(page.locator('.tab .react-flow__node')).toHaveCount(0)
+  await page.getByRole('combobox').first().selectOption('16')
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect.poll(async () => Number(await floor.getAttribute('data-figures')), { timeout: 30_000 }).toBeGreaterThan(0)
+  await page.getByRole('button', { name: 'Flow', exact: true }).click()
+  await expect(page.locator('.tab .react-flow__node[data-id="triage"]')).toBeVisible()
+  await expect(floor).toHaveCount(0)
+})

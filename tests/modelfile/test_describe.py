@@ -19,8 +19,8 @@ def test_ports_match_the_built_blocks(path):
         assert ports(item) == ([p.name for p in block.inputs], [p.name for p in block.outputs]), item["id"]
 
 
-def test_there_are_eight_example_files():
-    assert len(FILES) == 8
+def test_there_are_nine_example_files():
+    assert len(FILES) == 9
 
 
 @pytest.mark.parametrize("item,want", [
@@ -72,7 +72,7 @@ def test_about_covers_the_catalog():
     about = describe()["about"]
     assert list(about) == list(CATALOG)
     for name, a in about.items():
-        assert a["group"] in {"Flow", "Resources", "Batching", "Control", "Custom"}, name
+        assert a["group"] in {"Flow", "Space", "Resources", "Batching", "Control", "Custom"}, name
         assert a["text"] and "\n" not in a["text"], name
 
 

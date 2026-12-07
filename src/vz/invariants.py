@@ -13,20 +13,53 @@ class InvariantError(AssertionError):
     pass
 
 
+def _check_move(fail, r, where, walked, movers, space):
+    """A `move` row: at a Move block, for an entity in it, once per visit, along paths that exist and join."""
+    e, b, data = r[4], r[5], r[9]
+    if b not in movers:
+        fail(f"move row at {b}, which is not a Move", r)
+    if where.get(e) != b:
+        fail(f"move for an entity not in {b}", r)
+    if e in walked:
+        fail("move twice in one visit", r)
+    walked.add(e)
+    if space is None:
+        fail("move row, but the header has no space", r)
+    places, ends = space
+    d = json.loads(data) if data else {}
+    if not {"from", "to", "paths", "length", "time"} <= set(d) or not isinstance(d["paths"], list):
+        fail("move row needs from, to, paths, length, and time", r)
+    for key in ("length", "time"):
+        v = d[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v >= 0:
+            fail(f"move {key} must be a number >= 0", r)
+    if d["to"] not in places:
+        fail(f"move to {d['to']!r}: no place {d['to']!r} in the space", r)
+    for p in d["paths"]:
+        if p not in ends:
+            fail(f"move along {p!r}: no path {p!r} in the space", r)
+    for p, q in zip(d["paths"], d["paths"][1:]):
+        if not ends[p] & ends[q]:
+            fail(f"move along {p} then {q}, which share no place", r)
+
+
 def check(table) -> None:
     m = meta(table)
     cap = {b["id"]: b.get("capacity") or math.inf for b in m["graph"]["blocks"]}
     size = {p["id"]: p["size"] for p in m["graph"].get("pools", [])}
     gates = {b["id"] for b in m["graph"]["blocks"] if "gate" in b}
     names = {v["name"] for v in m["graph"].get("vars", [])}
+    movers = {b["id"] for b in m["graph"]["blocks"] if b.get("type") == "Move"}
+    sp = m["graph"].get("space")
+    space = sp and ({p["id"] for p in sp.get("places", [])}, {p["id"]: {p["from"], p["to"]} for p in sp.get("paths", [])})
     by_rep = defaultdict(list)
     for r in rows(table):
         by_rep[r[0]].append(r)
     for rep, rs in by_rep.items():
-        _check_rep(rep, rs, cap, size, gates, names)
+        _check_rep(rep, rs, cap, size, gates, names, movers, space)
 
 
-def _check_rep(rep, rs, cap, size, gates, names):
+def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None):
     def fail(msg, r):
         raise InvariantError(f"rep {rep}: {msg} at {r}")
 
@@ -38,6 +71,7 @@ def _check_rep(rep, rs, cap, size, gates, names):
     failed = set()
     holding = defaultdict(int)  # entity -> units held
     created = destroyed = dropped = 0
+    walked = set()  # entities with a move row in their present block visit
     last_t = -math.inf
     for i, r in enumerate(rs):
         _, seq, t, kind, e, b, _, res, unit, data = r
@@ -51,7 +85,11 @@ def _check_rep(rep, rs, cap, size, gates, names):
         last_t = t
         if isinstance(where.get(e), tuple) and kind not in ("unbatch", "attr", "custom"):  # not movement
             fail(f"{kind} for an entity inside a batch", r)
-        if kind == "create":
+        if kind in ("enter", "exit"):
+            walked.discard(e)
+        if kind == "move":
+            _check_move(fail, r, where, walked, movers, space)
+        elif kind == "create":
             if e in where or e in ended:
                 fail("entity created twice", r)
             orig = json.loads(data).get("clone_of") if data else None

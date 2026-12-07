@@ -14,12 +14,93 @@ def reps(table) -> list[int]:
 
 def new_state(meta: dict) -> dict:
     g = meta["graph"]
-    return {
+    s = {
         "t": 0.0, "seq": -1, "where": {}, "blocked": {}, "out": {},
         "pools": {p["id"]: {"busy": {}, "failed": [], "capacity": p["size"]} for p in g.get("pools", [])},
         "vars": {v["name"]: v["initial"] for v in g.get("vars", [])},
         "gates": {b["id"]: b["gate"]["open"] for b in g["blocks"] if "gate" in b},
     }
+    if "space" in g:  # only then, so a trace with no space replays as it always did
+        # ponytail: `of` and `lines` never change, yet ride in the state (and every snapshot), so
+        # apply keeps its two arguments; pass them beside the state if snapshots get heavy
+        s["floor"] = {"of": {b["id"]: b["place"] for b in g["blocks"] if b.get("place")},
+                      "lines": [p["id"] for p in g["space"].get("places", []) if p.get("kind") == "line"],
+                      "at": {}, "key": {}, "slot": {}, "used": {}, "walk": {}, "ent": {}}
+    return s
+
+
+def _leave(f: dict, k: str) -> None:
+    """`k` stands nowhere now: its slot is free."""
+    place = f["at"].pop(k, None)
+    f["key"].pop(k, None)
+    i = f["slot"].pop(k, None)
+    if i is not None:
+        f["used"][place].pop(str(i), None)
+
+
+def _arrive(f: dict, k: str, place: str, key: float) -> None:
+    """`k` stands at `place` (or is walking to it) from `key` on: the order in a line, and, at any
+    other place, the lowest free slot. Taken as the walk starts, so every change comes from a row."""
+    _leave(f, k)
+    f["at"][k], f["key"][k] = place, key
+    if place not in f["lines"]:
+        used, i = f["used"].setdefault(place, {}), 0
+        while str(i) in used:
+            i += 1
+        used[str(i)], f["slot"][k] = k, i
+
+
+def _copy(f: dict, k: str, src: str, t: float) -> None:
+    """`k` is where `src` is: the same place, or the same point of a walk cut short."""
+    if src in f["at"]:
+        _arrive(f, k, f["at"][src], t)
+    elif src in f["walk"]:
+        f["walk"][k] = list(f["walk"][src])
+
+
+def _floor(f: dict, row: Row) -> None:
+    """Where each entity stands and walks. Mirrors the engine's location rules (core spec, Space and movement)."""
+    _, t, kind, e, b, _, _, _, data = row
+    k = str(e)
+    if kind == "create":
+        f["ent"][k] = [data.get("type"), dict(data.get("attrs") or {})]
+        if data.get("clone_of") is not None:
+            _copy(f, k, str(data["clone_of"]), t)
+        elif b in f["of"]:
+            _arrive(f, k, f["of"][b], t)
+        # else a batch at an unplaced block: its first member's `batch` row has put it where that member was
+    elif kind == "attr":
+        if k in f["ent"] and data:
+            f["ent"][k][1].update(data)
+    elif kind == "enter":
+        place = f["of"].get(b)
+        if place is not None and f["at"].get(k) != place:
+            f["walk"].pop(k, None)
+            _arrive(f, k, place, t)
+    elif kind == "move":
+        had = f["slot"].get(k) if f["at"].get(k) == data["from"] else None  # the slot it leaves: the page starts the walk there
+        f["walk"][k] = [t, data["time"], data["from"], data["to"], data["paths"], b, None, had]
+        _arrive(f, k, data["to"], t + data["time"])
+    elif kind == "exit":
+        w = f["walk"].get(k)
+        if w is not None and w[5] == b and w[6] is None:
+            if t < w[0] + w[1]:  # cut short: it stays at the point it had reached
+                w[6] = t
+                _leave(f, k)
+            else:
+                del f["walk"][k]
+    elif kind == "batch":
+        into = str(data["into"])
+        if into not in f["at"] and into not in f["walk"]:
+            _copy(f, into, k, t)  # the batch entity's `create` comes next: it starts where its first member is
+        _leave(f, k)
+        f["walk"].pop(k, None)
+    elif kind == "unbatch":
+        _copy(f, k, str(data["from"]), t)
+    elif kind in ("destroy", "drop"):
+        _leave(f, k)
+        f["walk"].pop(k, None)
+        f["ent"].pop(k, None)
 
 
 def apply(state: dict, row: Row) -> None:
@@ -57,6 +138,8 @@ def apply(state: dict, row: Row) -> None:
         state["vars"][data["name"]] = data["value"]
     elif kind == "gate":
         state["gates"][b] = data["open"]
+    if "floor" in state:
+        _floor(state["floor"], row)
     state["t"], state["seq"] = t, seq
 
 

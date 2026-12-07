@@ -2,10 +2,11 @@ import { expect, test } from 'vitest'
 import assembly from './__fixtures__/assembly.json'
 import clinic from './__fixtures__/clinic.json'
 import drops from './__fixtures__/drops.json'
+import floor from './__fixtures__/floor.json'
 import inventory from './__fixtures__/inventory.json'
 import { applyRow, newState, type Row } from './replay'
 
-test.each([['assembly', assembly], ['clinic', clinic], ['inventory', inventory], ['drops', drops]])(
+test.each<[string, any]>([['assembly', assembly], ['clinic', clinic], ['inventory', inventory], ['drops', drops], ['floor', floor]])(
   'applyRow matches Python apply at every checkpoint: %s',
   (_name, fx) => {
     const s = newState(fx.meta)
@@ -19,3 +20,8 @@ test.each([['assembly', assembly], ['clinic', clinic], ['inventory', inventory],
     expect(k).toBe(rows.length / fx.every)
   },
 )
+
+test('a trace with no space has no floor part', () => {
+  expect('floor' in newState(clinic.meta)).toBe(false)
+  expect('floor' in newState(floor.meta)).toBe(true)
+})

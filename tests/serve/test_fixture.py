@@ -14,7 +14,7 @@ from vz.serve.state import Index, apply, new_state
 
 DIR = Path(__file__).parents[2] / "ui/src/__fixtures__"
 KINDS = {"create", "enter", "exit", "batch", "unbatch", "destroy", "drop", "block", "unblock",
-         "seize", "release", "fail", "repair", "capacity", "var", "gate"}
+         "seize", "release", "fail", "repair", "capacity", "var", "gate", "move"}
 
 
 def _drops():
@@ -47,6 +47,7 @@ def test_fixtures_match_apply(assembly, clinic):
         "clinic": (clinic, 1200, 400),
         "inventory": (inventory, 1000, 500),
         "drops": (_drops(), 800, 400),
+        "floor": (load_model("examples/dogfood/hospital_floor.py").run(until=600, replications=1).trace, 1500, 500),
     }
     seen = set()
     for name, (table, n, every) in cases.items():
@@ -58,3 +59,36 @@ def test_fixtures_match_apply(assembly, clinic):
             path.write_text(text)
         assert path.exists() and path.read_text() == text, f"{name} fixture stale: rerun with VZ_WRITE_FIXTURE=1"
     assert KINDS <= seen, f"fixtures miss kinds {KINDS - seen}"
+
+
+def test_space_fixture_matches_the_engine():
+    """ui/src/__fixtures__/space.json pins the geometry the page shares with Python: every place's
+    anchor, and points along the walks of real move rows."""
+    from vz.space import Space
+    result = load_model("examples/dogfood/hospital_floor.py").run(until=400, replications=1)
+    doc = result.meta["graph"]["space"]
+    sp = Space.from_json(doc)
+    walks, seen = [], set()
+    for r in result.trace.to_pylist():
+        if r["kind"] != "move":
+            continue
+        d = json.loads(r["data"])
+        key = (json.dumps(d["from"]), d["to"])
+        if key in seen:
+            continue
+        seen.add(key)
+        start = d["from"] if isinstance(d["from"], str) else (d["from"]["path"], d["from"]["at"])
+        at = [list(sp.xy(sp.reached(start, d["paths"], d["to"], d["length"] * f))) for f in (0.0, 0.25, 0.5, 0.9, 1.0)]
+        walks.append({"from": d["from"], "to": d["to"], "paths": d["paths"], "length": d["length"], "at": at})
+    # a walk begun part way along a path, both ways, which the hospital never does
+    for start, to in ((("p4", 7.0), "lab"), (("p4", 7.0), "door"), (("p10", 5.0), "exit")):
+        paths, length = sp.route(start, to)
+        at = [list(sp.xy(sp.reached(start, paths, to, length * f))) for f in (0.0, 0.25, 0.5, 0.9, 1.0)]
+        walks.append({"from": {"path": start[0], "at": start[1]}, "to": to, "paths": paths, "length": length, "at": at})
+    text = json.dumps({"space": doc, "anchors": {id: list(p.anchor) for id, p in sp.places.items()}, "walks": walks},
+                      sort_keys=True, allow_nan=False)
+    path = DIR / "space.json"
+    if os.environ.get("VZ_WRITE_FIXTURE"):
+        path.write_text(text)
+    assert path.exists() and path.read_text() == text, "space fixture stale: rerun with VZ_WRITE_FIXTURE=1"
+    assert len(walks) >= 8

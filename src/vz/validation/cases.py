@@ -8,9 +8,10 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from vz import Entity, Model, dist
-from vz.blocks import Batch, Delay, Queue, Release, Seize, SelectOutput, Service, Sink, Source, Unbatch
+from vz.blocks import Batch, Delay, Move, Queue, Release, Seize, SelectOutput, Service, Sink, Source, Unbatch
 from vz.core.trace import meta, rows
 from vz.resources import ResourcePool
+from vz.space import Space
 from vz.stats import Estimate, estimate, per_rep
 from vz.validation.formulas import (md1, mm1_impatience, mmc, mmck, priority_nonpreemptive,
                                     priority_preemptive_resume)
@@ -234,10 +235,41 @@ def batch_arrivals(seed):
     return m
 
 
+def walk_mm1(seed):
+    """M/M/1 (lambda 0.5, mu 1) with a walk of 3 at speed 1.5 before the queue and of 4 at speed 2 after
+    the server. A fixed delay keeps arrivals Poisson, so the walks add exactly 2 + 2 to the time in system."""
+    m = Model(seed=seed)
+    sp = m.space = Space()
+    sp.point("door", 0, 0), sp.point("desk", 3, 0), sp.point("exit", 3, 4)
+    sp.path("door", "desk"), sp.path("desk", "exit")
+    blocks = [m.add(b) for b in (Source("src", dist.expo(2.0), place="door"), Move("there", speed=1.5),
+                                 Queue("q", place="desk"), Delay("s", dist.expo(1.0), capacity=1),
+                                 Move("away", to="exit", speed=2), Sink("sink"))]
+    for a, b in zip(blocks, blocks[1:]):
+        m.connect(a.out, b.inp)
+    return m
+
+
+def corridor(seed):
+    """A corridor that holds 3: a walk of 6 at speed 4 (1.5 each), arrivals at rate 2 turned away when
+    it is full. An M/G/3/3 loss system, whose loss does not depend on the shape of the service time."""
+    m = Model(seed=seed)
+    sp = m.space = Space()
+    sp.point("near", 0, 0), sp.point("far", 6, 0)
+    sp.path("near", "far")
+    blocks = [m.add(b) for b in (Source("src", dist.expo(0.5), place="near"),
+                                 Move("corridor", to="far", speed=4, capacity=3, on_full="drop"), Sink("sink"))]
+    for a, b in zip(blocks, blocks[1:]):
+        m.connect(a.out, b.inp)
+    return m
+
+
 _mm1, _mmc, _mmck, _md1 = mmc(0.5, 1.0, 1), mmc(2.0, 1.0, 3), mmck(1.5, 1.0, 2, 5), md1(0.5, 1.0)
 _jackson_L = (0.5 / 0.8) / (1 - 0.5 / 0.8)
 _np, _pr = priority_nonpreemptive([0.3, 0.3], 1.0), priority_preemptive_resume([0.3, 0.3], 1.0)
 _imp, _balk = mm1_impatience(0.8, 1.0, 0.5), mmck(0.9, 1.0, 1, 5)
+
+_corridor = mmck(2.0, 1 / 1.5, 3, 3)
 
 CASES = [
     Case("mm1", "M/M/1, lambda 0.5, mu 1: Queue then a 1-capacity Delay", station(0.5, dist.expo(1.0), 1), [
@@ -305,5 +337,16 @@ CASES = [
     ]),
     Case("batch_arrivals", "Poisson arrivals batched by 4 into a D=3.5 server", batch_arrivals, [
         Check("throughput", SYS("throughput"), 1.0),
+    ]),
+    Case("mm1_walk", "M/M/1 with a walk before the queue and one after the server", walk_mm1, [
+        Check("W", SYS("mean_time_in_system"), _mm1["W"] + 2.0 + 2.0),
+        Check("L", SYS("mean_in_system"), 0.5 * (_mm1["W"] + 4.0)),
+        Check("Wq", stat("block", "q", "mean_time"), _mm1["Wq"]),
+        Check("walk time", stat("block", "there", "mean_time"), 2.0, tol=1e-9),
+        Check("distance", SYS("mean_distance"), 7.0, tol=1e-9),
+    ]),
+    Case("corridor_erlang_b", "A corridor for 3 as an M/G/3/3 loss system (Erlang B)", corridor, [
+        Check("P_block", SYS("loss_fraction"), _corridor["P_block"]),
+        Check("L", stat("block", "corridor", "mean_contents"), _corridor["L"]),
     ]),
 ]
