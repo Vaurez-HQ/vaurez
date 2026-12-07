@@ -100,7 +100,21 @@ its route, length, and time; `vz run` shows the mean distance per Move. A model 
 exactly as before. Try `uv run vz run examples/dogfood/hospital_floor.py --until 4000`. Replay such a run
 (`vz serve`, or Run in `vz edit`) and it plays on its floor: figures walk their routes, stand in
 lines and on spots, and each resource unit stands in its room or beside whoever holds it. A
-`Floor | Flow` switch keeps the flowchart one click away. Drawing the floor in the editor comes next
+`Floor | Flow` switch keeps the flowchart one click away. The floor can carry a drawing of your own: shapes (`rect`, `oval`, `line`, `text`, `chart`, groups),
+a look per entity type and pool, and a style per place. Any property may be JavaScript, worked out
+in the page on every frame of the replay, and a click can act on the replay:
+
+```python
+from vz.space import js, oval, rect, text
+
+floor.draw(rect(js("37.6 + 5 * (i % 4)"), 25.2, 2.8, 1.6, repeat=4, fill="#dfe6f1"),
+           text(46, 37.5, js("'beds ' + s.pool('beds').busy + ' of ' + s.pool('beds').capacity")))
+floor.look(entity="Patient", face=True, on_click="view.open(e)",
+           shapes=[oval(0, 0, 0.42, 0.78, fill=js("s.t - e.since > 30 ? 'crimson' : 'teal'"))])
+```
+
+The model's logic stays Python; only the drawing is JavaScript, and it changes no number of the
+run. The page asks before it runs a file's JavaScript. Drawing the floor in the editor comes next
 ([spec](docs/superpowers/specs/2026-12-06-2d-animation-design.md)).
 
 ![Replay UI: hospital ED at t = 4000](docs/replay/flow.png)
