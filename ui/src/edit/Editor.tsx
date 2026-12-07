@@ -479,7 +479,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       )}
       {/* Keyed by the run, so a new run starts the replay and the report afresh. The replay gets its
           own React Flow store: inside the editor's it would share nodes with the canvas. */}
-      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} /></ReactFlowProvider></div>}
+      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} trustKey={`vz-trust:${opened.path}`} onSelect={(id) => { setTab('edit'); setSelected(id) }} /></ReactFlowProvider></div>}
       {tab === 'results' && shown !== null && <iframe className="tab" key={shown} src={`/api/run/report?run=${shown}`} title="Results" />}
       {context && <Menu x={context.x} y={context.y} items={contextItems(context)} onClose={closeContext} />}
       {help && (

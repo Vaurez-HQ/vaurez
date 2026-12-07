@@ -50,7 +50,7 @@ function Plot({ g, t, end, state }: { g: Chart; t: number; end: number; state: S
     plot.current?.setData([s.t, ...s.y] as uPlot.AlignedData)
   }, [g, t, state])
   return (
-    <div className="plot">
+    <div className="plot" data-chart={g.name}>
       <h4>{caption(g, state)}</h4>
       <div ref={host} />
     </div>
