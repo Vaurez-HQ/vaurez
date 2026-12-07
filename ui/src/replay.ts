@@ -28,7 +28,7 @@ export interface Floor {
   slot: Record<string, number>
   used: Record<string, Record<string, string>>
   walk: Record<string, Walk>
-  ent: Record<string, [string | null, Record<string, any>]>
+  ent: Record<string, [string | null, Record<string, any>, number, number]> // type, attrs, created, since (in its block)
 }
 
 export function newState(meta: any): State {
@@ -78,7 +78,7 @@ function floorRow(f: Floor, r: Row): void {
   const k = String(e)
   switch (kind) {
     case 'create':
-      f.ent[k] = [data!.type ?? null, { ...(data!.attrs ?? {}) }]
+      f.ent[k] = [data!.type ?? null, { ...(data!.attrs ?? {}) }, t, t]
       if (data!.clone_of != null) copy(f, k, String(data!.clone_of), t)
       else if (b !== null && b in f.of) arrive(f, k, f.of[b], t)
       break
@@ -86,6 +86,7 @@ function floorRow(f: Floor, r: Row): void {
       if (k in f.ent && data) Object.assign(f.ent[k][1], data)
       break
     case 'enter': {
+      if (k in f.ent) f.ent[k][3] = t
       const place = b === null ? undefined : f.of[b]
       if (place !== undefined && f.at[k] !== place) {
         delete f.walk[k]
@@ -115,6 +116,7 @@ function floorRow(f: Floor, r: Row): void {
       break
     }
     case 'unbatch':
+      if (k in f.ent) f.ent[k][3] = t
       copy(f, k, String(data!.from), t)
       break
     case 'destroy':

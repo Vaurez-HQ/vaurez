@@ -38,12 +38,12 @@ def test_created_at_its_place_with_the_lowest_free_slot():
     f = play([created(0), created(1), created(2), (1, "exit", 1, "src"), (1, "drop", 1, "src"), created(3)])
     assert f["at"] == {"0": "door", "2": "door", "3": "door"}
     assert f["slot"] == {"0": 0, "2": 2, "3": 1} and f["used"]["door"] == {"0": "0", "2": "2", "1": "3"}
-    assert f["ent"]["0"] == ["Job", {"n": 0}] and "1" not in f["ent"]
+    assert f["ent"]["0"] == ["Job", {"n": 0}, 0, 0] and "1" not in f["ent"]
 
 
 def test_attr_rows_update_the_entity():
     f = play([created(0), (1, "attr", 0, "src", {"n": 9, "colour": "red"})])
-    assert f["ent"]["0"] == ["Job", {"n": 9, "colour": "red"}]
+    assert f["ent"]["0"] == ["Job", {"n": 9, "colour": "red"}, 0, 0]
 
 
 def test_a_walk_reserves_its_slot_and_ends_at_the_exit():
@@ -65,6 +65,11 @@ def test_a_walk_cut_short_stays_where_it_stopped_and_frees_its_slot():
     f = play([created(0), (1, "exit", 0, "src"), (1, "enter", 0, "walk"), (1, "move", 0, "walk", walk),
               (3, "exit", 0, "walk"), (3, "enter", 0, "walk"), (3, "move", 0, "walk", back)])
     assert f["walk"]["0"][:4] == [3, 2.0, {"path": "p1", "at": 4.0}, "door"] and f["at"] == {"0": "door"}
+
+
+def test_an_entity_knows_when_it_was_created_and_entered_its_block():
+    f = play([(2, "create", 0, "src", {"type": "Job", "attrs": {}}), (5, "exit", 0, "src"), (5, "enter", 0, "plain"), (7, "block", 0, "plain")])
+    assert f["ent"]["0"][2:] == [2, 5]
 
 
 def test_a_line_keeps_order_by_key_and_takes_no_slot():
