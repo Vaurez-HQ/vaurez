@@ -354,3 +354,27 @@ Plan: `docs/superpowers/plans/2026-12-07-2d-stage3-shapes-looks.md`.
 - A `repeat` is capped at 10,000 copies.
 - The editor shows none of this yet: shapes and looks are written by hand until stage 4.
 
+## Built: stage 4, the editor's Floor view (decisions and deviations)
+
+Plan: `docs/superpowers/plans/2026-12-07-2d-stage4-editor-floor.md`.
+
+- **A `Logic | Floor` switch in the Edit tab.** Floor is its own canvas, not React Flow, and draws the floor with the same code as the replay (`ui/src/floor/draw.ts`), so a floor looks the same where it is made and where it plays. A model with no space shows "Start a floor".
+- **Every space edit is a pure function** on the document (`ui/src/edit/space.ts`), so undo, redo, drafts, auto save, the check, and Run needed nothing new. A drag is one edit, so one undo.
+- **Tools:** select, point, area, line, spot, path, wall; rect, oval, text, chart, stroke (a drawn line); scale and image. Select moves what is picked, reshapes by handles (an area's corners, each point of a line, wall, or path bend, a shape's far corner), nudges by arrows, and deletes.
+- **Removing a place** takes its paths with it and clears it from every block, pool, and Move that named it, in one edit. **Renaming a place** follows it everywhere it is named. Resizing an area drops the spots left outside, since the check refuses a spot outside its area.
+- **Blocks go on places from the panel:** a place lists what stands there with a list to add one, and `place` (and a Move's `to`) in a block's settings is now a list of the floor's places.
+- **The panel shows what is picked on the floor:** the space, a place, a path, a wall, a spot, a shape; with nothing picked, the space and the looks. A problem about a place or a path picks it on the floor.
+- **The `js` switch.** Every drawing property has a value box and a `js` switch, as a model field has `py`. The editor never runs a file's JavaScript: the floor draws the property's constant or default and puts a `js` tag on the shape. Expressions run only in the replay, behind the trust question.
+- **Looks** are edited as a list: per entity type and per pool, the look's shapes with the same property rows, `face`, and `on_click`.
+- **Pictures.** `POST /api/picture` and `GET /api/picture` put and serve a picture beside the model file: picture suffixes only, a bare file name, 20 MB at most, never outside the model's folder (a link out is refused), an SVG served with a sandboxing policy and shown only as an image. The Image button uploads one as the background; Scale takes two clicks and the real distance between them and resizes the picture, not the drawing. The replay in `vz edit` draws it; `vz serve` on a trace alone draws without it and says so once. `image` shapes draw their picture too.
+- **A Move picked in the flowchart** shows on the floor where it walks from and to.
+
+### Left open after stage 4
+
+- The route a Move would take is not drawn in the editor, only its two ends: routing is the engine's.
+- Dragging a block from a side list onto the floor; copy, paste, and a right-click menu on the floor.
+- A look's shapes are edited as property rows, not in a small drawing of their own.
+- A shape placed by an expression cannot be dragged, and is drawn at its default position in the editor.
+- The snap is a tenth of the unit, whatever the floor's scale.
+- Place labels and the names of what stands there can run into each other on a crowded floor.
+
