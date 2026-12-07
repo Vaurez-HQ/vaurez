@@ -4,7 +4,8 @@ import { Icon } from '../look'
 import { length, maps } from '../floor/geometry'
 import type { Check } from './api'
 import { blocks, pools, setField, type Doc } from './doc'
-import { fillSpots, moveSpot, renamePlace, setPath, setPlace, setSpace, spaceOf, standing, type Sel } from './space'
+import { ShapeFields } from './ShapeFields'
+import { fillSpots, moveSpot, renamePlace, setLook, setPath, setPlace, setShape, setSpace, spaceOf, standing, type Sel, type Shape } from './space'
 import { asNumber, Text } from './Widgets'
 
 const ID = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -37,7 +38,7 @@ export function FloorPanel(props: Props) {
   else if (one && 'path' in one && sp.paths?.some((p) => p.id === one.path)) body = <PathPanel {...props} id={one.path} />
   else if (one && 'wall' in one) body = <Head title="Wall" text={`${sp.walls?.[one.wall]?.points.length ?? 0} corners. Drag a handle to move one. Walls are drawn only: nothing in the model stops at them.`} />
   else if (one && 'spot' in one) body = <SpotPanel {...props} spot={one.spot} />
-  else if (one && 'shape' in one) body = <Head title="Shape" text="Drag to move it, Delete to remove it." />
+  else if (one && 'shape' in one && sp.shapes?.[one.shape]) body = <ShapePanel {...props} i={one.shape} />
   return <aside className="panel">{body}</aside>
 }
 
@@ -58,7 +59,8 @@ function SpacePanel({ doc, check, onChange }: Props) {
       <Num name="width" value={sp.width} set={(v) => onChange(setSpace(doc, { width: v }))} hint="none: no sheet is drawn" parse={above0} />
       <Num name="height" value={sp.height} set={(v) => onChange(setSpace(doc, { height: v }))} hint="none" parse={above0} />
       {check.problems.filter((p) => /^space\.(unit|speed|width|height|image)/.test(p.where)).map((p, i) => <div key={i} className="field-error">{p.where}: {p.message}</div>)}
-      <div className="muted small">{sp.places.length} places, {sp.paths?.length ?? 0} paths, {sp.walls?.length ?? 0} walls</div>
+      <div className="muted small">{sp.places.length} places, {sp.paths?.length ?? 0} paths, {sp.walls?.length ?? 0} walls, {sp.shapes?.length ?? 0} shapes</div>
+      <Looks doc={doc} check={check} onChange={onChange} />
     </>
   )
 }
@@ -145,6 +147,71 @@ function SpotPanel({ doc, spot: [area, i], onChange }: Props & { spot: [string, 
       <Head title="Spot" text={`Spot ${i + 1} of ${area}: where one entity stands. Spots fill in order.`} />
       <Num name="x" value={at[0]} set={(v) => { if (v !== undefined) onChange(moveSpot(doc, area, i, [v, at[1]])) }} />
       <Num name="y" value={at[1]} set={(v) => { if (v !== undefined) onChange(moveSpot(doc, area, i, [at[0], v])) }} />
+    </>
+  )
+}
+
+function ShapePanel({ doc, check, i, onChange }: Props & { i: number }) {
+  const sh = spaceOf(doc)!.shapes![i]
+  return (
+    <>
+      <Head title={`Shape: ${sh.kind}`} text="Drawn on the floor; nothing in the model depends on it. A property switched to js is worked out on every frame of the replay." />
+      <Problems check={check} prefix={`space.shapes[${i}]`} />
+      <ShapeFields doc={doc} sh={sh} set={(patch) => onChange(setShape(doc, i, patch))} />
+    </>
+  )
+}
+
+// A look per entity type and per pool: the shapes drawn where each entity or unit is, round (0, 0).
+// ponytail: a look's shapes are edited as a list of properties; a small drawing of its own with handles is the upgrade
+function Looks({ doc, check, onChange }: { doc: Doc; check: Check; onChange: (doc: Doc) => void }) {
+  const looks: Record<string, Record<string, Shape>> = spaceOf(doc)!.looks ?? {}
+  const declared: string[] = Array.isArray(doc.entities) ? doc.entities.map((e: any) => e?.name).filter((n: unknown) => typeof n === 'string') : []
+  const groups: ['entities' | 'pools', string, string[]][] = [
+    ['entities', 'Entity types', [...new Set([...(declared.length ? declared : ['Entity']), ...Object.keys(looks.entities ?? {})])]],
+    ['pools', 'Pools', [...new Set([...pools(doc).map((p) => p.id), ...Object.keys(looks.pools ?? {})])]],
+  ]
+  const START: Record<string, Shape> = {
+    oval: { kind: 'oval', x: 0, y: 0, w: 0.6, h: 0.6, fill: '#2f6fde' }, rect: { kind: 'rect', x: -0.3, y: -0.3, w: 0.6, h: 0.6, fill: '#e0752d' },
+    text: { kind: 'text', x: 0, y: -0.6, text: 'label', size: 0.6, align: 'center' },
+  }
+  return (
+    <>
+      <h4>Looks</h4>
+      <div className="muted small">How each entity and resource unit is drawn in the replay. With no look: the built-in figure.</div>
+      <Problems check={check} prefix="space.looks" />
+      {groups.map(([group, title, names]) => names.length > 0 && (
+        <div className="field" key={group}>
+          <div className="field-name"><span>{title}</span></div>
+          {names.map((name) => {
+            const look = looks[group]?.[name]
+            const put = (patch: Record<string, any>) => { const next = { ...look, ...patch }; for (const k in patch) if (patch[k] === undefined) delete next[k]; onChange(setLook(doc, group, name, next)) }
+            const shapes: Shape[] = Array.isArray(look?.shapes) ? look.shapes : []
+            if (!look) return <div className="row" key={name}><span className="mono grow">{name}</span><button onClick={() => onChange(setLook(doc, group, name, { shapes: [START.oval] }))}>add a look</button></div>
+            return (
+              <details key={name}>
+                <summary><span className="mono">{name}</span>: {shapes.length} shapes</summary>
+                <label className="row"><input type="checkbox" checked={look.face === true} onChange={(e) => put({ face: e.target.checked || undefined })} /> turn to face the way it walks</label>
+                <div className="field">
+                  <div className="field-name"><span>on_click</span></div>
+                  <Text mono value={typeof look.on_click === 'string' ? look.on_click : ''} parse={(t) => t.trim() || undefined} onCommit={(v) => put({ on_click: v })} placeholder="e.g. view.open(e)" />
+                </div>
+                {shapes.map((sh, n) => (
+                  <details key={n}>
+                    <summary>{sh.kind} {n + 1}</summary>
+                    <ShapeFields doc={doc} sh={sh} set={(patch) => put({ shapes: shapes.map((q, m) => { if (m !== n) return q; const next = { ...q, ...patch }; for (const k in patch) if (patch[k] === undefined) delete next[k]; return next }) })} />
+                    <button onClick={() => put({ shapes: shapes.filter((_, m) => m !== n) })}>remove this shape</button>
+                  </details>
+                ))}
+                <div className="row">
+                  {Object.keys(START).map((k) => <button key={k} onClick={() => put({ shapes: [...shapes, START[k]] })}>add {k}</button>)}
+                  <button onClick={() => onChange(setLook(doc, group, name, undefined))}>remove the look</button>
+                </div>
+              </details>
+            )
+          })}
+        </div>
+      ))}
     </>
   )
 }

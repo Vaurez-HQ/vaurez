@@ -6,9 +6,12 @@ import { anchor, maps, type PlaceDoc, type Pt, type SpaceDoc } from '../floor/ge
 import { extent, stepOf } from '../floor/scene'
 import { byZ, drawShape, type Env } from '../floor/shapes'
 import type { Doc } from './doc'
-import { addPath, addPlace, addSpot, addWall, movePlace, moveShape, moveSpot, newPlaceId, removeFromSpace, setPath, setPlace, setWall, spaceOf, standing, startSpace, type Sel } from './space'
+import { hasJsProp } from './ShapeFields'
+import { blocks, pools } from './doc'
+import { addPath, addPlace, addShape, addSpot, addWall, movePlace, moveShape, moveSpot, newPlaceId, removeFromSpace, setPath, setPlace, setShape, setWall, spaceOf, standing, startSpace, type Sel } from './space'
 
-export const TOOLS = ['select', 'point', 'area', 'line', 'spot', 'path', 'wall'] as const
+export const TOOLS = ['select', 'point', 'area', 'line', 'spot', 'path', 'wall', 'rect', 'oval', 'text', 'chart', 'stroke'] as const
+const BOXED = ['area', 'rect', 'oval', 'chart'] // tools that drag out a box
 export type Tool = (typeof TOOLS)[number]
 const HINT: Record<Tool, string> = {
   select: 'Click to pick, drag to move, drag a handle to reshape, Delete to remove. Drag empty floor to pan.',
@@ -18,6 +21,11 @@ const HINT: Record<Tool, string> = {
   spot: 'Click inside an area to add a spot.',
   path: 'Click a place, then another. Clicks on empty floor on the way add bends.',
   wall: 'Click each corner of the wall. Double click or Enter to finish.',
+  rect: 'Drag to draw a rectangle. It is drawn only: nothing in the model depends on a shape.',
+  oval: 'Drag to draw an oval.',
+  text: 'Click to put a text, then write it in the panel.',
+  chart: 'Drag to draw a small live chart of a pool, a block, an exit, or a variable.',
+  stroke: 'Click each point of a drawn line. Double click or Enter to finish.',
 }
 const ACCENT = '#0e7a62'
 const snap = (v: number) => Math.round(v * 10) / 10 // ponytail: a tenth of the unit; a grid setting when floors come in other scales
@@ -53,11 +61,32 @@ function handles(doc: Doc, sel: Sel | undefined): Handle[] {
     const w = sp.walls?.[sel.wall]
     return (w?.points ?? []).map((at, i) => ({ at, move: (d: Doc, to: Pt) => setWall(d, sel.wall, w!.points.map((q, n) => (n === i ? to : q))) }))
   }
+  if ('shape' in sel) { // a rect, oval, or chart sized by numbers: drag its far corner
+    const sh = sp.shapes?.[sel.shape], b = sh && boxOf(sh)
+    if (!sh || !b || !['rect', 'oval', 'chart', 'image'].includes(sh.kind) || typeof (sh.w ?? 1) !== 'number' || typeof (sh.h ?? 1) !== 'number') return []
+    return [{ at: [b[0] + b[2], b[1] + b[3]], move: (d, [x, y]) => {
+      const w = Math.max(0.1, snap(x - b[0])), h = Math.max(0.1, snap(y - b[1]))
+      return setShape(d, sel.shape, sh.kind === 'oval' ? { w, h, x: snap(b[0] + w / 2), y: snap(b[1] + h / 2) } : { w, h })
+    } }]
+  }
   if ('spot' in sel) {
     const at = sp.places.find((q) => q.id === sel.spot[0])?.spots?.[sel.spot[1]]
     return at ? [{ at, move: (d, to) => moveSpot(d, sel.spot[0], sel.spot[1], to) }] : []
   }
   return []
+}
+
+// The box of a shape placed by numbers: [x0, y0, w, h], or null for one placed by an expression.
+function boxOf(s: Record<string, any>): [number, number, number, number] | null {
+  if (typeof (s.x ?? 0) !== 'number' || typeof (s.y ?? 0) !== 'number') return null
+  const x = s.x ?? 0, y = s.y ?? 0, n = (v: unknown, d: number) => (typeof v === 'number' ? v : d)
+  if (s.kind === 'text') { const size = n(s.size, 1), w = Math.max(1, String(typeof s.text === 'string' ? s.text : 'js').length) * 0.55 * size; return [s.align === 'center' ? x - w / 2 : s.align === 'right' ? x - w : x, y - size, w, size * 1.25] }
+  if (s.kind === 'line' || s.kind === 'polyline') {
+    const xs = (s.points ?? []).map((p: Pt) => p[0]), ys = (s.points ?? []).map((p: Pt) => p[1])
+    return [x + Math.min(0, ...xs), y + Math.min(0, ...ys), Math.max(0.2, Math.max(0, ...xs) - Math.min(0, ...xs)), Math.max(0.2, Math.max(0, ...ys) - Math.min(0, ...ys))]
+  }
+  const w = n(s.w, 1), h = n(s.h, 1)
+  return s.kind === 'oval' ? [x - w / 2, y - h / 2, w, h] : [x, y, w, h]
 }
 
 // How far `p` is from a polyline.
@@ -83,10 +112,8 @@ function under(sp: SpaceDoc & { shapes?: any[] }, at: Pt, px: number): Sel | nul
   for (const [id, p] of maps(sp).paths) if (off(p.pts, at) < 6 * px) return { path: id }
   for (const [i, w] of (sp.walls ?? []).entries()) if (off(w.points, at) < 6 * px) return { wall: i }
   for (const [i, s] of [...(sp.shapes ?? []).entries()].reverse()) {
-    if (typeof s.x !== 'number' || typeof s.y !== 'number') continue
-    const w = typeof s.w === 'number' ? s.w : 1, h = typeof s.h === 'number' ? s.h : 1
-    const [x0, y0] = s.kind === 'oval' ? [s.x - w / 2, s.y - h / 2] : s.kind === 'text' ? [s.x, s.y - (typeof s.size === 'number' ? s.size : 1)] : [s.x, s.y]
-    if (at[0] >= x0 && at[0] <= x0 + (s.kind === 'text' ? String(s.text ?? '').length * 0.5 * (typeof s.size === 'number' ? s.size : 1) : w) && at[1] >= y0 && at[1] <= y0 + (s.kind === 'text' ? (typeof s.size === 'number' ? s.size : 1) * 1.2 : h)) return { shape: i }
+    const b = boxOf(s)
+    if (b && at[0] >= b[0] && at[0] <= b[0] + b[2] && at[1] >= b[1] && at[1] <= b[1] + b[3]) return { shape: i }
   }
   for (const p of [...sp.places].reverse()) if (p.kind === 'area' && inside(p, at)) return { place: p.id }
   return null
@@ -162,6 +189,21 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
     drawFloor(ctx, space, v, step, { note: (p) => standing(shown, p.id).map((i) => i.id).join(', '), afterSheet: () => layer(true) })
     layer(false)
 
+    // A shape with a property written as JavaScript: a small js tag, since the floor shows its default.
+    for (const sh of (space as any).shapes ?? []) {
+      if (!hasJsProp(sh)) continue
+      const b = boxOf(sh)
+      const [x, y] = S(b ? [b[0], b[1]] : [0, 0])
+      ctx.fillStyle = '#8a6d1f'
+      ctx.beginPath()
+      ctx.roundRect(x - 2, y - 13, 17, 12, 3)
+      ctx.fill()
+      ctx.fillStyle = '#fff'
+      ctx.font = `bold 9px ${family}`
+      ctx.textAlign = 'left'
+      ctx.fillText('js', x + 2, y - 4)
+      ctx.font = `11px ${family}`
+    }
     // What is picked: an outline, and its handles.
     ctx.strokeStyle = ACCENT
     ctx.fillStyle = ACCENT
@@ -179,8 +221,8 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
       } else if ('wall' in s) {
         space.walls?.[s.wall]?.points.map(S).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)))
       } else if ('shape' in s) {
-        const sh = (space as any).shapes?.[s.shape]
-        if (sh && typeof sh.x === 'number' && typeof sh.y === 'number') { const [x, y] = S([sh.x, sh.y]); ctx.arc(x, y, 5, 0, 2 * Math.PI) }
+        const b = boxOf((space as any).shapes?.[s.shape] ?? {})
+        if (b) { const [x, y] = S([b[0], b[1]]); ctx.rect(x - 2, y - 2, b[2] * v.k + 4, b[3] * v.k + 4) }
       }
       ctx.stroke()
     }
@@ -243,10 +285,16 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
         onChange(addPlace(doc, { id, kind: 'line', points: draft.pts, spacing: 1 }))
         onSel([{ place: id }])
       } else if (tool === 'wall') onChange(addWall(doc, draft.pts))
+      else if (tool === 'stroke') { // a drawn line: its points are kept relative to its first
+        const [x, y] = draft.pts[0]
+        added(addShape(doc, { kind: 'polyline', x, y, points: draft.pts.map(([px, py]) => [snap(px - x), snap(py - y)]) }))
+      }
     }
     setDraft(null)
   }
   const pickTool = (t: Tool) => { setDraft(null); setTool(t) }
+  // A shape was added: pick it, and go back to the select tool so its settings show.
+  const added = (next: Doc) => { onChange(next); onSel([{ shape: (spaceOf(next)?.shapes?.length ?? 1) - 1 }]); setTool('select') }
 
   // Keys: registered again on every render, so they see the document and selection on the screen.
   useEffect(() => {
@@ -292,9 +340,11 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
       const id = newPlaceId(doc, 'point')
       onChange(addPlace(doc, { id, kind: 'point', x: p[0], y: p[1] }))
       onSel([{ place: id }])
-    } else if (tool === 'area') {
+    } else if (BOXED.includes(tool)) {
       drag.current = { kind: 'area', from: p, to: p }
-    } else if (tool === 'line' || tool === 'wall') {
+    } else if (tool === 'text') {
+      added(addShape(doc, { kind: 'text', x: p[0], y: p[1], text: 'Text', size: 1 }))
+    } else if (tool === 'line' || tool === 'wall' || tool === 'stroke') {
       const last = draft?.pts.at(-1)
       if (!last || last[0] !== p[0] || last[1] !== p[1]) setDraft({ pts: [...(draft?.pts ?? []), p] })
     } else if (tool === 'spot') {
@@ -336,9 +386,16 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
       const [x0, y0] = [Math.min(d.from[0], d.to[0]), Math.min(d.from[1], d.to[1])]
       const [w, h] = [Math.abs(d.to[0] - d.from[0]), Math.abs(d.to[1] - d.from[1])]
       if (w >= 0.5 && h >= 0.5) { // a click, or a sliver, makes nothing
-        const id = newPlaceId(doc, 'area')
-        onChange(addPlace(doc, { id, kind: 'area', x: x0, y: y0, w: snap(w), h: snap(h) }))
-        onSel([{ place: id }])
+        if (tool === 'area') {
+          const id = newPlaceId(doc, 'area')
+          onChange(addPlace(doc, { id, kind: 'area', x: x0, y: y0, w: snap(w), h: snap(h) }))
+          onSel([{ place: id }])
+        } else if (tool === 'rect') added(addShape(doc, { kind: 'rect', x: x0, y: y0, w: snap(w), h: snap(h) }))
+        else if (tool === 'oval') added(addShape(doc, { kind: 'oval', x: snap(x0 + w / 2), y: snap(y0 + h / 2), w: snap(w), h: snap(h) }))
+        else if (tool === 'chart') {
+          const of = pools(doc)[0] ? { pool: pools(doc)[0].id } : blocks(doc)[0] ? { block: blocks(doc)[0].id } : null
+          if (of) added(addShape(doc, { kind: 'chart', x: x0, y: y0, w: snap(w), h: snap(h), of }))
+        }
       }
       redraw((n) => n + 1)
     }
@@ -357,7 +414,7 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onDoubleClick={finish} onPointerLeave={() => setCursor(null)}
       />
       <div className="floor-bar tools" role="toolbar" aria-label="Floor tools">
-        {TOOLS.map((t) => <button key={t} className={tool === t ? 'on' : ''} aria-pressed={tool === t} onClick={() => pickTool(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
+        {TOOLS.map((t) => <button key={t} className={`${tool === t ? 'on' : ''}${t === 'rect' ? ' first-shape' : ''}`} aria-pressed={tool === t} title={HINT[t]} onClick={() => pickTool(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
         <button onClick={() => fit()}>Fit</button>
       </div>
       <div className="floor-legend"><span>{HINT[tool]}</span>{cursor && <span className="mono">{cursor[0]}, {cursor[1]} {space.unit ?? ''}</span>}</div>
