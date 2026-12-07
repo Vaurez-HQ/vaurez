@@ -15,7 +15,7 @@ interface Meta { graph: Graph; reps: number[]; end: number }
 // `at`: where `vz edit` has the blocks of the model that was run; `vz serve` lays them out itself.
 // `trustKey`: where this tab keeps the answer to "run this file's code?" (`vz edit` shares it with Run).
 // `onSelect`: `vz edit` shows that block in the Edit tab.
-export default function App({ at, trustKey = 'vz-trust:serve', onSelect }: { at?: Record<string, Pt>; trustKey?: string; onSelect?: (id: string) => void }) {
+export default function App({ at, trustKey = 'vz-trust:serve', onSelect, picture }: { at?: Record<string, Pt>; trustKey?: string; onSelect?: (id: string) => void; picture?: (name: string) => string }) {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [rep, setRep] = useState(0)
@@ -115,7 +115,7 @@ export default function App({ at, trustKey = 'vz-trust:serve', onSelect }: { at?
               <button className={flow ? 'on' : ''} onClick={() => setFlow(true)}>Flow</button>
             </div>
           )}
-          {view.state && meta.graph.space && !flow && <Floor graph={meta.graph} state={view.state} t={view.t} rep={rep} end={meta.end} trusted={trusted} api={api} onClickEntity={onEntity} />}
+          {view.state && meta.graph.space && !flow && <Floor graph={meta.graph} state={view.state} t={view.t} rep={rep} end={meta.end} trusted={trusted} api={api} picture={picture} onClickEntity={onEntity} />}
           {view.state && (!meta.graph.space || flow) && (
             <Flowchart graph={meta.graph} at={at} state={view.state} onReady={setLay}>
               {lay && <Dots positions={lay} state={view.state} glides={view.glides} onClickEntity={onEntity} />}

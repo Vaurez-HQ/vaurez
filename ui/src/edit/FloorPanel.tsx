@@ -59,6 +59,17 @@ function SpacePanel({ doc, check, onChange }: Props) {
       <Num name="width" value={sp.width} set={(v) => onChange(setSpace(doc, { width: v }))} hint="none: no sheet is drawn" parse={above0} />
       <Num name="height" value={sp.height} set={(v) => onChange(setSpace(doc, { height: v }))} hint="none" parse={above0} />
       {check.problems.filter((p) => /^space\.(unit|speed|width|height|image)/.test(p.where)).map((p, i) => <div key={i} className="field-error">{p.where}: {p.message}</div>)}
+      {(sp as any).image && typeof (sp as any).image === 'object' && (
+        <>
+          <h4>Background picture</h4>
+          <div className="muted small mono">{String((sp as any).image.file)}</div>
+          {(['x', 'y', 'width'] as const).map((key) => (
+            <Num key={key} name={key === 'width' ? 'width (in the floor\'s unit; the Scale tool sets it from two points)' : key} value={(sp as any).image[key]}
+              set={(v) => { if (v !== undefined) onChange(setSpace(doc, { image: { ...(sp as any).image, [key]: v } })) }} parse={key === 'width' ? above0 : asNumber} />
+          ))}
+          <button onClick={() => onChange(setSpace(doc, { image: undefined }))}>remove the picture</button>
+        </>
+      )}
       <div className="muted small">{sp.places.length} places, {sp.paths?.length ?? 0} paths, {sp.walls?.length ?? 0} walls, {sp.shapes?.length ?? 0} shapes</div>
       <Looks doc={doc} check={check} onChange={onChange} />
     </>

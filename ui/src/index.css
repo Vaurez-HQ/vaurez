@@ -335,3 +335,4 @@ select.missing { text-decoration: none; border-color: var(--danger); }
 .floor-bar.tools { flex-wrap: wrap; max-width: calc(100% - 190px); }
 .floor-bar.tools button.first-shape { margin-left: 8px; }
 .panel details details { margin: 4px 0 4px 8px; }
+.floor-note { position: absolute; top: 52px; left: 12px; font-size: 12px; color: var(--ink-2); background: var(--surface); padding: 4px 8px; border-radius: 6px; box-shadow: var(--shadow-1); }

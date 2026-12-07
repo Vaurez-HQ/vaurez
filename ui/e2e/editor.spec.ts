@@ -389,3 +389,30 @@ test('draw a shape, switch a property to JavaScript, and give an entity type a l
   expect(space.looks.entities.Entity.shapes).toHaveLength(1)
   await expect(page.getByText('no problems')).toBeVisible()
 })
+
+test('a background picture is copied beside the model, kept in the file, and shown in the replay', async ({ page }) => {
+  const file = mm1('pictured.vz.json')
+  await open(page, file, 4)
+  await page.getByRole('button', { name: 'Floor', exact: true }).click()
+  await page.getByRole('button', { name: 'Start a floor' }).click()
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP8z8DwnwEImBgAAw4CAZ0i8PAAAAAASUVORK5CYII=', 'base64')
+  await page.getByLabel('background picture').setInputFiles({ name: 'my plan (1).png', mimeType: 'image/png', buffer: png })
+  await expect(page.getByText('Background picture')).toBeVisible()
+  await expect(page.locator('.panel')).toContainText('my_plan__1_.png') // a safe name: no spaces or brackets
+  expect(existsSync(path('my_plan__1_.png'))).toBe(true)
+  // a wrong kind of file is refused by the server and said so; the document is not changed
+  await page.getByLabel('background picture').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hi') })
+  await expect(page.getByText(/The picture was not added: not a picture name/)).toBeVisible()
+  // a place for the queue, so the run has a floor to play on
+  const box = (await page.locator('.floor canvas').boundingBox())!
+  await page.getByRole('toolbar', { name: 'Floor tools' }).getByRole('button', { name: 'Point', exact: true }).click()
+  await page.mouse.click(box.x + 300, box.y + 300)
+  await page.getByLabel('put a block or pool here').selectOption('queue')
+  await page.keyboard.press('Control+s')
+  await expect(page.getByText('saved', { exact: true })).toBeVisible()
+  expect(read(file).space.image).toMatchObject({ file: 'my_plan__1_.png', x: 0, y: 0 })
+  await page.getByRole('button', { name: 'Run' }).click()
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 60_000 })
+  await expect(page.locator('.tab .floor canvas')).toBeVisible()
+  await expect(page.locator('.floor-note')).toHaveCount(0) // the picture is to hand
+})

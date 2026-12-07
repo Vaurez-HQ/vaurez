@@ -5,6 +5,7 @@ import type { State } from '../replay'
 import { anchor, type PlaceDoc, type Pt, type SpaceDoc } from './geometry'
 import { getSeries } from '../api'
 import { compile } from './expr'
+import { usePictures } from './pictures'
 import { runView } from './run'
 import { drawFloor, FAINT, INK, ROOM, SOFT, TRACK, type View } from './draw'
 import { extent, scene, stepOf, type Figure, type Scene } from './scene'
@@ -23,10 +24,11 @@ interface Tip { x: number; y: number; title: string; lines: string[] }
 
 const order = (a: string, b: string) => (isNaN(+a) || isNaN(+b) ? a.localeCompare(b) : +a - +b)
 
-export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api, onClickEntity }: {
+export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api, picture, onClickEntity }: {
   graph: any; state: State; t: number; rep?: number; end?: number
   trusted?: boolean // the user said yes to this file's JavaScript; until then every property draws its default
   api?: ViewApi; onClickEntity?: (eid: number) => void
+  picture?: (name: string) => string // where a picture of this model is served; none: draw without
 }) {
   const space: SpaceDoc = graph.space
   const wrap = useRef<HTMLDivElement>(null)
@@ -51,6 +53,8 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
   const [tip, setTip] = useState<Tip | null>(null)
   const [, redraw] = useState(0)
   const step = stepOf(space)
+  const pictures = usePictures(picture)
+  const background = pictures.get((space as any).image?.file)
 
   const fit = (w = size.w, h = size.h) => {
     if (!w || !h) return
@@ -109,7 +113,7 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
     // The drawing: shapes by z (under the floor, over it, over the figures), looks, place styles.
     const run = runView({ graph }, state, t, sc)
     const env: Env = {
-      k: v.k, trusted, font: family, errors: new Map(), hits: [], marks: [], count: 0,
+      k: v.k, trusted, font: family, errors: new Map(), hits: [], marks: [], count: 0, picture: pictures.get,
       chart: (cx, of, w, h) => {
         const ys: number[] | undefined = series && (of.block ? series.contents?.[of.block] : of.pool ? series.busy?.[of.pool] : of.out ? series.out?.[of.out] : series.vars?.[of.var])
         if (!ys || !end) return
@@ -155,7 +159,7 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
     }
     const styles = new Map(space.places.map((p) => [p.id, styled(p, p.kind === 'area' ? ROOM : p.kind === 'line' ? TRACK : null, p.kind === 'line' ? null : p.kind === 'area' ? FAINT : SOFT)]))
 
-    drawFloor(ctx, space, v, step, { style: (p) => styles.get(p.id)!, note: (p) => sc.counts[p.id], afterSheet: () => layer(-Infinity, 0) })
+    drawFloor(ctx, space, v, step, { style: (p) => styles.get(p.id)!, note: (p) => sc.counts[p.id], afterSheet: () => layer(-Infinity, 0), picture: background })
     layer(0, 100.000001)
     const looks = (space as any).looks ?? {}
 
@@ -355,6 +359,7 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
         {legend.filter((v) => by !== 'type' || !graph.space.looks?.entities?.[v]).map((v) => <span key={v}><i style={{ background: hue(v) }} />{v}</span>)}
         {poolIds.map((id, i) => !graph.space.looks?.pools?.[id] && <span key={id}><i className="sq" style={{ background: POOLS[i % POOLS.length] }} />{id.replace(/_/g, ' ')}</span>)}
       </div>
+      {(space as any).image?.file && !background && pictures.missing && <div className="floor-note">The background picture is not to hand: drawn without it.</div>}
       {tip && (
         <div className="floor-tip" style={{ left: tip.x + 14, top: tip.y + 14 }}>
           <b>{tip.title}</b>

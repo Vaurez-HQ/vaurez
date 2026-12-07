@@ -3,7 +3,7 @@ import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import App from '../App'
 import { layout } from '../layout'
 import { Icon } from '../look'
-import { cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
+import { pictureUrl, cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Canvas } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { FloorEdit } from './FloorEdit'
@@ -469,7 +469,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             <button className={floor ? '' : 'on'} onClick={() => setFloor(false)}>Logic</button>
             <button className={floor ? 'on' : ''} onClick={() => setFloor(true)}>Floor</button>
           </div>
-          {floor ? <FloorEdit doc={doc} sel={floorSel} onSel={setFloorSel} onChange={change} /> : <Canvas
+          {floor ? <FloorEdit doc={doc} file={opened.file} sel={floorSel} onSel={setFloorSel} onChange={change} onNotice={(text) => setNotice({ text })} /> : <Canvas
             doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
             onMove={(to) => change(move(doc, to))}
             onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
@@ -498,7 +498,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       )}
       {/* Keyed by the run, so a new run starts the replay and the report afresh. The replay gets its
           own React Flow store: inside the editor's it would share nodes with the canvas. */}
-      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} trustKey={`vz-trust:${opened.path}`} onSelect={(id) => { setTab('edit'); setSelected(id) }} /></ReactFlowProvider></div>}
+      {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} picture={(name) => pictureUrl(opened.file, name)} trustKey={`vz-trust:${opened.path}`} onSelect={(id) => { setTab('edit'); setSelected(id) }} /></ReactFlowProvider></div>}
       {tab === 'results' && shown !== null && <iframe className="tab" key={shown} src={`/api/run/report?run=${shown}`} title="Results" />}
       {context && <Menu x={context.x} y={context.y} items={contextItems(context)} onClose={closeContext} />}
       {help && (

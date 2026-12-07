@@ -16,6 +16,7 @@ export function drawFloor(ctx: CanvasRenderingContext2D, space: SpaceDoc, v: Vie
   style?: (p: PlaceDoc) => PlaceStyle
   note?: (p: PlaceDoc) => string | number | undefined // written after the label, darker: a count, or what stands there
   afterSheet?: () => void // drawn over the sheet and under everything else
+  picture?: HTMLImageElement // the background, placed by the space's `image`
 } = {}): void {
   const S = ([x, y]: Pt): Pt => [x * v.k + v.ox, y * v.k + v.oy]
   const line = (pts: Pt[]) => {
@@ -28,6 +29,12 @@ export function drawFloor(ctx: CanvasRenderingContext2D, space: SpaceDoc, v: Vie
     const [x, y] = S([0, 0])
     ctx.fillStyle = '#fff'
     ctx.fillRect(x, y, space.width * v.k, space.height * v.k)
+  }
+  const im = (space as any).image
+  if (o.picture && im && o.picture.naturalWidth) { // the background picture, to scale: its width is in the space's unit
+    const [x, y] = S([typeof im.x === 'number' ? im.x : 0, typeof im.y === 'number' ? im.y : 0])
+    const w = (typeof im.width === 'number' ? im.width : space.width ?? o.picture.naturalWidth) * v.k
+    ctx.drawImage(o.picture, x, y, w, (w * o.picture.naturalHeight) / o.picture.naturalWidth)
   }
   o.afterSheet?.()
   const label = (p: PlaceDoc, x: number, y: number) => {

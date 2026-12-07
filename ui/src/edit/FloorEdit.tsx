@@ -4,13 +4,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { drawFloor, type View } from '../floor/draw'
 import { anchor, maps, type PlaceDoc, type Pt, type SpaceDoc } from '../floor/geometry'
 import { extent, stepOf } from '../floor/scene'
+import { usePictures } from '../floor/pictures'
 import { byZ, drawShape, type Env } from '../floor/shapes'
+import { pictureUrl, uploadPicture } from './api'
 import type { Doc } from './doc'
 import { hasJsProp } from './ShapeFields'
 import { blocks, pools } from './doc'
-import { addPath, addPlace, addShape, addSpot, addWall, movePlace, moveShape, moveSpot, newPlaceId, removeFromSpace, setPath, setPlace, setShape, setWall, spaceOf, standing, startSpace, type Sel } from './space'
+import { addPath, addPlace, addShape, addSpot, addWall, movePlace, moveShape, moveSpot, newPlaceId, removeFromSpace, setPath, setPlace, setShape, setSpace, setWall, spaceOf, standing, startSpace, type Sel } from './space'
 
-export const TOOLS = ['select', 'point', 'area', 'line', 'spot', 'path', 'wall', 'rect', 'oval', 'text', 'chart', 'stroke'] as const
+export const TOOLS = ['select', 'point', 'area', 'line', 'spot', 'path', 'wall', 'rect', 'oval', 'text', 'chart', 'stroke', 'scale'] as const
 const BOXED = ['area', 'rect', 'oval', 'chart'] // tools that drag out a box
 export type Tool = (typeof TOOLS)[number]
 const HINT: Record<Tool, string> = {
@@ -26,6 +28,7 @@ const HINT: Record<Tool, string> = {
   text: 'Click to put a text, then write it in the panel.',
   chart: 'Drag to draw a small live chart of a pool, a block, an exit, or a variable.',
   stroke: 'Click each point of a drawn line. Double click or Enter to finish.',
+  scale: 'Click two points on the picture whose real distance you know, then type that distance.',
 }
 const ACCENT = '#0e7a62'
 const snap = (v: number) => Math.round(v * 10) / 10 // ponytail: a tenth of the unit; a grid setting when floors come in other scales
@@ -127,7 +130,7 @@ type Drag =
   | { kind: 'handle'; h: Handle; base: Doc }
   | { kind: 'area'; from: Pt; to: Pt }
 
-export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[]; onSel: (sel: Sel[]) => void; onChange: (doc: Doc) => void }) {
+export function FloorEdit({ doc, file, sel, onSel, onChange, onNotice }: { doc: Doc; file: string; sel: Sel[]; onSel: (sel: Sel[]) => void; onChange: (doc: Doc) => void; onNotice?: (text: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef<View | null>(null)
@@ -140,6 +143,9 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
   const [, redraw] = useState(0)
   const shown = live ?? doc
   const space = spaceOf(shown)
+  const pictures = usePictures((name) => pictureUrl(file, name))
+  const background = pictures.get((space as any)?.image?.file)
+  const chooser = useRef<HTMLInputElement>(null)
 
   const fit = (w = size.w, h = size.h) => {
     if (!w || !h) return
@@ -177,7 +183,7 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
     ctx.font = `11px ${family}`
     const step = stepOf(space)
     // The drawing shows its constants and defaults here: the editor runs no JavaScript from the file.
-    const env: Env = { k: v.k, trusted: false, font: family, errors: new Map(), hits: [], marks: [], count: 0 }
+    const env: Env = { k: v.k, trusted: false, font: family, errors: new Map(), hits: [], marks: [], count: 0, picture: pictures.get }
     const shapes = byZ((space as any).shapes ?? [], { s: {} as any }, env)
     const layer = (under: boolean) => {
       ctx.save()
@@ -186,7 +192,7 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
       ctx.restore()
       ctx.font = `11px ${family}`
     }
-    drawFloor(ctx, space, v, step, { note: (p) => standing(shown, p.id).map((i) => i.id).join(', '), afterSheet: () => layer(true) })
+    drawFloor(ctx, space, v, step, { note: (p) => standing(shown, p.id).map((i) => i.id).join(', '), afterSheet: () => layer(true), picture: background })
     layer(false)
 
     // A shape with a property written as JavaScript: a small js tag, since the floor shows its default.
@@ -344,6 +350,23 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
       drag.current = { kind: 'area', from: p, to: p }
     } else if (tool === 'text') {
       added(addShape(doc, { kind: 'text', x: p[0], y: p[1], text: 'Text', size: 1 }))
+    } else if (tool === 'scale') {
+      // two clicks on the picture and the real distance between them: the picture is resized, not the drawing
+      const first = draft?.pts[0]
+      const im = (space as any).image
+      if (!im) onNotice?.('Scale sets the size of the background picture: add one first with Image.')
+      else if (!first) setDraft({ pts: [raw] })
+      else {
+        const measured = Math.hypot(raw[0] - first[0], raw[1] - first[1])
+        const real = Number(prompt(`These two points are ${+measured.toFixed(2)} ${space.unit ?? 'units'} apart on the floor now. How far apart are they really, in ${space.unit ?? 'units'}?`) ?? '')
+        const width = typeof im.width === 'number' ? im.width : space.width ?? 0
+        if (real > 0 && measured > 0 && width > 0) {
+          const f = real / measured // grows about the picture's own corner
+          onChange(setSpace(doc, { image: { ...im, width: Math.round(width * f * 100) / 100 } }))
+        }
+        setDraft(null)
+        setTool('select')
+      }
     } else if (tool === 'line' || tool === 'wall' || tool === 'stroke') {
       const last = draft?.pts.at(-1)
       if (!last || last[0] !== p[0] || last[1] !== p[1]) setDraft({ pts: [...(draft?.pts ?? []), p] })
@@ -415,7 +438,18 @@ export function FloorEdit({ doc, sel, onSel, onChange }: { doc: Doc; sel: Sel[];
       />
       <div className="floor-bar tools" role="toolbar" aria-label="Floor tools">
         {TOOLS.map((t) => <button key={t} className={`${tool === t ? 'on' : ''}${t === 'rect' ? ' first-shape' : ''}`} aria-pressed={tool === t} title={HINT[t]} onClick={() => pickTool(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}
+        <button title="Set a picture (a plan, a map) as the floor's background. It is copied beside the model file." onClick={() => chooser.current?.click()}>Image</button>
         <button onClick={() => fit()}>Fit</button>
+        <input ref={chooser} type="file" hidden aria-label="background picture" accept=".png,.jpg,.jpeg,.webp,.svg" onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (!f) return
+          const name = f.name.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '') || 'picture.png'
+          uploadPicture(file, name, f).then(
+            () => { const [x0, , x1] = extent(space); onChange(setSpace(doc, { image: { file: name, x: 0, y: 0, width: space.width ?? Math.max(x1 - x0, 40) } })) },
+            (err: Error) => onNotice?.(`The picture was not added: ${err.message}`),
+          )
+        }} />
       </div>
       <div className="floor-legend"><span>{HINT[tool]}</span>{cursor && <span className="mono">{cursor[0]}, {cursor[1]} {space.unit ?? ''}</span>}</div>
     </div>
