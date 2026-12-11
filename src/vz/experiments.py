@@ -154,8 +154,9 @@ def _bind(doc, name, decl):
     else:
         _fail(where, f"kind must be block, pool, or space; got {kind!r}")
     node = doc
-    for n, step in enumerate(steps):
-        shown = "".join(f"[{s}]" if _int(s) else f".{s}" for s in steps[-len(path):n + 1 if n >= len(steps) - len(path) else 0])
+    for step in steps[:-len(path)]:
+        node = node[step]  # the block, the pool, or the space itself
+    for n, step in enumerate(path):
         if isinstance(node, dict) and {"code", "js", "port"} & set(node):
             _fail(where, "code is not an input: bind a number or a flag")
         if isinstance(step, str) and isinstance(node, dict) and step in node:
@@ -163,8 +164,8 @@ def _bind(doc, name, decl):
         elif _int(step) and isinstance(node, list) and 0 <= step < len(node):
             node = node[step]
         else:
-            _fail(where, f"nothing at {shown.lstrip('.')} in {kind} {decl.get('id', '')!r}".replace(" ''", "")
-                  + ": an input binds a setting the model file already has")
+            shown = "".join(f"[{s}]" if _int(s) else f".{s}" for s in path[:n + 1]).lstrip(".")
+            _fail(where, f"nothing at {shown}: an input binds a setting the model file already has")
     if not _scalar(node):
         _fail(where, f"binds {json.dumps(node)[:60]}: an input is one number or flag, not a name, a list, or an object")
     return tuple(steps), node
@@ -564,6 +565,6 @@ def load_recipe(path):
     if not isinstance(spec, dict):
         raise ExperimentError(f"{path}: a recipe file must hold a JSON object")
     model = spec.pop("model", None)
-    if not isinstance(model, str) or not model.endswith(modelfile_suffix := ".vz.json"):
-        _fail("model", f"a recipe names its model file, a path ending in {modelfile_suffix}, relative to the recipe")
+    if not isinstance(model, str) or not model.endswith(".vz.json"):
+        _fail("model", "a recipe names its model file, a path ending in .vz.json, relative to the recipe")
     return path.parent / model, spec
