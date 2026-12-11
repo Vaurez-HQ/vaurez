@@ -176,7 +176,7 @@ def cmd_experiment(args, console):
                 f"{spec.get('mode')}: {cases} case{'s' * (cases != 1)} x {reps} replication{'s' * (reps != 1)}"
                 f" = {cases * reps} runs")),
             progress=lambda case: console.print(
-                f"case {case['case'] + 1} of {total[0]}  {experiments.canon(case['inputs'])}  "
+                f"[{case['case'] + 1}/{total[0]}] case {case['case']}  {experiments.canon(case['inputs'])}  "
                 + "  ".join(f"{name} {_est(s)}" for name, s in case["summary"].items())))
     except experiments.ExperimentError as e:
         # the model's own error, with where the engine says it was raised, under the case that met it

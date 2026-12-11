@@ -34,8 +34,9 @@ def test_the_cli_runs_a_recipe_from_another_folder(tmp_path, monkeypatch, capsys
     main(["experiment", str(path), "--out", "found"])
     text = capsys.readouterr().out
     assert "variation: 4 cases x 2 replications = 8 runs" in text
-    assert [line.split("  ")[0] for line in text.splitlines() if line.startswith("case ")] == [
-        f"case {i} of 4" for i in (1, 2, 3, 4)]
+    # the count so far, then the case by the id the tables and any error use
+    assert [line.split("  ")[0] for line in text.splitlines() if line.startswith("[")] == [
+        f"[{i + 1}/4] case {i}" for i in range(4)]
     assert "results written to found" in text
     assert sorted(p.name for p in (tmp_path / "elsewhere/found").iterdir()) == ["replications.csv", "results.json", "summary.csv"]
     # the same records as the direct call on the same recipe
@@ -125,7 +126,7 @@ def test_a_case_that_fails_leaves_no_files(tmp_path, capsys):
         assert e.value.code != 0 and "vz experiment: case 2 (inputs {" in str(e.value.code) and '"rooms":2.5' in str(e.value.code)
     assert not (tmp_path / "new").exists()  # made by this run, so removed
     assert (tmp_path / "empty").is_dir() and not list((tmp_path / "empty").iterdir())  # there before: emptied, kept
-    assert capsys.readouterr().out.count("case 2 of 3") == 2  # two cases finished before the failure, each time
+    assert capsys.readouterr().out.count("[2/3] case 1") == 2  # two cases finished before the failure, each time
 
 
 def test_a_model_error_is_shown_with_its_place(tmp_path):
