@@ -138,3 +138,13 @@ def test_metrics_come_from_the_trace(path, tmp_path):
         per = stats.per_rep(trace.read(tmp_path / f"out/traces/case-{case['case']:04d}.parquet"))
         assert [r["metrics"]["done"] for r in case["replications"]] == [p[("block", "done", "entries")] for p in per]
         assert [r["metrics"]["staff_busy"] for r in case["replications"]] == [p[("pool", "staff", "utilization")] for p in per]
+
+
+def test_a_pool_may_be_named_code(tmp_path):
+    """A resources map keyed by a pool called `code` is a quantity, not code."""
+    doc = json.loads(json.dumps(clinic()).replace('"rooms"', '"code"'))
+    (tmp_path / "m.vz.json").write_text(json.dumps(doc))
+    inputs = {"per_visit": {"kind": "block", "id": "visit", "path": ["resources", "code"]}}
+    result = run_experiment(tmp_path / "m.vz.json", clinic_spec(inputs=inputs, grid={"per_visit": [1, 2]},
+                                                              metrics={"done": ["block", "done", "entries"]}))
+    assert result.settings["baseline"] == {"per_visit": 1} and len(result.cases) == 2

@@ -155,7 +155,7 @@ def _bind(doc, name, decl):
     for step in steps[:-len(path)]:
         node = node[step]  # the block, the pool, or the space itself
     for n, step in enumerate(path):
-        if isinstance(node, dict) and {"code", "js", "port"} & set(node):
+        if isinstance(node, dict) and len(node) == 1 and isinstance(node.get(step), str) and step in ("code", "js", "port"):
             _fail(where, "code is not an input: bind a number or a flag")
         if isinstance(step, str) and isinstance(node, dict) and step in node:
             node = node[step]
