@@ -5,6 +5,7 @@ import { Controls } from './Controls'
 import { Dots } from './Dots'
 import { EntityPanel } from './EntityPanel'
 import { Floor, type ViewApi } from './floor/Floor'
+import { fingerprint } from './floor/expr'
 import { hasJs } from './floor/shapes'
 import { Flowchart } from './Flowchart'
 import type { Graph, Layout, Pt } from './layout'
@@ -14,8 +15,9 @@ interface Meta { graph: Graph; reps: number[]; end: number }
 
 // `at`: where `vz edit` has the blocks of the model that was run; `vz serve` lays them out itself.
 // `trustKey`: where this tab keeps the answer to "run this file's code?" (`vz edit` shares it with Run).
+// With none (`vz serve`, which has a trace and no file), the answer is kept per drawing.
 // `onSelect`: `vz edit` shows that block in the Edit tab.
-export default function App({ at, trustKey = 'vz-trust:serve', onSelect, picture }: { at?: Record<string, Pt>; trustKey?: string; onSelect?: (id: string) => void; picture?: (name: string) => string }) {
+export default function App({ at, trustKey, onSelect, picture }: { at?: Record<string, Pt>; trustKey?: string; onSelect?: (id: string) => void; picture?: (name: string) => string }) {
   const [meta, setMeta] = useState<Meta | null>(null)
   const [loadErr, setLoadErr] = useState<string | null>(null)
   const [rep, setRep] = useState(0)
@@ -37,12 +39,20 @@ export default function App({ at, trustKey = 'vz-trust:serve', onSelect, picture
   useEffect(() => {
     const sp = meta?.graph.space
     if (!sp || !hasJs([sp.shapes, sp.looks, sp.places])) return
-    let answer = sessionStorage.getItem(trustKey)
-    if (answer === null) {
-      answer = confirm("This model's drawing holds JavaScript. Showing it runs that code in this page.\n\nRun it?") ? 'yes' : 'no'
-      sessionStorage.setItem(trustKey, answer)
-    }
-    setTrusted(answer === 'yes')
+    let live = true
+    // A yes must never carry over to another trace's code: every trace served at this address
+    // shares the tab's storage, so the key names the drawing itself.
+    const drawing = [sp.shapes, sp.looks, sp.places]
+    Promise.resolve(trustKey ?? fingerprint(drawing).then((h) => `vz-trust:serve:${h}`)).then((key) => {
+      if (!live) return
+      let answer = sessionStorage.getItem(key)
+      if (answer === null) {
+        answer = confirm("This model's drawing holds JavaScript. Showing it runs that code in this page.\n\nRun it?") ? 'yes' : 'no'
+        sessionStorage.setItem(key, answer)
+      }
+      setTrusted(answer === 'yes')
+    }, () => {}) // no fingerprint (an old browser): stay untrusted, shapes draw their defaults
+    return () => { live = false }
   }, [meta, trustKey])
 
   // One player and one rAF loop per rep.
