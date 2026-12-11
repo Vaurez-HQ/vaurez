@@ -393,6 +393,9 @@ def _one_rep(rs, blocks, until, warm):
     for b, g in gate.items():
         g.set(until, g.level)
         out[("block", b, "fraction_open")] = g.area / span
+    for b, t0, length, time, i in walking.values():  # still walking when the run ended: only the part walked counts
+        if i is not None and t0 + time > until:
+            walks[b][0][i] = length * (until - t0) / time
     for b, (lengths, speeds) in walks.items():
         out[("block", b, "mean_distance")] = _mean(lengths)
         out[("block", b, "mean_speed")] = _mean(speeds)

@@ -411,7 +411,7 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
         declared = request.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > MAX_PICTURE:
             raise HTTPException(413, f"a picture may be at most {MAX_PICTURE // (1024 * 1024)} MB")
-        data = b""
+        data = bytearray()
         async for chunk in request.stream():  # stop reading at the cap, whatever the header said
             data += chunk
             if len(data) > MAX_PICTURE:

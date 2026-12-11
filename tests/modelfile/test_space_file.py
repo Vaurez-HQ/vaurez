@@ -181,3 +181,13 @@ def test_problems_never_raises_on_a_broken_space(junk):
         for key in ("place", "to", "via", "speed", "type", "id"):
             said(lambda d: d["blocks"][block].__setitem__(key, junk))
     said(lambda d: d["connections"][0].__setitem__("from", junk))
+
+
+def test_a_move_with_its_own_place_gives_the_entity_a_location():
+    """Found by review: entering a placed block sets the location, and a Move can be a placed block."""
+    d = copy.deepcopy(DOC)
+    d["blocks"][0].pop("place")  # the Source makes entities with no location
+    assert any("reach it with no location" in p["message"] and p["where"] == "to_desk" for p in problems(d))
+    d["blocks"][1]["place"] = "door"  # the first Move stands at the door: they start the walk from there
+    assert problems(d) == []
+    assert "move" in build(d).run(until=30).trace.column("kind").to_pylist()  # and the engine agrees: they walk
