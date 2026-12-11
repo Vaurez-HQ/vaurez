@@ -108,6 +108,24 @@ Use the existing hospital defaults and run each mode with seed 202, horizon 43,2
 
 Optimization, calibration, RL, distributed execution, confidence-based stopping, and the editor tab are later work.
 
+## Built
+
+Built on 2026-12-11 in `src/vz/experiments.py` and `cmd_experiment` in `src/vz/cli.py`, in the plan's order. Results on the hospital: `docs/dogfood/hospital_floor-experiments.md`. Where the build departs from the text above, or settles what it left open:
+
+- **Not every bad value is found before the first case runs.** Each value of a grid, an axis, a baseline, a choice list, and each sampled draw is put alone into the baseline document and checked with `modelfile.problems`, which runs no code. That catches what the catalog knows (a schedule entry that is not an int, a flag where a number goes). What only a constructor or a run refuses (2.5 units of capacity, a negative mean, a port left open) is found when its case is built, and the error names the case and its inputs. Earlier cases have run by then; their files are removed with the rest.
+- **A value is a number or a flag.** A choice name such as a queue discipline is a string and cannot be bound in v1, though the design's "scalar" could be read to include it. A float may go where the file holds an int and the other way round; the model's own check then decides (so `tri` on a schedule entry is refused at draw 0, naming the input).
+- **`warmup` may be left out** and is then 0, as in `vz run`. `until`, `seed`, and `replications` are required.
+- **An empty directory counts as fresh.** `out` may be a path that does not exist or an empty directory. On failure a directory the run made is removed; one that was there is emptied and kept.
+- **Seeds are decimal strings in the Python result too.** `ExperimentResult.data` is exactly what `results.json` holds, so one record serves both and they compare equal after a JSON round trip. `int(case["seed"])` gives the number.
+- **Summary rows carry `lo` and `hi`** beside `mean` and `half`. A Monte Carlo distribution also carries a ten-bin histogram (one bin when every value is equal), which is what the CLI prints.
+- **Sensitivity shows axis points only.** The baseline is always case 0 in `cases` and in `replications.csv`. It has summary rows only on an axis whose list holds its value, so an axis that leaves it out still has deltas against it but no baseline row.
+- **`run_experiment` takes two callbacks** beyond the design's signature: `start(cases, replications)` once the recipe is checked, and `progress(case)` after each case. The CLI prints from them.
+- **The model file is read twice,** once for its SHA-256 and once by `modelfile.read`. Marked `ponytail:` in the code.
+- **A recipe's `model` must end in `.vz.json`.** The recipe's own name is free; the examples use `.vzexp.json`.
+- **`uniform` and `tri` take their arguments in rising order** (`[low, high]`, `[low, mode, high]`), and `draws` may be 1.
+- **Test files are `tests/experiments/test_exp_runner.py`, `test_exp_modelfile.py`, `test_exp_cli.py`,** not the plan's `test_runner.py`, `test_modelfile.py`, `test_cli.py`: the test folders are not packages, so two files named `test_cli.py` cannot both be collected.
+- **Cases run one at a time** in one process, as designed. The four hospital recipes take 6 to 35 seconds each.
+
 ## Reference
 
 - [AnyLogic Parameter Variation](https://anylogic.help/anylogic/experiments/parameter-variation.html)
