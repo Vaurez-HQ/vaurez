@@ -33,7 +33,7 @@ Guesses about the hospital, which may miss:
 
 ## GOT
 
-Run on 2026-12-11 at branch commit `4c7e4c5`, clean checkout, each recipe through `vz experiment ... --out <dir> --keep-traces`, then again through `run_experiment`. Output and kept traces went to a temp folder (`/tmp/vz10-exp/final/<recipe>`), not into the repo. Wall time: variation 25 s, fixed Monte Carlo 5 s, sampled Monte Carlo 23 s, sensitivity 35 s.
+Run on 2026-12-11 at branch commit `7dbb60d`, the last one that changed code, on a clean checkout: each recipe through `vz experiment ... --out <dir> --keep-traces`, then again through `run_experiment`. The same runs at the two code commits before it (`c6b0549`, `4c7e4c5`) printed the same check output, byte for byte against `4c7e4c5`. Output and kept traces went to a temp folder (`/tmp/vz10-exp/final/<recipe>`), not into the repo. Wall time on an idle machine: variation 25 s, fixed Monte Carlo 5 s, sampled Monte Carlo 23 s, sensitivity 35 s.
 
 ### The exact checks
 
