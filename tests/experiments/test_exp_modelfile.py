@@ -101,6 +101,8 @@ def test_two_inputs_cannot_bind_one_setting(path):
     ({"baseline": {"early_staff": 0.5}}, "baseline.early_staff"),
     ({"metrics": {"x": ["pool", "nurses", "utilization"]}}, "metrics.x"),
     ({"metrics": {"x": ["block", "staff", "entries"]}}, "metrics.x"),
+    ({"metrics": {"x": ["block", "arrivals", "mean_wait"]}}, "metrics.x"),  # a Source measures no wait
+    ({"metrics": {"x": ["block", "visit", "fraction_open"]}}, "metrics.x"),
 ])
 def test_the_model_checks_every_value_before_anything_runs(path, change, where, monkeypatch):
     monkeypatch.setattr(modelfile, "build", lambda doc: pytest.fail("built a model"))

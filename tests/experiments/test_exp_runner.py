@@ -118,6 +118,25 @@ def test_an_unknown_block_in_a_metric_is_refused_before_the_run():
     assert ran == []
 
 
+@pytest.mark.parametrize("metric,only", [
+    ("mean_wait", "Service and Seize"), ("preemptions", "Service"), ("share_busy", "Service"),
+    ("fraction_open", "Hold"), ("mean_distance", "Move"), ("mean_speed", "Move"),
+])
+def test_a_metric_the_block_type_never_measures_is_refused_before_the_run(metric, only):
+    """Else every case would run and the column would come back empty, with no word of why."""
+    ran = []
+
+    def factory(inputs, seed):
+        m = line(inputs, seed)
+        m.blocks["src"].on_exit = lambda e: ran.append(1)
+        return m
+
+    with pytest.raises(ExperimentError) as e:
+        run_experiment(factory, spec(metrics={"x": ["block", "d", metric]}))
+    assert str(e.value) == f"metrics.x: block 'd' is a Delay; {metric} is only measured at {only}"
+    assert ran == []
+
+
 def test_a_zero_count_is_zero_and_an_average_of_nothing_is_missing():
     # nobody arrives before the run ends: 0 entries is a count, the mean time has no data
     result = run_experiment(line, spec(grid={"gap": [500.0]}, metrics={

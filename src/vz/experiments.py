@@ -36,6 +36,10 @@ FAMILIES = {
               *(f"share_{s}" for s in stats.STATES)),
     "pool": ("mean_busy", "mean_capacity", "utilization", "mean_failed", "seizes", "failures"),
 }
+# Block metrics only some block types have, as `stats.per_rep` makes them; the rest every block has.
+ONLY_AT = {"mean_wait": ("Service", "Seize"), "preemptions": ("Service",),
+           **{f"share_{s}": ("Service",) for s in stats.STATES},
+           "fraction_open": ("Hold",), "mean_distance": ("Move",), "mean_speed": ("Move",)}
 _SPACE = ("speed", "width", "height")
 _FILES = ("replications.csv", "summary.csv", "results.json")  # results.json last: it marks a finished experiment
 BINS = 10
@@ -79,7 +83,7 @@ def canon(value) -> str:
 # ---------------------------------------------------------------------------------------------
 # The two kinds of model: a `.vz.json` file with named settings, and a Python factory.
 # Each gives (identity, defaults, ids, check, make):
-#   ids      {"block": ids, "pool": ids} when they are known before a build, else None
+#   ids      {"block": {id: type name}, "pool": ids} when they are known before a build, else None
 #   check    (name, value) -> a message if that value cannot go in that input, found without running code
 #   make     (inputs, seed) -> a fresh Model
 
@@ -121,7 +125,7 @@ def _file_model(path, declared):
         found = modelfile.problems(applied({name: value}))
         return "; ".join(f"{p['where']}: {p['message']}" for p in found) or None
 
-    ids = {kind: {x["id"] for x in doc.get(f"{kind}s", [])} for kind in ("block", "pool")}
+    ids = {"block": {x["id"]: x["type"] for x in doc.get("blocks", [])}, "pool": {x["id"] for x in doc.get("pools", [])}}
     return ({"path": str(path), "sha256": digest}, defaults, ids, check,
             lambda inputs, seed: modelfile.build(applied(inputs, seed)))
 
@@ -235,10 +239,14 @@ def _settings(spec):
 
 
 def _known(metrics, ids):
-    """Every block and pool a metric names is in the model."""
-    for name, (scope, id, _) in metrics.items():
+    """Every block and pool a metric names is in the model, and a block's type measures what is
+    asked of it: a metric its type never has would run every case and come back empty."""
+    for name, (scope, id, metric) in metrics.items():
         if scope != "system" and id not in ids[scope]:
             raise ExperimentError(f"metrics.{name}: no {scope} {id!r} in the model")
+        if scope == "block" and ids["block"][id] not in ONLY_AT.get(metric, (ids["block"][id],)):
+            raise ExperimentError(f"metrics.{name}: block {id!r} is a {ids['block'][id]}; {metric} is only "
+                                  f"measured at {' and '.join(ONLY_AT[metric])}")
 
 
 def _values(spec, key, defaults, check):
@@ -462,7 +470,8 @@ def run_experiment(model, spec, out=None, keep_traces=False, progress=None, star
         for case in cases:
             try:
                 m = make(case["inputs"], case["seed"])
-                _known(metrics, {"block": m.blocks, "pool": m.pools})
+                # the type name the trace header carries, which is what `stats` goes by
+                _known(metrics, {"block": {id: type(b).__name__ for id, b in m.blocks.items()}, "pool": m.pools})
                 result = m.run(until=until, replications=reps, warmup=warmup)
             except ExperimentError:
                 raise
