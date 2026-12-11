@@ -95,6 +95,9 @@ def _file_model(path, declared):
         doc = modelfile.read(path)
     except modelfile.ModelFileError as ex:
         _fail("model", str(ex))
+    found = modelfile.problems(doc)  # first: binding below trusts the document's shape
+    if found:
+        _fail("model", "; ".join(f"{p['where']}: {p['message']}" for p in found))
     targets, defaults, taken = {}, {}, {}
     for name in sorted(declared):
         steps, defaults[name] = _bind(doc, name, declared[name])
@@ -118,9 +121,6 @@ def _file_model(path, declared):
         found = modelfile.problems(applied({name: value}))
         return "; ".join(f"{p['where']}: {p['message']}" for p in found) or None
 
-    found = modelfile.problems(doc)
-    if found:
-        _fail("model", "; ".join(f"{p['where']}: {p['message']}" for p in found))
     ids = {kind: {x["id"] for x in doc.get(f"{kind}s", [])} for kind in ("block", "pool")}
     return ({"path": str(path), "sha256": digest}, defaults, ids, check,
             lambda inputs, seed: modelfile.build(applied(inputs, seed)))
@@ -142,12 +142,10 @@ def _bind(doc, name, decl):
         steps = ["space", *path]
     elif kind in ("block", "pool"):
         items = doc.get(f"{kind}s", [])
-        at = [i for i, x in enumerate(items if isinstance(items, list) else [])
-              if isinstance(x, dict) and x.get("id") == decl.get("id")]
+        at = [i for i, x in enumerate(items) if x["id"] == decl.get("id")]
         if len(at) != 1:
             _fail(where, f"no {kind} {decl.get('id')!r} in the model")
-        fields = modelfile.CATALOG["ResourcePool" if kind == "pool" else items[at[0]].get("type")] \
-            if kind == "pool" or items[at[0]].get("type") in modelfile.CATALOG else {}
+        fields = modelfile.CATALOG["ResourcePool" if kind == "pool" else items[at[0]]["type"]]
         if path[0] not in fields:  # not `id` or `type`: only the catalog's settings
             _fail(where, f"{path[0]!r} is not a setting of {kind} {decl['id']!r}")
         steps = [f"{kind}s", at[0], *path]

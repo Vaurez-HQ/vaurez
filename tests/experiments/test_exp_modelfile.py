@@ -113,7 +113,7 @@ def test_a_missing_or_broken_model_file(tmp_path):
     with pytest.raises(ExperimentError, match=r"^model: cannot read"):
         run_experiment(tmp_path / "none.vz.json", clinic_spec())
     (tmp_path / "bad.vz.json").write_text(json.dumps(clinic(blocks=[])))
-    with pytest.raises(ExperimentError, match=r"^inputs\."):
+    with pytest.raises(ExperimentError, match=r"^model: connections"):
         run_experiment(tmp_path / "bad.vz.json", clinic_spec())
     doc = clinic()
     doc["connections"].pop()
