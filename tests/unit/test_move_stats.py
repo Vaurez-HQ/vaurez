@@ -71,3 +71,12 @@ def test_a_walk_cut_short_counts_only_what_was_walked():
     assert st[("block", "walk", "mean_distance")].mean == 5.0
     assert st[("block", "back", "mean_distance")].mean == 5.0
     assert st[("system", "", "mean_distance")].mean == 10.0
+
+
+def test_a_walk_still_under_way_when_the_run_ends_counts_only_the_part_walked():
+    # walkers start "far" (10 long, 5 time units) at 1, 2, 3; the run ends at 4.5
+    st = model().run(until=4.5).stats
+    assert st[("block", "far", "mean_distance")].mean == pytest.approx((7.0 + 5.0 + 3.0) / 3)
+    # one that had finished before the end still counts in full
+    st = model().run(until=7.5).stats
+    assert st[("block", "far", "mean_distance")].mean == pytest.approx((10.0 + 10.0 + 9.0) / 3)

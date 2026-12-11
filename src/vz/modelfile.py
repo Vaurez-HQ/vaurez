@@ -406,9 +406,11 @@ def _move_problems(doc, block_items, place_ids, touched, add):
             if id in seen:
                 continue
             seen.add(id)
+            if blocks[id].get("place") is not None:
+                continue  # entering a placed block gives the location, and a Move can be one
             if id in moves:
                 add(id, f"entities from {src} reach it with no location: give {src}, or a block between them, a place")
-            elif blocks[id].get("place") is None:
+            else:
                 todo += after.get(id, [])
 
 

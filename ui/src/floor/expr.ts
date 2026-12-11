@@ -26,3 +26,10 @@ export function compile(text: string, names: string[], statement = false): Fn {
   }
   return fn
 }
+
+// A name for a drawing that only that drawing has: where `vz serve`, which has no file to name,
+// keeps the answer to "run this drawing's JavaScript?". Another trace has another drawing, so it asks again.
+export async function fingerprint(v: unknown): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(v ?? null)))
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import fx from '../__fixtures__/floor.json'
 import { applyRow, newState, type Row, type State } from '../replay'
-import { compile } from './expr'
+import { compile, fingerprint } from './expr'
 import { runView } from './run'
 import { scene } from './scene'
 
@@ -67,4 +67,13 @@ test('a statement runs for what it does', () => {
   const calls: number[] = []
   compile('view.seek(e.since); view.pause()', ['view', 'e', 's'], true)({ seek: (t: number) => calls.push(t), pause: () => calls.push(-1) }, { since: 7 }, {})
   expect(calls).toEqual([7, -1])
+})
+
+test('a drawing has its own fingerprint: the same drawing the same, any change another', async () => {
+  const a = [[{ kind: 'rect', fill: { js: 's.t > 5 ? "red" : "green"' } }], {}, []]
+  const b = [[{ kind: 'rect', fill: { js: 'fetch("/api/files")' } }], {}, []]
+  expect(await fingerprint(a)).toBe(await fingerprint(JSON.parse(JSON.stringify(a))))
+  expect(await fingerprint(a)).not.toBe(await fingerprint(b))
+  expect(await fingerprint(a)).toMatch(/^[0-9a-f]{64}$/)
+  expect(await fingerprint(undefined)).toBe(await fingerprint(null))
 })
