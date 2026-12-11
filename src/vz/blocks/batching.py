@@ -60,6 +60,8 @@ class Batch(Block):
             return
         model = self.model
         b = model.new_entity(self.entity, self)
+        if b.at is None:
+            b.at = members[0].at  # an unplaced Batch: the batch is where its first member is
         for m in members:
             if self.permanent:
                 if m.held:
@@ -103,6 +105,7 @@ class Unbatch(Block):
             model.record("unbatch", m, self, data={"from": entity.id})
             self.contents.append(m)
             m.block = self
+            m.at = entity.at  # members come out where the batch is
         model.record("destroy", entity, self, data={"unbatched": len(members)})
         self.contents.remove(entity)
         entity.block = None
@@ -163,6 +166,7 @@ class Split(Block):
                 lambda: type(entity)(**entity.traced_values()))
             c = model.new_entity(make, self)
             c.clone_of, c._by = entity, self
+            c.at = entity.at  # a clone starts where its original is
             self.contents.append(c)
             model.record("create", c, self, data={"type": type(c).__name__, "attrs": c.traced_values(),
                                                   "clone_of": entity.id})

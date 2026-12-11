@@ -110,7 +110,7 @@ One row per event:
 | rep | int | replication index |
 | seq | int | order within a replication; breaks ties at equal `t` |
 | t | float | sim time |
-| kind | enum | create, enter, exit, block, unblock, seize, release, preempt, fail, repair, capacity, batch, unbatch, gate, drop, destroy, attr, custom |
+| kind | enum | create, enter, exit, block, unblock, seize, release, preempt, fail, repair, capacity, batch, unbatch, gate, drop, destroy, attr, custom, var, move |
 | entity | int, nullable | entity id |
 | block | str | block id |
 | port | str, nullable | port name |
@@ -422,6 +422,18 @@ Decided on 2026-12-01 from `docs/perf/deep-dive.md`. The plan is `docs/superpowe
 - **vz owns the kernel.** SimPy leaves the dependencies and stays in the dev group as a test oracle. Custom blocks are generators over `vz` events and catch `vz.Interrupt`.
 - **Two engines.** The Python kernel is the reference. A native kernel runs the models it supports (stock blocks; Python callables through callbacks) and must match the reference row for row, including the rng: MT19937 with Python's string seeding and Python's variate algorithms. A model with a non-stock `Block` subclass runs on the Python kernel.
 - **Replications may run in parallel** (`workers`, fork), merged in replication order, equal to the serial trace. Replications must not share state.
+
+## Space and movement (Phase 5a, stage 1)
+
+Decided and specified in `docs/superpowers/specs/2026-12-06-2d-animation-design.md`; built 2026-12-06 (plan `docs/superpowers/plans/2026-12-06-2d-stage1-engine.md`). What it adds to this spec:
+
+- **A model may have a space** (`model.space`, a `vz.space.Space`): places (point, area, line), paths between places, walls. Blocks and pools take `place=`. An entity's location is `entity.at`: None, a place id, `(path id, distance from its from end)`, or `("xy", x, y)`.
+- **Locations are stamped, never moved by the port layer.** An entity is where the block that created it is, then wherever a placed block it enters is (a jump in zero time if it was elsewhere), then where a walk ends. A clone starts where its original is; a batch where its Batch block is, or its first member; unbatched members where the batch is.
+- **`Move(id, to=None, *, speed=None, via="paths")`** holds an entity for route length over speed. Entities still move between blocks only through ports, in zero time; the walk is time spent inside a block.
+- **One new trace kind, `move`**, at the start of each walk: `data = {"from", "to", "paths", "length", "time"}`, where `from` is a place id, `{"path", "at"}`, or `{"x", "y"}`. Arrival is at `t + time` unless that entity's `exit` from the block comes first (a walk cut short; it is then at the point reached). The header's `graph.space` and a block's or pool's `place` exist only when set, so a model with no space has the trace file it had before.
+- **Invariants added:** a `move` row only at a Move block, for an entity in it, once per visit, with `length` and `time` numbers >= 0, a `to` and paths that exist in the header's space, and consecutive paths that share a place.
+- **Stats added:** per Move block `mean_distance` and `mean_speed` (walks of no time have no speed); system `mean_distance` per root that left through a Sink. Present only when a model has `move` rows.
+- **Validation cases added:** `mm1_walk` (a walk before and after M/M/1 adds exactly the walk times) and `corridor_erlang_b` (a Move of capacity 3 that drops is an M/G/3/3 loss system).
 
 ## Out of scope for Phase 1
 

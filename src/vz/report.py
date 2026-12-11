@@ -1,6 +1,7 @@
 """Self-contained offline HTML report built from a trace alone (no Python model needed)."""
 import bisect
 import html
+import json
 import math
 from collections import defaultdict
 
@@ -74,6 +75,34 @@ def summary(st, by=()) -> str:
             body = [(i, *(st.get((scope, i, mt), "") for mt in metrics)) for i in ids]
             parts.append(f"<h3>{title}</h3>" + _table((scope, *metrics), body))
     return _section("summary", "Summary (mean ± 95% CI)", "".join(parts))
+
+
+def walking(table, m, st) -> str:
+    """Where entities walked, after warmup: each Move block, each route, and the distance per
+    entity that left. Nothing for a model with no Move."""
+    moves = [b["id"] for b in m["graph"]["blocks"] if b.get("type") == "Move"]
+    if not moves:
+        return ""
+    unit = m["graph"].get("space", {}).get("unit", "")
+    u = f" ({unit})" if unit else ""
+
+    def place(at):  # a walk starts at a place, part way along a path, or at a free point
+        if isinstance(at, str):
+            return at
+        return f"{at['at']:g} along {at['path']}" if "path" in at else f"({at['x']:g}, {at['y']:g})"
+
+    routes = defaultdict(int)  # (from, to, length) -> walks, all replications
+    for _, _, t, kind, _, _, _, _, _, data in rows(table):
+        if kind == "move" and t >= m["warmup"]:
+            d = json.loads(data)
+            routes[(place(d["from"]), d["to"], round(d["length"], 6))] += 1
+    by_move = _table(("move", "walks", f"mean distance{u}", f"mean speed{u[:-1] + ' per time unit)' if u else ''}", "mean time walking"),
+                     [(b, *(st.get(("block", b, mt), "") for mt in ("entries", "mean_distance", "mean_speed", "mean_time"))) for b in moves])
+    by_route = _table(("from", "to", "walks", f"length{u}"),
+                      [(a, b, n, f"{length:g}") for (a, b, length), n in sorted(routes.items(), key=lambda kv: -kv[1])])
+    # ponytail: tables only; a histogram of distance per entity needs stats to hand out each entity's total
+    total = _table(("metric", "mean ± 95% CI"), [(f"distance walked per entity that left{u}", st.get(("system", "", "mean_distance"), ""))])
+    return _section("walking", "Walking", f"<h3>Move blocks</h3>{by_move}<h3>Routes (all replications)</h3>{by_route}<h3>System</h3>{total}")
 
 
 def _step(go, series, name, **kw):
@@ -299,7 +328,8 @@ def build_report(table, by=(), period=None, bin=None) -> str:
         raise ValueError("give both period and bin")
     _, _, po = _plotly()
     m = meta(table)
-    body = "".join([header(m), diagram(m), graph(m), summary(summarize(table, by=by), by),
+    st = summarize(table, by=by)
+    body = "".join([header(m), diagram(m), graph(m), summary(st, by), walking(table, m, st),
                     contents(table, m, period, bin), output_rate(table, m, period, bin), pools(table, m), variables(table, m),
                     time_in_system(table, m), replications(table)])
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>vz report</title><style>{CSS}</style>"

@@ -99,8 +99,10 @@ def cmd_run(args, console):
     table = Table(title=f"{args.model}  until={args.until} reps={args.reps} warmup={args.warmup} seed={model.seed}")
     gates = any(k[2] == "fraction_open" for k in st)
     blocking = any(k[2] == "mean_blocked" and st[k].mean > 0 for k in st)
+    walking = any(k[2] == "mean_distance" and k[0] == "block" for k in st)
     for col in ("block", "entries", "exits", "drops", "mean contents", "max", "mean time",
-                *(("mean blocked",) if blocking else ()), *(("open",) if gates else ()), "contents (rep 0)"):
+                *(("mean blocked",) if blocking else ()), *(("open",) if gates else ()),
+                *(("distance",) if walking else ()), "contents (rep 0)"):
         table.add_column(col)
     n = args.reps
     for b, blk in model.blocks.items():
@@ -110,6 +112,7 @@ def cmd_run(args, console):
         table.add_row(b, cell("entries"), cell("exits"), cell("drops"), cell("mean_contents"),
                       cell("max_contents"), cell("mean_time"), *((cell("mean_blocked"),) if blocking else ()),
                       *((cell("fraction_open"),) if gates else ()),
+                      *((cell("mean_distance") if ("block", b, "mean_distance") in st else "",) if walking else ()),
                       sparkline(levels(result.trace, b), args.until))
     console.print(table)
     station_cols = ("mean_wait", "preemptions", *(f"share_{x}" for x in STATES))

@@ -29,6 +29,7 @@ class traced:
 class Entity:
     clone_of = None  # the original entity, for a clone made by Split
     clones = ()  # live clones of this original, set by Split
+    at = None  # where it is in the model's space: None, a place id, (path id, distance), or ("xy", x, y)
 
     def __init__(self, **attrs):
         self.id = None

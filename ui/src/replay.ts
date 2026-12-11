@@ -13,6 +13,22 @@ export interface State {
   pools: Record<string, Pool>
   vars: Record<string, any>
   gates: Record<string, boolean>
+  floor?: Floor
+}
+// A location in a move row: a place id, a point along a path, or a point off every path.
+export type Loc = string | { path: string; at: number } | { x: number; y: number }
+// [t0, time, from, to, paths, block, cut, had]; cut: null, or the t the walk was cut short;
+// had: the slot it stood on at `from`, or null
+export type Walk = [number, number, Loc, string, string[], string, number | null, number | null]
+export interface Floor {
+  of: Record<string, string>
+  lines: string[]
+  at: Record<string, string>
+  key: Record<string, number>
+  slot: Record<string, number>
+  used: Record<string, Record<string, string>>
+  walk: Record<string, Walk>
+  ent: Record<string, [string | null, Record<string, any>, number, number]> // type, attrs, created, since (in its block)
 }
 
 export function newState(meta: any): State {
@@ -21,7 +37,95 @@ export function newState(meta: any): State {
   for (const p of g.pools ?? []) s.pools[p.id] = { busy: {}, failed: [], capacity: p.size }
   for (const v of g.vars ?? []) s.vars[v.name] = v.initial
   for (const b of g.blocks) if ('gate' in b) s.gates[b.id] = b.gate.open
+  if ('space' in g) {
+    const f: Floor = { of: {}, lines: [], at: {}, key: {}, slot: {}, used: {}, walk: {}, ent: {} }
+    for (const b of g.blocks) if (b.place) f.of[b.id] = b.place
+    for (const p of g.space.places ?? []) if (p.kind === 'line') f.lines.push(p.id)
+    s.floor = f
+  }
   return s
+}
+
+function leave(f: Floor, k: string): void {
+  const place = f.at[k]
+  delete f.at[k]
+  delete f.key[k]
+  const i = f.slot[k]
+  delete f.slot[k]
+  if (i !== undefined) delete f.used[place][String(i)]
+}
+
+function arrive(f: Floor, k: string, place: string, key: number): void {
+  leave(f, k)
+  f.at[k] = place
+  f.key[k] = key
+  if (!f.lines.includes(place)) {
+    const used = (f.used[place] ??= {})
+    let i = 0
+    while (String(i) in used) i++
+    used[String(i)] = k
+    f.slot[k] = i
+  }
+}
+
+function copy(f: Floor, k: string, src: string, t: number): void {
+  if (src in f.at) arrive(f, k, f.at[src], t)
+  else if (src in f.walk) f.walk[k] = [...f.walk[src]]
+}
+
+function floorRow(f: Floor, r: Row): void {
+  const [, t, kind, e, b, , , , data] = r
+  const k = String(e)
+  switch (kind) {
+    case 'create':
+      f.ent[k] = [data!.type ?? null, { ...(data!.attrs ?? {}) }, t, t]
+      if (data!.clone_of != null) copy(f, k, String(data!.clone_of), t)
+      else if (b !== null && b in f.of) arrive(f, k, f.of[b], t)
+      break
+    case 'attr':
+      if (k in f.ent && data) Object.assign(f.ent[k][1], data)
+      break
+    case 'enter': {
+      if (k in f.ent) f.ent[k][3] = t
+      const place = b === null ? undefined : f.of[b]
+      if (place !== undefined && f.at[k] !== place) {
+        delete f.walk[k]
+        arrive(f, k, place, t)
+      }
+      break
+    }
+    case 'move':
+      f.walk[k] = [t, data!.time, data!.from, data!.to, data!.paths, b!, null, f.at[k] === data!.from ? (f.slot[k] ?? null) : null]
+      arrive(f, k, data!.to, t + data!.time)
+      break
+    case 'exit': {
+      const w = f.walk[k]
+      if (w !== undefined && w[5] === b && w[6] === null) {
+        if (t < w[0] + w[1]) {
+          w[6] = t
+          leave(f, k)
+        } else delete f.walk[k]
+      }
+      break
+    }
+    case 'batch': {
+      const into = String(data!.into)
+      if (!(into in f.at) && !(into in f.walk)) copy(f, into, k, t)
+      leave(f, k)
+      delete f.walk[k]
+      break
+    }
+    case 'unbatch':
+      if (k in f.ent) f.ent[k][3] = t
+      copy(f, k, String(data!.from), t)
+      break
+    case 'destroy':
+    case 'drop':
+      leave(f, k)
+      delete f.walk[k]
+      delete f.ent[k]
+      break
+  }
 }
 
 export function applyRow(s: State, r: Row): void {
@@ -78,6 +182,7 @@ export function applyRow(s: State, r: Row): void {
       s.gates[b!] = data!.open
       break
   }
+  if (s.floor) floorRow(s.floor, r)
   s.t = t
   s.seq = seq
 }

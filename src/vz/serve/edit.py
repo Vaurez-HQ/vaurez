@@ -138,6 +138,9 @@ def read(path: Path) -> dict:
 
 
 SUFFIX = ".vz.json"
+# A model's pictures (its floor's background, image shapes) live beside the model file.
+PICTURES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "svg": "image/svg+xml"}
+MAX_PICTURE = 20 * 1024 * 1024  # bytes
 
 
 def inside(root: Path, file) -> Path:
@@ -375,6 +378,56 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
             raise HTTPException(409, f"{path.name} changed on disk since it was opened")
         write(path, text)
         return {"stamp": _stamp(path)}
+
+    def picture(file: str, name) -> Path:
+        """The picture `name` beside the model `file`, or HTTPException(400): a bare file name with
+        a picture's suffix, and, after symlinks, still in the model's own folder."""
+        model = inside(root, file)
+        if (not isinstance(name, str) or not name or "\x00" in name or "/" in name or "\\" in name or name.startswith(".")
+                or name.rsplit(".", 1)[-1].lower() not in PICTURES or "." not in name):
+            raise HTTPException(400, f"not a picture name: {name!r}; a file name ending in {', '.join(PICTURES)}")
+        try:
+            path = (model.parent / name).resolve()
+        except OSError as ex:
+            raise HTTPException(400, f"not a usable file name: {ex.strerror}") from None
+        if path.parent != model.parent or path.is_dir():
+            raise HTTPException(400, f"not a picture beside the model: {name!r}")
+        return path
+
+    @app.get("/api/picture")
+    def get_picture(file: str, name: str):
+        path = picture(file, name)
+        if not path.is_file():
+            raise HTTPException(404, f"no picture {name} beside {file}")
+        # An SVG can hold script. The page only ever shows a picture through an image, where none
+        # runs; these headers keep it inert if someone opens the address itself.
+        return FileResponse(path, media_type=PICTURES[name.rsplit(".", 1)[-1].lower()], headers={
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache"})
+
+    @app.post("/api/picture")
+    async def post_picture(file: str, name: str, request: Request):
+        path = picture(file, name)
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_PICTURE:
+            raise HTTPException(413, f"a picture may be at most {MAX_PICTURE // (1024 * 1024)} MB")
+        data = bytearray()
+        async for chunk in request.stream():  # stop reading at the cap, whatever the header said
+            data += chunk
+            if len(data) > MAX_PICTURE:
+                raise HTTPException(413, f"a picture may be at most {MAX_PICTURE // (1024 * 1024)} MB")
+        if not data:
+            raise HTTPException(422, "the picture is empty")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".vz-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return {"name": path.name, "bytes": len(data)}
 
     @app.post("/api/rename")
     def post_rename(body: Any = Body(None)):

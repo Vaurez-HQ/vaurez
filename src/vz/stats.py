@@ -310,6 +310,9 @@ def _one_rep(rs, blocks, until, warm):
     batched = _Step(warm)
     blocked = defaultdict(lambda: _Step(warm))  # block -> number of its entities with a blocked offer
     gate = {}  # Hold block -> step of open (1) / closed (0)
+    walks = {}  # Move block -> ([lengths], [speeds]) of its walks after warmup
+    walked, sys_walked = defaultdict(float), []  # root entity -> distance so far; totals of departed roots
+    walking = {}  # entity -> (block, t0, length, time, index in that block's lengths or None) of its walk
     for _, _, t, kind, e, b, _, _, _, data in rs:
         d = DELTA.get(kind)
         if d:
@@ -331,6 +334,24 @@ def _one_rep(rs, blocks, until, warm):
             blocked[b].set(t, blocked[b].level - 1)
         if kind == "gate":
             gate.setdefault(b, _Step(warm)).set(t, int(json.loads(data)["open"]))
+        if kind == "move":
+            d = json.loads(data)
+            lengths, speeds = walks.setdefault(b, ([], []))
+            if t >= warm:
+                lengths.append(d["length"])
+                if d["time"] > 0:  # a walk of no time has no speed
+                    speeds.append(d["length"] / d["time"])
+            if e in born:
+                walked[e] += d["length"]
+            walking[e] = (b, t, d["length"], d["time"], len(lengths) - 1 if t >= warm else None)
+        elif kind == "exit" and e in walking and walking[e][0] == b:
+            _, t0, length, time, i = walking.pop(e)
+            if t < t0 + time:  # cut short: only the part walked counts
+                done = length * (t - t0) / time
+                if i is not None:
+                    walks[b][0][i] = done
+                if e in born:
+                    walked[e] -= length - done
         if kind == "batch":
             batched.set(t, batched.level + 1)
         elif kind == "unbatch":
@@ -353,6 +374,7 @@ def _one_rep(rs, blocks, until, warm):
             elif data is None:  # left through a Sink
                 if t0 >= warm:
                     sys_times.append(t - t0)
+                    sys_walked.append(walked[e])
                 destroyed += t >= warm
             # ponytail: a root destroyed inside a permanent batch is neither a departure nor a loss
         if kind == "drop" or (kind == "destroy" and data == LOST):
@@ -371,6 +393,14 @@ def _one_rep(rs, blocks, until, warm):
     for b, g in gate.items():
         g.set(until, g.level)
         out[("block", b, "fraction_open")] = g.area / span
+    for b, t0, length, time, i in walking.values():  # still walking when the run ended: only the part walked counts
+        if i is not None and t0 + time > until:
+            walks[b][0][i] = length * (until - t0) / time
+    for b, (lengths, speeds) in walks.items():
+        out[("block", b, "mean_distance")] = _mean(lengths)
+        out[("block", b, "mean_speed")] = _mean(speeds)
+    if walks:  # distance walked per root that left through a Sink
+        out[("system", "", "mean_distance")] = _mean(sys_walked)
     out[("system", "", "created")] = created
     out[("system", "", "destroyed")] = destroyed
     out[("system", "", "dropped")] = dropped

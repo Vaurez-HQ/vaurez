@@ -120,6 +120,16 @@ function Plain({ value, set, spec, ctx }: { value: any; set: Set; spec: FieldSpe
       }
       return <Choice value={value} set={set} spec={spec} />
     }
+    case 'place': { // one of the floor's places
+      if (!unset && typeof value !== 'string') break
+      const ids: string[] = Array.isArray(ctx.doc.space?.places) ? ctx.doc.space.places.map((q: any) => q?.id).filter((q: unknown) => typeof q === 'string') : []
+      return (
+        <select value={unset ? '' : value} onChange={(e) => set(e.target.value || undefined)}>
+          <option value="">{spec.name === 'to' ? 'the next block\'s place' : 'none'}</option>
+          {[...new Set([...(unset ? [] : [value]), ...ids])].map((id) => <option key={id}>{id}</option>)}
+        </select>
+      )
+    }
     case 'entity': {
       if (!unset && typeof value !== 'string') break
       const declared = Array.isArray(ctx.doc.entities) ? ctx.doc.entities.map((e: any) => e?.name).filter((n: unknown) => typeof n === 'string') : []

@@ -38,3 +38,11 @@ export interface RunStatus {
 export const startRun = (doc: Doc, file: string) => send<RunStatus>('POST', '/api/run', { doc, file }) // file: names the trace download
 export const getRun = () => send<RunStatus>('GET', '/api/run')
 export const cancelRun = () => send<RunStatus>('DELETE', '/api/run')
+
+// A model's pictures (its floor's background, image shapes) live beside the model file.
+export const pictureUrl = (file: string, name: string) => `/api/picture${q(file)}&name=${encodeURIComponent(name)}`
+export async function uploadPicture(file: string, name: string, data: Blob): Promise<{ name: string }> {
+  const r = await fetch(pictureUrl(file, name), { method: 'POST', body: data })
+  if (!r.ok) throw new Error(await r.json().then((j) => (typeof j.detail === 'string' ? j.detail : r.statusText), () => r.statusText))
+  return r.json()
+}

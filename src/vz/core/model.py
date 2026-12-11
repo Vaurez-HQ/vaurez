@@ -59,6 +59,7 @@ class Model:
         self.blocks = {}
         self.pools = {}
         self.vars = {}
+        self.space = None  # a vz.space.Space, for models where things have a place
         self.env = None
         self.rng = None
         self.rep = 0
@@ -136,6 +137,7 @@ class Model:
         e.id = self._next_id
         self._next_id += 1
         e.block = block
+        e.at = block.place
         e.created_at = self.env.now
         e.held = []
         e._model = self
@@ -188,9 +190,15 @@ class Model:
             ],
             "pools": [{"id": p.id, "type": type(p).__name__, **p.params()} for p in self.pools.values()],
             "vars": [{"name": v.name, "initial": v.initial} for v in self.vars.values()],
+            **({} if self.space is None else {"space": self.space.to_json()}),
         }
 
     def _elaborate(self):
+        for x in (*self.pools.values(), *self.blocks.values()):
+            if x.place is not None and self.space is None:
+                raise SimError(f"{x.id}: has a place, but the model has no space (set model.space)")
+            if x.place is not None and x.place not in self.space.places:
+                raise SimError(f"{x.id}: no place {x.place!r} in the model's space")
         for b in self.blocks.values():
             for p in b.outputs:
                 if p.target is None:
@@ -201,6 +209,8 @@ class Model:
                         raise SimError(f"{b.id}: pool {pool.id!r} was not added to this model")
                     if qty > pool.size:
                         raise SimError(f"{b.id}: asks for {qty} units of {pool.id!r}, which never has more than {pool.size}")
+        for b in self.blocks.values():
+            b._elaborated()
 
     def run(self, until, replications=1, warmup=0.0, on_rep=None) -> "RunResult":
         """`on_rep(rep)`, if given, is called as each replication starts (for progress)."""
