@@ -378,3 +378,11 @@ Plan: `docs/superpowers/plans/2026-12-07-2d-stage4-editor-floor.md`.
 - The snap is a tenth of the unit, whatever the floor's scale.
 - Place labels and the names of what stands there can run into each other on a crowded floor.
 
+## Built: stage 5, the report
+
+- **The summary tables already carried walking:** `mean_distance` and `mean_speed` are stats, and the report's Blocks and System tables list every stat, so they were there from stage 1, as bare columns.
+- **A Walking section,** only when the model has a Move, after the summary and before the charts: each Move block (walks, mean distance, mean speed, mean time walking, with the confidence intervals of the summary), each route walked (from, to, how many walks in all replications, its length), and the distance per entity that left. Lengths carry the floor's unit. Walks before the warmup are left out, as in the stats.
+- Tables only. A histogram of distance per entity would need the stats to hand out each entity's total, which they keep to themselves today.
+
+That is the last of the five stages of this spec.
+

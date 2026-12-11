@@ -139,3 +139,58 @@ def test_report_period_folds_charts(clinic_trace):
     from vz.report import build_report
     html = build_report(trace.read(clinic_trace), period=100, bin=10)
     assert "mean over periods" in html
+
+
+def walking_table():
+    from vz.blocks import Move
+    from vz.space import Space
+    m = Model(seed=1)
+    sp = m.space = Space(unit="m")
+    sp.point("a", 0, 0), sp.point("b", 10, 0), sp.point("c", 10, 5)
+    sp.path("a", "b"), sp.path("b", "c")
+    blocks = [Source("src", 1.0, limit=20, place="a"), Move("to_b", to="b", speed=2), Move("to_c", to="c", speed=1), Sink("out")]
+    for b in blocks:
+        m.add(b)
+    for x, y in zip(blocks, blocks[1:]):
+        m.connect(x.out, y.inp)
+    return m.run(until=100, replications=2).trace
+
+
+def test_report_has_a_walking_section_for_a_model_with_moves():
+    from vz.report import build_report, walking
+    from vz.stats import summarize
+    table = walking_table()
+    html = build_report(table)
+    section = html.split('<section id="walking">')[1].split("</section>")[0]
+    assert "Walking" in section and "(m)" in section  # the floor's unit is in the headers
+    for move in ("to_b", "to_c"):
+        assert f"<td>{move}</td>" in section
+    # the routes walked: from, to, how many walks in all replications, and the length of each
+    assert "<td>a</td><td>b</td><td>40</td><td>10</td>" in section
+    assert "<td>b</td><td>c</td><td>40</td><td>5</td>" in section
+    # every entity that left walked 15 m
+    assert "per entity that left" in section and "15" in section
+    assert html.index('id="walking"') < html.index('id="contents"')  # after the summary, before the charts
+    assert walking(table, trace.meta(table), summarize(table)) == f'<section id="walking">{section}</section>'
+
+
+def test_report_of_a_model_with_no_moves_has_no_walking_section(clinic_trace):
+    from vz.report import build_report
+    assert 'id="walking"' not in build_report(trace.read(clinic_trace))
+
+
+def test_walks_before_warmup_are_not_in_the_routes():
+    from vz.blocks import Move
+    from vz.report import walking
+    from vz.space import Space
+    from vz.stats import summarize
+    m = Model(seed=1)
+    sp = m.space = Space()
+    sp.point("a", 0, 0), sp.point("b", 10, 0), sp.path("a", "b")
+    blocks = [Source("src", 1.0, limit=20, place="a"), Move("go", to="b", speed=5), Sink("out")]
+    for b in blocks:
+        m.add(b)
+    for x, y in zip(blocks, blocks[1:]):
+        m.connect(x.out, y.inp)
+    table = m.run(until=100, warmup=10.5).trace
+    assert "<td>a</td><td>b</td><td>10</td><td>10</td>" in walking(table, trace.meta(table), summarize(table))  # walks at t = 11 to 20

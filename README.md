@@ -119,7 +119,8 @@ run. The page asks before it runs a file's JavaScript.
 None of this needs code: in `vz edit`, the Edit tab's `Logic | Floor` switch opens the floor editor.
 Draw points, areas, lines, spots, paths, and walls; put blocks and pools on places; draw shapes and
 looks, with a `js` switch on every property; set a plan as the background picture and scale it from
-two points. Then Run plays the model on the floor you drew
+two points. Then Run plays the model on the floor you drew, and the report gains a Walking section:
+how far and how fast each Move walked, the routes taken, and the distance per entity
 ([spec](docs/superpowers/specs/2026-12-06-2d-animation-design.md)).
 
 ![Replay UI: hospital ED at t = 4000](docs/replay/flow.png)
