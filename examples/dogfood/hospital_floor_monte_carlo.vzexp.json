@@ -1,0 +1,15 @@
+{
+  "vz_experiment": 1,
+  "model": "hospital_floor.vz.json",
+  "mode": "monte_carlo",
+  "until": 43200,
+  "warmup": 2880,
+  "seed": 202,
+  "replications": 5,
+  "metrics": {
+    "discharged": ["block", "discharged", "entries"],
+    "left_without_being_seen": ["block", "lwbs", "entries"],
+    "bed_wait": ["block", "get_bed", "mean_wait"],
+    "doctor_utilization": ["pool", "doctors", "utilization"]
+  }
+}

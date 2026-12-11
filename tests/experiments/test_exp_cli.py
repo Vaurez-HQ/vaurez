@@ -181,7 +181,7 @@ def normal(data):
     return {**data, "model": {**data["model"], "path": None}}
 
 
-@pytest.mark.parametrize("name", ["variation"])
+@pytest.mark.parametrize("name", ["variation", "monte_carlo", "monte_carlo_sampled"])
 def test_the_hospital_recipes_agree_through_the_api_and_the_cli(name, tmp_path, capsys):
     """Each hospital recipe, cut short for the suite, through both ways in."""
     full = json.loads((DOGFOOD / f"hospital_floor_{name}.vzexp.json").read_text())
