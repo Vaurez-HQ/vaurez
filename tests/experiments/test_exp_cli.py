@@ -116,6 +116,22 @@ def test_an_output_folder_in_use_is_refused_and_left_alone(tmp_path):
     assert (tmp_path / "empty/results.json").exists()
 
 
+def test_an_output_folder_that_cannot_be_written_is_one_line(tmp_path, monkeypatch):
+    path = recipe(tmp_path)
+    (tmp_path / "file").write_text("mine")
+    with pytest.raises(SystemExit, match="^vz experiment: out: cannot write"):  # a folder under a file
+        main(["experiment", str(path), "--out", str(tmp_path / "file/out")])
+    from vz import experiments
+
+    def full(out, result):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(experiments, "_write", full)
+    with pytest.raises(SystemExit, match="^vz experiment: out: cannot write .*No space left"):
+        main(["experiment", str(path), "--out", str(tmp_path / "out")])
+    assert not (tmp_path / "out").exists() and (tmp_path / "file").read_text() == "mine"
+
+
 def test_a_case_that_fails_leaves_no_files(tmp_path, capsys):
     # the third case asks for 2.5 rooms, which only the pool itself refuses
     path = recipe(tmp_path, grid={"rooms": [1, 3, 2.5]})

@@ -463,7 +463,10 @@ def run_experiment(model, spec, out=None, keep_traces=False, progress=None, star
         if out.exists() and (not out.is_dir() or any(out.iterdir())):
             raise ExperimentError(f"out: {out} is in use: give a directory that is empty or not there yet")
         made = not out.exists()
-        out.mkdir(parents=True, exist_ok=True)
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+        except OSError as ex:
+            raise ExperimentError(f"out: cannot write to {out}: {ex}") from None
     try:
         if start is not None:
             start(len(cases), reps)
@@ -479,8 +482,11 @@ def run_experiment(model, spec, out=None, keep_traces=False, progress=None, star
                 raise ExperimentError(f"case {case['case']} (inputs {canon(case['inputs'])}): "
                                       f"{type(ex).__name__}: {ex}") from ex
             if keep_traces:
-                (out / "traces").mkdir(exist_ok=True)
-                trace.write(result.trace, out / "traces" / f"case-{case['case']:04d}.parquet")
+                try:
+                    (out / "traces").mkdir(exist_ok=True)
+                    trace.write(result.trace, out / "traces" / f"case-{case['case']:04d}.parquet")
+                except OSError as ex:
+                    raise ExperimentError(f"out: cannot write to {out}: {ex}") from None
             per = stats.per_rep(result.trace)
             del result, m  # one trace in memory at a time
             # as `stats.summarize`: a count that is not there is 0, an average of nothing is missing
@@ -503,7 +509,10 @@ def run_experiment(model, spec, out=None, keep_traces=False, progress=None, star
                                     "case_means" if sampled else "replications") for name in metrics}
         result = ExperimentResult(data)
         if out is not None:
-            _write(out, result)
+            try:
+                _write(out, result)
+            except OSError as ex:  # a full disk, a folder that went read-only: one line, like any other refusal
+                raise ExperimentError(f"out: cannot write to {out}: {ex}") from None
         return result
     except BaseException:  # a failure or an interrupt leaves nothing behind that looks like a result
         if out is not None:

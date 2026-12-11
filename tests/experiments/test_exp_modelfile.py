@@ -150,3 +150,57 @@ def test_a_pool_may_be_named_code(tmp_path):
     result = run_experiment(tmp_path / "m.vz.json", clinic_spec(inputs=inputs, grid={"per_visit": [1, 2]},
                                                               metrics={"done": ["block", "done", "entries"]}))
     assert result.settings["baseline"] == {"per_visit": 1} and len(result.cases) == 2
+
+
+def quiet_clinic(seed=5):
+    """The clinic with an arrival every 5000: nobody comes before a run of 400 ends."""
+    doc = clinic(seed=seed)
+    doc["blocks"][0]["interarrival"] = 5000.0
+    return doc
+
+
+WAITS = {"wait": ["block", "visit", "mean_wait"], "busy": ["block", "visit", "share_busy"],
+         "bumped": ["block", "visit", "preemptions"], "done": ["block", "done", "entries"]}
+
+
+def test_a_metric_its_block_measures_may_still_have_no_data_from_a_file(tmp_path):
+    """Refusing a metric a type never has must not refuse one that only had nothing to measure."""
+    (tmp_path / "m.vz.json").write_text(json.dumps(quiet_clinic()))
+    result = run_experiment(tmp_path / "m.vz.json", clinic_spec(
+        inputs={"rooms": CLINIC_INPUTS["rooms"]}, metrics=WAITS, grid={"rooms": [3]}))
+    case = result.cases[0]
+    assert [r["metrics"] for r in case["replications"]] == [{"wait": None, "busy": 0.0, "bumped": 0, "done": 0}] * 2
+    assert case["summary"]["wait"] == {"n": 0, "mean": None, "half": None, "lo": None, "hi": None}
+    assert case["summary"]["bumped"]["n"] == 2
+
+
+def test_a_metric_its_block_measures_may_still_have_no_data_from_a_factory():
+    s = clinic_spec(inputs={"rooms": {"default": 3}}, metrics=WAITS, grid={"rooms": [3]})
+    result = run_experiment(lambda inputs, seed: modelfile.build(quiet_clinic(seed)), s)
+    assert [r["metrics"] for r in result.cases[0]["replications"]] == [{"wait": None, "busy": 0.0, "bumped": 0, "done": 0}] * 2
+    assert result.cases[0]["summary"]["wait"]["n"] == 0
+
+
+def test_a_factory_metric_of_the_wrong_block_type_is_refused_before_the_run():
+    started = []
+
+    def factory(inputs, seed):
+        doc = clinic(seed=seed, code="def began(e):\n    started.append(1)")
+        doc["blocks"][0]["on_exit"] = {"code": "began"}
+        return modelfile.build({**doc, "code": doc["code"]})
+
+    s = clinic_spec(inputs={"rooms": {"default": 3}}, grid={"rooms": [3]}, metrics={"x": ["block", "done", "mean_wait"]})
+    with pytest.raises(ExperimentError) as e:
+        run_experiment(factory, s)
+    assert str(e.value) == "metrics.x: block 'done' is a Sink; mean_wait is only measured at Service and Seize"
+    s["metrics"] = {"x": ["block", "visit", "mean_distance"]}
+    with pytest.raises(ExperimentError, match="block 'visit' is a Service; mean_distance is only measured at Move"):
+        run_experiment(factory, s)
+
+
+def test_a_file_metric_of_the_wrong_block_type_names_the_block(path):
+    with pytest.raises(ExperimentError) as e:
+        run_experiment(path, clinic_spec(metrics={"x": ["block", "arrivals", "share_busy"]}))
+    assert str(e.value) == "metrics.x: block 'arrivals' is a Source; share_busy is only measured at Service"
+    run_experiment(HOSPITAL, clinic_spec(inputs={}, grid=None, mode="monte_carlo", until=300, warmup=0, metrics={
+        "a": ["block", "get_bed", "mean_wait"], "b": ["block", "courier", "mean_distance"], "c": ["block", "treat", "share_busy"]}))
