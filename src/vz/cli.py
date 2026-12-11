@@ -186,11 +186,13 @@ def cmd_experiment(args, console):
     by_case = {}
     for row in result.summary:
         by_case.setdefault((row.get("axis"), row["case"]), {})[row["metric"]] = row
-    title = f"{args.recipe}  {data['mode']}  until={data['until']} reps={data['replications']} warmup={data['warmup']} seed={data['seed']}"
+    # a plain line, not a table title: a title wraps to its table's width
+    console.print(f"{args.recipe}  {data['mode']}  until={data['until']} reps={data['replications']} "
+                  f"warmup={data['warmup']} seed={data['seed']}  (mean ± 95% CI)")
     if data["mode"] == "sensitivity":
-        console.print(f"baseline {experiments.canon(data['baseline'])}")
+        console.print(f"baseline {experiments.canon(data['baseline'])}; in brackets, the mean less the baseline's")
         for axis in dict.fromkeys(a for a, _ in by_case):
-            t = Table(title=f"{title}  axis {axis} (mean ± 95% CI, and the mean less the baseline's)")
+            t = Table(title=f"axis {axis}")
             for col in (axis, "case", *metrics):
                 t.add_column(col)
             for (a, _), rows in by_case.items():
@@ -200,7 +202,7 @@ def cmd_experiment(args, console):
                         _est(rows[m]) + ("" if rows[m]["delta"] is None else f"  ({rows[m]['delta']:+.4g})") for m in metrics))
             console.print(t)
     else:
-        t = Table(title=f"{title}  (mean ± 95% CI)")
+        t = Table()
         for col in ("case", *varied, *metrics):
             t.add_column(col)
         for (_, i), rows in by_case.items():
@@ -209,7 +211,8 @@ def cmd_experiment(args, console):
         console.print(t)
     if result.distributions:
         of = next(iter(result.distributions.values()))["of"].replace("_", " ")
-        t = Table(title=f"distribution of {of} (5th percentile, median, 95th; histogram from least to greatest)")
+        console.print(f"distribution of {of}: 5th percentile, median, 95th, and a histogram from the least to the greatest")
+        t = Table()
         for col in ("metric", "n", "p05", "median", "p95", "least", "histogram", "greatest"):
             t.add_column(col)
         for name, d in result.distributions.items():

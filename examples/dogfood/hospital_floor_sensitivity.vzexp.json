@@ -1,0 +1,20 @@
+{
+  "vz_experiment": 1,
+  "model": "hospital_floor.vz.json",
+  "mode": "sensitivity",
+  "until": 43200,
+  "warmup": 2880,
+  "seed": 202,
+  "replications": 5,
+  "inputs": {
+    "night_doctors": {"kind": "pool", "id": "doctors", "path": ["schedule", 0, 1]},
+    "beds": {"kind": "pool", "id": "beds", "path": ["capacity"]}
+  },
+  "metrics": {
+    "discharged": ["block", "discharged", "entries"],
+    "left_without_being_seen": ["block", "lwbs", "entries"],
+    "bed_wait": ["block", "get_bed", "mean_wait"],
+    "doctor_utilization": ["pool", "doctors", "utilization"]
+  },
+  "axes": {"night_doctors": [2, 3, 4, 5, 6], "beds": [6, 8, 10]}
+}
