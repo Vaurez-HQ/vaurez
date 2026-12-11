@@ -19,7 +19,7 @@ from pathlib import Path
 from vz.core import trace
 from vz.core.errors import SimError
 from vz.core.model import Model
-from vz.stats import INTEGER, STATES, levels, summarize
+from vz.stats import INTEGER, STATES, Estimate, levels, summarize
 from vz.validation import cases, run_case
 from vz.validation.verdict import verdict
 
@@ -156,6 +156,73 @@ def cmd_run(args, console):
     if args.out:
         result.write(args.out)
         console.print(f"trace written to {args.out}")
+
+
+def _est(row) -> str:
+    """A summary row's mean ± 95% half-width; empty when no replication had a value."""
+    if row["mean"] is None:
+        return ""
+    return str(Estimate(row["mean"], math.nan if row["half"] is None else row["half"], row["n"]))
+
+
+def cmd_experiment(args, console):
+    from vz import experiments
+    total = []
+    try:
+        model, spec = experiments.load_recipe(args.recipe)
+        result = experiments.run_experiment(
+            model, spec, out=args.out, keep_traces=args.keep_traces,
+            start=lambda cases, reps: (total.append(cases), console.print(
+                f"{spec.get('mode')}: {cases} case{'s' * (cases != 1)} x {reps} replication{'s' * (reps != 1)}"
+                f" = {cases * reps} runs")),
+            progress=lambda case: console.print(
+                f"[{case['case'] + 1}/{total[0]}] case {case['case']}  {experiments.canon(case['inputs'])}  "
+                + "  ".join(f"{name} {_est(s)}" for name, s in case["summary"].items())))
+    except experiments.ExperimentError as e:
+        # the model's own error, with where the engine says it was raised, under the case that met it
+        raise SystemExit("\n".join([f"vz experiment: {e}", *getattr(e.__cause__, "__notes__", ())])) from None
+    data, metrics = result.data, list(result.data["metrics"])
+    varied = [k for k in data["baseline"] if len({experiments.canon(c["inputs"][k]) for c in data["cases"]}) > 1]
+    by_case = {}
+    for row in result.summary:
+        by_case.setdefault((row.get("axis"), row["case"]), {})[row["metric"]] = row
+    # a plain line, not a table title: a title wraps to its table's width
+    console.print(f"{args.recipe}  {data['mode']}  until={data['until']} reps={data['replications']} "
+                  f"warmup={data['warmup']} seed={data['seed']}  (mean ± 95% CI)")
+    if data["mode"] == "sensitivity":
+        console.print(f"baseline {experiments.canon(data['baseline'])}; in brackets, the mean less the baseline's")
+        for axis in dict.fromkeys(a for a, _ in by_case):
+            t = Table(title=f"axis {axis}")
+            for col in (axis, "case", *metrics):
+                t.add_column(col)
+            for (a, _), rows in by_case.items():
+                if a == axis:
+                    first = next(iter(rows.values()))
+                    t.add_row(experiments.canon(first["value"]), str(first["case"]), *(
+                        _est(rows[m]) + ("" if rows[m]["delta"] is None else f"  ({rows[m]['delta']:+.4g})") for m in metrics))
+            console.print(t)
+    else:
+        t = Table()
+        for col in ("case", *varied, *metrics):
+            t.add_column(col)
+        for (_, i), rows in by_case.items():
+            inputs = data["cases"][i]["inputs"]
+            t.add_row(str(i), *(experiments.canon(inputs[k]) for k in varied), *(_est(rows[m]) for m in metrics))
+        console.print(t)
+    if result.distributions:
+        of = next(iter(result.distributions.values()))["of"].replace("_", " ")
+        console.print(f"distribution of {of}: 5th percentile, median, 95th, and a histogram from the least to the greatest")
+        t = Table()
+        for col in ("metric", "n", "p05", "median", "p95", "least", "histogram", "greatest"):
+            t.add_column(col)
+        for name, d in result.distributions.items():
+            h = d["histogram"]
+            top = max(h["counts"]) if h else 1
+            t.add_row(name, str(d["n"]), *("" if d[k] is None else f"{d[k]:.5g}" for k in ("p05", "median", "p95")),
+                      *((f"{h['lo']:.5g}", "".join(BARS[round(c / top * (len(BARS) - 1))] for c in h["counts"]),
+                         f"{h['hi']:.5g}") if h else ("", "", "")))
+        console.print(t)
+    console.print(f"results written to {args.out}")
 
 
 def cmd_validate(args, console):
@@ -353,6 +420,10 @@ def main(argv=None):
     r.add_argument("--period", type=float, help="time-of-day period for --bin tables, e.g. 1440")
     r.add_argument("--bin", type=float, help="bin width within --period, e.g. 60")
     r.add_argument("--sl", type=float, help="service level threshold: share first granted within this wait")
+    x = sub.add_parser("experiment", help="run a Parameter Variation, Monte Carlo, or Sensitivity Analysis recipe")
+    x.add_argument("recipe", help="a .vzexp.json recipe; its `model` is a .vz.json path relative to it")
+    x.add_argument("--out", required=True, help="a fresh directory for results.json, replications.csv, and summary.csv")
+    x.add_argument("--keep-traces", action="store_true", help="also keep each case's trace, in OUT/traces")
     v = sub.add_parser("validate", help="run the analytical validation cases against closed-form theory")
     v.add_argument("--case", action="append", help="case name (repeatable); default: all")
     v.add_argument("--seeds", type=int, default=3, choices=range(1, len(SEEDS) + 1), metavar="N",
@@ -393,7 +464,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     console = Console(width=160, markup=False)  # block ids are data: "[/]" must print, not parse
     try:
-        {"run": cmd_run, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report,
+        {"run": cmd_run, "experiment": cmd_experiment, "validate": cmd_validate, "trace": cmd_trace, "report": cmd_report,
          "serve": cmd_serve, "edit": cmd_edit}[args.cmd](args, console)
     except trace.TraceError as e:
         raise SystemExit(f"vz: {e}") from None

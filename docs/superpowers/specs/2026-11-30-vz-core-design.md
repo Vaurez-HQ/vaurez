@@ -435,6 +435,16 @@ Decided and specified in `docs/superpowers/specs/2026-12-06-2d-animation-design.
 - **Stats added:** per Move block `mean_distance` and `mean_speed` (walks of no time have no speed); system `mean_distance` per root that left through a Sink. Present only when a model has `move` rows.
 - **Validation cases added:** `mm1_walk` (a walk before and after M/M/1 adds exactly the walk times) and `corridor_erlang_b` (a Move of capacity 3 that drops is an M/G/3/3 loss system).
 
+## Experiments (Phase 6)
+
+Decided and specified in `docs/superpowers/specs/2026-12-11-experiments-design.md`; built 2026-12-11 (plan `docs/superpowers/plans/2026-12-11-experiments.md`). What it adds to this spec:
+
+- **An experiment is a list of cases, and a case is an ordinary run.** `vz.experiments.run_experiment` builds a fresh `Model` per case, sets its seed, and calls `Model.run`; every number is read from that run's trace with `stats.per_rep`. Nothing in the engine, the trace schema, the stats, or `vz run` changed.
+- **Three modes differ only in their cases:** Parameter Variation (the product of explicit lists), Monte Carlo (one case, or one per sampled draw), Sensitivity Analysis (the baseline, then one input at a time). The Python API and `vz experiment` return the same records.
+- **Seeds.** Variation and sensitivity cases all carry the experiment seed. A sampled draw's inputs come from `random.Random(f"vz-experiment-v1:inputs:{seed}")` and its model seed is the first 16 bytes of SHA-256 of `vz-experiment-v1:case:{seed}:{draw}`; both are saved, and they rebuild the case.
+- **An input of a model file** is a name bound to one number or flag the file already holds; code, names, and structure cannot be bound. The document read from the file is never changed.
+- **A metric that has no data is missing, not zero:** `null` in JSON, blank in CSV, and left out of means and distributions. A count that is absent is 0, as in `stats.summarize`.
+
 ## Out of scope for Phase 1
 
 Any web UI, canvas, live mode, spatial or 3D views, agent-based and system dynamics paradigms, optimization experiments, verticals, desktop packaging.

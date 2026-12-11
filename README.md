@@ -170,6 +170,83 @@ The editor works inside one folder (where it was started, or the file's own) and
 
 A palette of blocks and pools, a canvas, and a settings panel for whatever is selected. **Run** runs the model on the screen in its own process (with progress and Cancel), then opens the **Replay** tab on that run; **Results** shows the report (`pip install "vz[report]"`) and a link to download the trace. Problems show while you edit: a missing setting, a port with nothing connected, a Python syntax error. The editor's own process never runs the code in the file. Pressing Run does, in a child process, and asks first when the model holds Python. Design: `docs/superpowers/specs/2026-12-02-editor-design.md`, `docs/superpowers/specs/2026-12-02-run-and-results-design.md`, `docs/superpowers/specs/2026-12-02-editor-basics-design.md`. Browser tests: `npm --prefix ui run e2e` (after the UI build).
 
+## Experiments
+
+One recipe runs a model many times and keeps what each run was given and what it gave. Three modes, one runner:
+
+- **Parameter Variation** (`"mode": "variation"`): every combination of the lists in `grid`.
+- **Monte Carlo** (`"mode": "monte_carlo"`): the baseline many times, or with `sampling`, one case per draw of the uncertain inputs.
+- **Sensitivity Analysis** (`"mode": "sensitivity"`): the baseline, then one input at a time over its list in `axes`.
+
+```sh
+vz experiment examples/dogfood/hospital_floor_variation.vzexp.json --out hospital-variation   # add --keep-traces for each case's trace
+```
+
+This is that recipe. `model` is a `.vz.json` path beside it; an input is a name for one number or flag the model file already holds (a block or pool setting, then field names and array offsets; or the space's `speed`, `width`, or `height`); a metric is a key of `vz.stats.per_rep`: `["system", "", name]`, `["block", id, name]`, or `["pool", id, name]`.
+
+```json
+{
+  "vz_experiment": 1,
+  "model": "hospital_floor.vz.json",
+  "mode": "variation",
+  "until": 43200,
+  "warmup": 2880,
+  "seed": 202,
+  "replications": 5,
+  "inputs": {
+    "night_doctors": {"kind": "pool", "id": "doctors", "path": ["schedule", 0, 1]}
+  },
+  "metrics": {
+    "discharged": ["block", "discharged", "entries"],
+    "left_without_being_seen": ["block", "lwbs", "entries"],
+    "bed_wait": ["block", "get_bed", "mean_wait"],
+    "doctor_utilization": ["pool", "doctors", "utilization"]
+  },
+  "grid": {"night_doctors": [2, 3, 4, 5, 6]}
+}
+```
+
+The value in the file is an input's default; `"baseline": {"night_doctors": 4}` overrides it. Monte Carlo with sampled inputs takes `"sampling": {"draws": 8, "inputs": {"arrival_interval": {"dist": "tri", "args": [8, 10, 12]}}}` (`uniform`, `tri`, or `{"choices": [2, 3, 4]}`); sensitivity takes `"axes": {"night_doctors": [2, 3, 4, 5, 6], "beds": [6, 8, 10]}`. The four hospital recipes are in `examples/dogfood/`.
+
+The output directory must be new or empty. It gets:
+
+| file | what |
+|---|---|
+| `results.json` | everything: the recipe, the model file's SHA-256, each case's inputs, seed, replications, and summary (count, mean, 95% interval), and per mode the summary rows or the distributions. Written last, so its presence means the experiment finished. |
+| `replications.csv` | one row per case and replication: `case`, `rep`, `seed`, `inputs` (JSON), and a `metric.<name>` column per metric |
+| `summary.csv` | one row per case shown and metric: `n`, `mean`, `half`, `lo`, `hi`; for sensitivity also `axis`, `value`, and `delta` (the mean less the baseline's) |
+| `traces/case-NNNN.parquet` | with `--keep-traces`: the ordinary trace of each case, for `vz trace`, `vz report`, and `vz serve` |
+
+Every case of a variation or a sensitivity runs on the experiment's seed, so replication `k` of one case is seeded like replication `k` of another. A sampled draw has its own model seed, saved with its inputs: build the model with both and you get that case's trace again. A value the model would refuse stops the experiment before anything runs when the file's own check can see it, and otherwise at its case, named with its inputs; a failed experiment leaves no files.
+
+From Python, the same recipe (without `model`) and either a model file or a factory that returns a fresh model for each case:
+
+```python
+from vz import Model
+from vz.blocks import Delay, Sink, Source
+from vz.experiments import run_experiment
+
+def make_model(inputs, seed):  # the whole input map, read-only, and the seed the model must carry
+    m = Model(seed=seed)
+    src = m.add(Source("src", inputs["gap"]))
+    d = m.add(Delay("d", inputs["delay"], capacity=1))
+    done = m.add(Sink("done"))
+    m.connect(src.out, d.inp)
+    m.connect(d.out, done.inp)
+    return m
+
+result = run_experiment(make_model, {
+    "vz_experiment": 1, "mode": "sensitivity", "until": 1000, "seed": 7, "replications": 5,
+    "inputs": {"gap": {"default": 2.0}, "delay": {"default": 1.5}},
+    "metrics": {"done": ["block", "done", "entries"], "time": ["system", "", "mean_time_in_system"]},
+    "axes": {"gap": [1.8, 2.0, 2.5], "delay": [1.0, 1.5]},
+})
+for row in result.summary:  # also result.cases, result.replications, result.distributions, result.data
+    print(row["axis"], row["value"], row["metric"], row["mean"], row["delta"])
+```
+
+`run_experiment(path_or_factory, spec, out=None, keep_traces=False)` gives the records `results.json` holds. Design: [docs/superpowers/specs/2026-12-11-experiments-design.md](docs/superpowers/specs/2026-12-11-experiments-design.md). The hospital results: [docs/dogfood/hospital_floor-experiments.md](docs/dogfood/hospital_floor-experiments.md). An Experiments tab in the editor is later work.
+
 ## How correctness is checked
 
 - Trace invariants on every run in the test suite (conservation, capacity, ordering, resources).

@@ -26,6 +26,12 @@ vz is a discrete-event simulator for queues, resources, and flows: clinics, emer
 - Replay a finished run on the flowchart or on the floor plan: play, pause, change speed (up to the whole run in a minute), and scrub backward.
 - Click any entity to follow its full journey. Hover a location to see what is there.
 
+**Run experiments**
+- Parameter Variation: run every combination of the values you list for your inputs.
+- Monte Carlo: run the same inputs many times, or draw uncertain inputs from a distribution, and see the spread of outcomes.
+- Sensitivity Analysis: move one input at a time and see how far each result moves from the baseline.
+- Every run keeps its inputs and its seed, so any single result can be rerun and checked. From the command line or Python; not yet in the editor.
+
 **Get results**
 - An HTML report with waiting times, queue lengths, utilization, throughput, and charts per block, resource, and variable.
 - Walking results: distance and time walked per walking step, per route, and per entity, so you can compare layouts on numbers rather than by eye.
