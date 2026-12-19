@@ -264,3 +264,19 @@ def test_chart_name_may_not_be_an_engine_name():
     with pytest.raises(TypeError, match="the engine uses this name"):
         class Clash(Agent):
             at = statechart(initial="A", states=[state("A")])
+
+
+def test_a_branch_that_leads_back_to_itself_is_an_error_not_a_recursion():
+    class Self(Agent):
+        sc = statechart(initial="A", states=[state("A"), branch("Y")], transitions=[
+            transition("A", "Y", timeout=1.0), transition("Y", "Y", default=True)])
+
+    with pytest.raises(SimError, match=r"Self#0: statechart sc, branch Y: its transitions lead back to it at t=1.0"):
+        run(Self, 5)
+
+    class Pair(Agent):
+        sc = statechart(initial="A", states=[state("A"), branch("Y"), branch("Z")], transitions=[
+            transition("A", "Y", timeout=1.0), transition("Y", "Z", default=True), transition("Z", "Y", default=True)])
+
+    with pytest.raises(SimError, match=r"Pair#0: statechart sc, branch Y: its transitions lead back to it"):
+        run(Pair, 5)

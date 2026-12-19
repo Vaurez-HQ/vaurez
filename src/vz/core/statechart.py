@@ -205,6 +205,7 @@ class Chart:
         self.model = ag._model(owner)
         self.key = (-1 if isinstance(owner, ag.Main) else owner.id, index)  # condition order: creation
         self._path, self._pending, self.done = [], {}, False
+        self._via = set()  # branches passed through in the firing under way, to catch a loop of them
 
     def __repr__(self):
         return f"statechart {self.decl.name} of {self.owner!r} in {self.state}"
@@ -290,10 +291,17 @@ class Chart:
         self._enter(full[k:])
 
     def _branch(self, n):
+        if n in self._via:
+            raise SimError(f"{self.owner!r}: statechart {self.decl.name}, branch {n}: its transitions lead back to it "
+                           f"at t={self.model.env.now} with no time passing; a branch must reach a state")
         for i in self.decl.out[n]:
             t = self.decl.transitions[i]
             if t.default or self._run(f"transition {t.name} condition", t.value):
-                return self._go(t)
+                self._via.add(n)
+                try:
+                    return self._go(t)
+                finally:
+                    self._via.discard(n)
             if self._stopped():
                 return
         raise SimError(f"{self.owner!r}: statechart {self.decl.name}, branch {n}: no transition out of it holds "
