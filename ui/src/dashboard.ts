@@ -1,0 +1,148 @@
+// Port of chart_data in src/vz/serve/series.py: what each chart draws at time `at`. Keep line for
+// line; ui/src/__fixtures__/dashboard.json pins the two. Plus liveValue: a source's value at the
+// playhead, read from the replay state.
+import type { Sampled } from './charts'
+import type { State } from './replay'
+
+export type Source = string[]
+export interface ChartDecl {
+  name: string; kind: string; series: { source: Source; title?: string; color?: string }[]
+  title?: string; x?: number; y?: number; w?: number; h?: number; window?: number; y_min?: number; y_max?: number; legend?: boolean
+}
+export interface Drawn {
+  name: string; kind: string
+  t?: number[]; y?: (number | null)[][] // time kinds; plot uses y with x
+  x?: (number | null)[][]
+  edges?: number[]; counts?: number[][] // histogram
+  values?: (number | null)[] // bar, stack, pie
+}
+export type Points = { t: number[]; x: (number | null)[]; v: number[] }
+
+function bisectRight(xs: number[], p: number): number {
+  let lo = 0, hi = xs.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (p < xs[mid]) hi = mid
+    else lo = mid + 1
+  }
+  return lo
+}
+
+// Each grid point's value: the v of the last point whose x is at or before it, null before any.
+function hold(xs: number[], vs: number[], grid: number[]): (number | null)[] {
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b] || a - b)
+  const sx = order.map((i) => xs[i]), sv = order.map((i) => vs[i])
+  return grid.map((p) => { const i = bisectRight(sx, p); return i ? sv[i - 1] : null })
+}
+
+export function chartData(graph: any, s: Sampled & { data?: Record<string, Points> }, at: number): Drawn[] {
+  const kinds: Record<string, any> = Object.fromEntries((graph.data ?? []).map((d: any) => [d.name, d]))
+  const pts = s.data ?? {}
+  let n = 0
+  while (n < s.t.length && s.t[n] <= at) n++
+
+  const soFar = (name: string): [(number | null)[], number[]] => {
+    const p = pts[name] ?? { t: [], x: [], v: [] }
+    let k = 0
+    while (k < p.t.length && p.t[k] <= at) k++
+    return [p.x.slice(0, k), p.v.slice(0, k)]
+  }
+
+  const column = (src: Source): (number | null)[] => {
+    const [scope, id] = src
+    if (scope === 'var') return s.vars![id]
+    if (scope === 'population') {
+      if (src[2] === 'size') return s.populations![id]
+      const dot = src[2].indexOf('.')
+      return s.states![id][src[2].slice(0, dot)][src[2].slice(dot + 1)]
+    }
+    if (scope === 'pool') {
+      const busy = s.busy![id], cap = s.capacity![id]
+      return src[2] === 'in_use' ? busy : busy.map((b, i) => (cap[i] ? b / cap[i] : 0))
+    }
+    if (scope === 'block') return s.contents![id]
+    const [xs, vs] = soFar(id)
+    return hold(xs as number[], vs, s.t)
+  }
+
+  const now = (src: Source): number | null => {
+    if (src[0] !== 'data') {
+      const col = column(src)
+      return n ? col[n - 1] : null
+    }
+    const [, vs] = soFar(src[1])
+    const d = kinds[src[1]]
+    if (!vs.length) return null
+    if (d.kind === 'dataset' || d.kind === 'output' || d.continuous) return vs[vs.length - 1]
+    return vs.reduce((a, b) => a + b, 0) / vs.length
+  }
+
+  const out: Drawn[] = []
+  for (const c of (graph.charts ?? []) as ChartDecl[]) {
+    const srcs = c.series.map((x) => x.source)
+    const got: Drawn = { name: c.name, kind: c.kind }
+    if (c.kind === 'time_plot' || c.kind === 'time_stack') {
+      let lo = 0
+      if (c.window !== undefined && c.window !== null) while (lo < n && s.t[lo] < at - c.window) lo++
+      got.t = s.t.slice(lo, n)
+      got.y = srcs.map((src) => column(src).slice(lo, n))
+    } else if (c.kind === 'plot') {
+      got.x = []
+      got.y = []
+      for (const src of srcs) {
+        const [xs, vs] = soFar(src[1])
+        got.x.push(xs)
+        got.y.push(vs)
+      }
+    } else if (c.kind === 'histogram') {
+      const values = srcs.map((src) => soFar(src[1])[1])
+      const decls = srcs.map((src) => kinds[src[1]])
+      const declared = decls.filter((d) => d.kind === 'histogram').map((d) => d.bins as number)
+      const bins = declared.length ? Math.max(...declared) : 10 // Statistics declare none
+      const lows: number[] = [], highs: number[] = []
+      decls.forEach((d, i) => {
+        const v = values[i]
+        if (d.low != null || v.length) lows.push(d.low != null ? d.low : Math.min(...v))
+        if (d.high != null || v.length) highs.push(d.high != null ? d.high : Math.max(...v))
+      })
+      if (!lows.length || !highs.length) {
+        got.edges = []
+        got.counts = srcs.map(() => [])
+      } else {
+        const low = Math.min(...lows), high = Math.max(...highs)
+        const span = high - low
+        got.edges = [...Array.from({ length: bins }, (_, i) => low + span * i / bins), high]
+        got.counts = values.map((v) => {
+          const counts = new Array(bins).fill(0)
+          for (const x of v) if (low <= x && x <= high) counts[span ? Math.min(Math.trunc((x - low) * bins / span), bins - 1) : 0] += 1
+          return counts
+        })
+      }
+    } else got.values = srcs.map(now)
+    out.push(got)
+  }
+  return out
+}
+
+// A source's value at the playhead, from the replay state (exact, between the sampled grid points).
+// A data element gives its last value (a Data Set, an Output, a continuous Statistics) or its mean.
+export function liveValue(src: Source, graph: any, st: State): number | null {
+  const [scope, id] = src
+  if (scope === 'var') return Number(st.vars[id] ?? 0)
+  if (scope === 'population') {
+    if (src[2] === 'size') return Object.values(st.agents ?? {}).filter((p) => p === id).length
+    const dot = src[2].indexOf('.')
+    return st.charts?.[id]?.[src[2].slice(0, dot)]?.[src[2].slice(dot + 1)] ?? 0
+  }
+  if (scope === 'pool') {
+    const p = st.pools[id]
+    const busy = Object.keys(p?.busy ?? {}).length
+    return src[2] === 'in_use' ? busy : (p?.capacity ? busy / p.capacity : 0)
+  }
+  if (scope === 'block') return Object.values(st.where).filter((w) => w === id).length
+  const d = st.data?.[id]
+  const decl = (graph.data ?? []).find((x: any) => x.name === id)
+  if (!d || !d.n) return null
+  if (decl?.kind === 'dataset' || decl?.kind === 'output' || decl?.continuous) return d.v
+  return d.sum / d.n
+}
