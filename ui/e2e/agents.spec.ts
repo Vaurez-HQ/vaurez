@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { PLAIN_ROWS, withoutData } from './nodata.ts'
 
 const dir = process.env.VZ_E2E_DIR!
 const repo = join(import.meta.dirname, '../..')
@@ -108,7 +109,7 @@ test('a floor model shows its blocks and its floor on one canvas; the floor open
 test('Kanjurmarg built from an empty model in the editor gives the shipped model\'s numbers', async ({ page }) => {
   test.setTimeout(600_000) // the run on the screen takes 25 s alone, minutes on a machine busy with other work
   await page.setViewportSize({ width: 1440, height: 900 })
-  const ref = JSON.parse(readFileSync(join(repo, 'examples/dogfood/kanjurmarg.vz.json'), 'utf8'))
+  const ref = withoutData(JSON.parse(readFileSync(join(repo, 'examples/dogfood/kanjurmarg.vz.json'), 'utf8')), '_hist')
   const shot = (name: string) => page.screenshot({ path: join(tmpdir(), `vz-stage3-${name}.png`) })
   const lines = (v: string | string[]) => (Array.isArray(v) ? v.join('\n') : v)
   const value = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
@@ -231,9 +232,9 @@ import json, sys
 from vz.core.trace import rows
 from vz.modelfile import load
 from vz.stats import summarize
+${PLAIN_ROWS}
 a, b = (load(p).run(until=60, replications=3).trace for p in sys.argv[1:3])
-ra = [(*r[:9], json.loads(r[9]) if r[9] else None) for r in rows(a)]
-rb = [(*r[:9], json.loads(r[9]) if r[9] else None) for r in rows(b)]
+ra, rb = plain(a), plain(b)
 sa, sb = summarize(a), summarize(b)
 finals = {k[1]: (sa[k].mean, sb[k].mean) for k in sa if k[0] == "var" and k[2] == "final"}
 print(json.dumps({"rows": len(ra), "same": ra == rb, "finals": finals}))

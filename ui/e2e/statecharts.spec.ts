@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { PLAIN_ROWS, withoutData } from './nodata.ts'
 
 const dir = process.env.VZ_E2E_DIR!
 const shots = process.env.VZ_SHOTS // a folder for the two screenshots, when asked for
@@ -90,7 +91,7 @@ async function connect(page: Page, from: string, to: string) {
 test('Bass built from an empty model in the editor gives the shipped file\'s rows', async ({ page }) => {
   test.setTimeout(900_000) // the run on the screen is the shipped one, 30 replications of 5000 people: minutes on a busy machine
   await page.setViewportSize({ width: 1440, height: 900 })
-  const ref = JSON.parse(readFileSync(join(repo, 'examples/dogfood/bass.vz.json'), 'utf8'))
+  const ref = withoutData(JSON.parse(readFileSync(join(repo, 'examples/dogfood/bass.vz.json'), 'utf8')), 'half_at', ['half_at'])
   const value = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
   await page.goto('/?file=bass_built.vz.json') // not there yet: opens empty
   await expect(page.locator('.empty-card')).toBeVisible()
@@ -194,9 +195,9 @@ test('Bass built from an empty model in the editor gives the shipped file\'s row
 import json, sys
 from vz.core.trace import rows
 from vz.modelfile import load
+${PLAIN_ROWS}
 a, b = (load(p).run(until=40, replications=2).trace for p in sys.argv[1:3])
-ra = [(*r[:9], json.loads(r[9]) if r[9] else None) for r in rows(a)]
-rb = [(*r[:9], json.loads(r[9]) if r[9] else None) for r in rows(b)]
+ra, rb = plain(a), plain(b)
 print(json.dumps({"rows": len(ra), "same": ra == rb}))
 `, join(dir, 'bass_built.vz.json'), join(repo, 'examples/dogfood/bass.vz.json')], { cwd: repo, encoding: 'utf8' })
   const got = JSON.parse(out.trim().split('\n').pop()!)

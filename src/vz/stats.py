@@ -84,6 +84,7 @@ def per_rep(table) -> list:
     pops = [p["name"] for p in m["graph"].get("populations", [])]
     services = {b["id"]: b["options"] for b in m["graph"]["blocks"] if b["type"] == "Service"}
     size = {p["id"]: p["size"] for p in m["graph"].get("pools", [])}
+    data = {d["name"] for d in m["graph"].get("data", [])}
     return [{**_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]),
              **_waits_rep(by_rep[rep], waits_at, m["warmup"]),
              **_stations_rep(by_rep[rep], services, size, m["until"], m["warmup"]),
@@ -91,7 +92,8 @@ def per_rep(table) -> list:
              **_vars_rep(by_rep[rep], m["until"], m["warmup"]),
              **_populations_rep(by_rep[rep], m["until"], m["warmup"], pops),
              **_states_rep(by_rep[rep], m["until"], m["warmup"], m["graph"]),
-             **_custom_rep(by_rep[rep], m["warmup"])} for rep in range(m["replications"])]
+             **_data_rep(by_rep[rep], m["until"], m["warmup"], m["graph"]),
+             **_custom_rep(by_rep[rep], m["warmup"], data)} for rep in range(m["replications"])]
 
 
 def _waits_at(m) -> list:
@@ -256,14 +258,15 @@ def _pools_rep(rs, pools, until, warm):
     return out
 
 
-def _custom_rep(rs, warm):
-    """Per block (or "model") and numeric field of custom rows after warmup: count, sum, mean."""
+def _custom_rep(rs, warm, data=()):
+    """Per block (or "model") and numeric field of custom rows after warmup: count, sum, mean.
+    The rows of the data elements named in `data` are left out: they have their own metrics."""
     vals = defaultdict(list)
-    for _, _, t, kind, e, b, *_, data in rs:
+    for _, _, t, kind, e, b, *_, data_ in rs:
         if kind != "custom" or t < warm:
             continue
-        d = json.loads(data)
-        if isinstance(d, dict):
+        d = json.loads(data_)
+        if isinstance(d, dict) and not (b is None and d.get("data") in data):
             for f, v in d.items():
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
                     vals[f"{b or 'model'} {f}"].append(v)
@@ -272,6 +275,85 @@ def _custom_rep(rs, warm):
         out[("custom", k, "count")] = len(vs)
         out[("custom", k, "sum")] = math.fsum(vs)
         out[("custom", k, "mean")] = _mean(vs)
+    return out
+
+
+DATA_METRICS = {"statistics": ("count", "mean", "min", "max", "std"), "histogram": ("count", "mean", "min", "max", "std"),
+                "dataset": ("count", "mean", "last"), "output": ("value",)}
+
+
+def _data_rep(rs, until, warm, graph):
+    """Per data element of the header's `data`, its values after the warmup, every agent of an
+    agent type's element pooled: see DATA_METRICS. A continuous Statistics is weighted by time
+    over [warm, until], each owner from its first add (or warm) to the end (or its removal): the
+    pooled mean is the total area over the total time; min and max are of the levels held then."""
+    decls = {d["name"]: d for d in graph.get("data", [])}
+    if not decls:
+        return {}
+    vals, last = defaultdict(list), {}
+    count = dict.fromkeys(decls, 0)
+    held = {}  # (name, owner) -> [first, last change, level]: continuous statistics
+    area, area2, span, levels = defaultdict(float), defaultdict(float), defaultdict(float), defaultdict(list)
+    of_owner = defaultdict(list)
+
+    def close(key, t):  # the level held from the last change up to t
+        first, t0, level = held[key]
+        dt = max(t, warm) - max(t0, warm)
+        area[key[0]] += level * dt
+        area2[key[0]] += level * level * dt
+        if t > warm:
+            levels[key[0]].append(level)
+
+    for _, _, t, kind, e, b, *_, data in rs:
+        if kind == "destroy" and e in of_owner:
+            for key in of_owner.pop(e):
+                close(key, t)
+                span[key[0]] += max(t, warm) - max(held.pop(key)[0], warm)
+            continue
+        if kind != "custom" or b is not None or not data or '"data"' not in data:
+            continue
+        d = json.loads(data)
+        name = d.get("data") if isinstance(d, dict) else None
+        if name not in decls:
+            continue
+        v = d["v"]
+        if decls[name]["kind"] == "statistics" and decls[name].get("continuous"):
+            key = (name, d.get("owner"))
+            if key in held:
+                close(key, t)
+                held[key][1:] = [t, v]
+            else:
+                held[key] = [t, t, v]
+                if key[1] is not None:
+                    of_owner[key[1]].append(key)
+            if t >= warm:
+                count[name] += 1
+                levels[name].append(v)
+        elif t >= warm and v is not None:
+            vals[name].append(v)
+            last[name] = v
+    for key, (first, _, _) in held.items():
+        close(key, until)
+        span[key[0]] += until - max(first, warm)
+    out = {}
+    for name, decl in decls.items():
+        metric = lambda m: ("data", name, m)
+        xs = vals[name]
+        if decl["kind"] == "output":
+            out[metric("value")] = _mean(xs)
+        elif decl["kind"] == "dataset":
+            out[metric("count")], out[metric("mean")], out[metric("last")] = len(xs), _mean(xs), last.get(name, NAN)
+        elif decl.get("continuous"):
+            t = span[name]
+            mean = area[name] / t if t else NAN
+            out[metric("count")], out[metric("mean")] = count[name], mean
+            out[metric("min")] = min(levels[name], default=NAN)
+            out[metric("max")] = max(levels[name], default=NAN)
+            out[metric("std")] = math.sqrt(max(0.0, area2[name] / t - mean * mean)) if t else NAN
+        else:
+            out[metric("count")], out[metric("mean")] = len(xs), _mean(xs)
+            out[metric("min")], out[metric("max")] = min(xs, default=NAN), max(xs, default=NAN)
+            out[metric("std")] = statistics.stdev(xs) if len(xs) > 1 else NAN
     return out
 
 

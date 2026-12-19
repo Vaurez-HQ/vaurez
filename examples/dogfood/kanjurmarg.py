@@ -99,9 +99,11 @@ def crossed(main, fob):
 
 
 def minute(main):
-    """Each minute's utilization of each FOB, then a new minute."""
+    """Each minute's utilization of each FOB, into its var and its Histogram Data, then a new minute."""
     main.fob2_util = 100 * main.fob2_minute / CAPACITY["fob2"]
     main.fob3_util = 100 * main.fob3_minute / CAPACITY["fob3"]
+    main.fob2_util_hist.add(main.fob2_util)
+    main.fob3_util_hist.add(main.fob3_util)
     main.fob2_minute = 0
     main.fob3_minute = 0
 
@@ -119,6 +121,8 @@ def make(multiplier=1.0, seed=1001):
     m.function(crossed)
     m.function(minute)
     m.population("passengers", Passenger)
+    m.histogram_data("fob2_util_hist", bins=10)  # each minute's utilization, as the AnyLogic model's Histogram Data
+    m.histogram_data("fob3_util_hist", bins=10)
     for (e, entering), rate in RATES.items():
         m.event(f"{e}_{'in' if entering else 'out'}", lambda main, e=e, entering=entering: main.arrive(e, entering),
                 rate=lambda main, rate=rate: rate * main.multiplier)

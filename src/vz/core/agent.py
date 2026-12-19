@@ -11,6 +11,7 @@ import math
 import numbers
 import types
 
+from vz.core import data as dt
 from vz.core import statechart as sc
 from vz.core.callables import call
 from vz.core.entity import Entity, traced
@@ -256,10 +257,10 @@ _ENGINE = {"id", "block", "created_at", "held", "at", "members", "clone_of", "cl
 
 
 def _declared(cls):
-    params, vars_, events, charts = {}, {}, {}, {}
+    params, vars_, events, charts, data = {}, {}, {}, {}, {}
     for c in reversed(cls.__mro__):
         for n, v in vars(c).items():
-            for group in (params, vars_, events, charts):
+            for group in (params, vars_, events, charts, data):
                 group.pop(n, None)
             if isinstance(v, param):
                 params[n] = v
@@ -269,7 +270,9 @@ def _declared(cls):
                 events[n] = v
             elif isinstance(v, sc.statechart):
                 charts[n] = v
-    return types.SimpleNamespace(params=params, vars=vars_, events=events, charts=charts)
+            elif isinstance(v, dt._Decl):
+                data[n] = v
+    return types.SimpleNamespace(params=params, vars=vars_, events=events, charts=charts, data=data)
 
 
 class Agent(Entity):
@@ -281,7 +284,7 @@ class Agent(Entity):
     def __init_subclass__(cls, **kw):
         super().__init_subclass__(**kw)
         cls._vz = d = _declared(cls)
-        for n in (*d.params, *d.vars, *d.events, *d.charts):
+        for n in (*d.params, *d.vars, *d.events, *d.charts, *d.data):
             if n in _ENGINE or n.startswith("_") or (n in vars(Agent) and n not in ("on_startup", "on_arrival", "on_destroy")):
                 raise TypeError(f"{cls.__name__}.{n}: the engine uses this name on an agent")
 
@@ -487,9 +490,12 @@ class Population:
         if a.at is not None:
             data["at"] = _json(a.at)
         m.record("create", a, None, data=data)
+        a.__dict__["_data"] = elements = {n: d._new(a, m) for n, d in type(a)._vz.data.items()}
         a.__dict__["_events"] = handles = {n: EventHandle(d, a) for n, d in type(a)._vz.events.items()}
         for h in handles.values():
             h._start()
+        for x in elements.values():
+            x._start()
         a.__dict__["_charts"] = charts = {n: sc.Chart(d, a, i) for i, (n, d) in enumerate(type(a)._vz.charts.items())}
         for c in charts.values():
             c._start()
@@ -513,6 +519,8 @@ class Population:
         a._halt()
         for h in a.__dict__["_events"].values():
             h.reset()
+        for x in a.__dict__["_data"].values():
+            x._stop()
         for c in list(_calls(a)):
             c.cancel()
         del self._agents[a]
@@ -585,6 +593,8 @@ class Main:
         d["events"] = types.SimpleNamespace(**{n: EventHandle(e, self) for n, e in model.events.items()})
         d["_charts"] = {n: sc.Chart(c, self, i) for i, (n, c) in enumerate(model.statecharts.items())}
         d.update(d["_charts"])
+        d["_data"] = {n: x._new(self, model) for n, x in model.data.items()}
+        d.update(d["_data"])
 
     def __getattr__(self, name):  # only for what is not in __dict__: the traced vars
         v = self.__dict__["model"].vars.get(name)

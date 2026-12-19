@@ -63,3 +63,11 @@ Lesson for the acceptance: a first run that agrees is not proof. The theory chec
 - Against the engine: none. Agents, rate events, `move_to`, `on_arrival`, removal, Main's vars, and the experiment over `params[multiplier]` did what the spec says.
 - Against my model: the leaving passengers' start (above), fixed.
 - For the tools: `vz run` prints Main's vars but no populations table yet, and the report has no Populations section; both are stage 2.
+
+## Data elements and charts (charts and data stage 1, 2026-12-19)
+
+The AnyLogic model has a Time Plot and a Histogram fed by two Histogram Data elements; the rebuild now has them too (spec `docs/superpowers/specs/2026-12-19-charts-data-design.md`, acceptance item 2). `minute` adds each minute's utilization to `fob2_util_hist` and `fob3_util_hist` (10 bins, range from the data) after setting the vars; the file's `charts` hold a Time Plot of `fob2_util` and `fob3_util` and a Histogram of the two Histogram Data. The replay and report draw them in stage 2.
+
+- Per replication each Histogram Data holds 59 values (minutes 1 to 59, as above), equal one for one to the recorded `fob2_util` and `fob3_util` values, so its mean is theirs (`tests/modelfile/test_kanjurmarg_data.py`).
+- The only new rows are those `custom` rows: with them removed and seq renumbered, both twins' rows and header (without `graph.data`) hash as on `main` at `72b21aa`.
+- `uv run python bench/kanjurmarg.py` on seed 1001 gives the table above line for line: 15 of 15 agree at 99% (58.0 s).

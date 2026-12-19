@@ -1,7 +1,8 @@
 """Bass diffusion as a statechart: each person is Potential or Adopter. Advertising turns a
 potential adopter at rate p; an adopter contacts a random person at rate c, and a potential
 adopter told "buy" adopts with probability f (so q = c f). Time is in days.
-The numbers are the AnyLogic lab model's (N 5000, p 0.1, c 1, f 0.1); EXPECTED and results are in
+The numbers are the AnyLogic lab model's (N 5000, p 0.1, c 1, f 0.1). The Output half_adoption is the
+day the N/2th person adopted. EXPECTED and results are in
 docs/dogfood/bass.md, the acceptance run in bench/bass.py."""
 from vz import Agent, Model, state, statechart, transition
 from vz.space import Space
@@ -24,6 +25,7 @@ class Person(Agent):
 
 def count_adopter(main):
     main.adopters += 1
+    if main.adopters == len(main.people) // 2: main.half_at = main.now  # the half adoption time, for the Output
 
 
 def make(n=5000, p=0.1, c=1.0, f=0.1, seed=1):
@@ -32,10 +34,12 @@ def make(n=5000, p=0.1, c=1.0, f=0.1, seed=1):
     m.param("c", c)  # contacts per adopter per day
     m.param("f", f)  # the chance a contact adopts
     m.var("adopters", 0)
+    m.var("half_at", None, traced=False)
     m.function(count_adopter)
     m.space = Space(width=COLS, height=-(-n // COLS))
     # by index, not drawn: the replication's random numbers all go to adoption, as without a floor
     m.population("people", Person, size=n, init={"at": lambda i: (i % COLS + 0.5, i // COLS + 0.5)})
+    m.output("half_adoption", value=lambda main: main.half_at)  # days until half the people had adopted
     m.run_defaults = {"until": 40, "replications": 30}
     return m
 

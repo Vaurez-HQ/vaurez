@@ -135,6 +135,8 @@
    "body": [
     "self.fob2_util = 100 * self.fob2_minute / CAPACITY['fob2']",
     "self.fob3_util = 100 * self.fob3_minute / CAPACITY['fob3']",
+    "self.fob2_util_hist.add(self.fob2_util)",
+    "self.fob3_util_hist.add(self.fob3_util)",
     "self.fob2_minute = 0",
     "self.fob3_minute = 0"
    ],
@@ -219,6 +221,22 @@
    "agent": "Passenger",
    "size": 0,
    "x": 40,
+   "y": 360
+  }
+ ],
+ "data": [
+  {
+   "name": "fob2_util_hist",
+   "kind": "histogram",
+   "bins": 10,
+   "x": 360,
+   "y": 360
+  },
+  {
+   "name": "fob3_util_hist",
+   "kind": "histogram",
+   "bins": 10,
+   "x": 520,
    "y": 360
   }
  ],
@@ -381,5 +399,63 @@
     "y": 68
    }
   ]
- }
+ },
+ "charts": [
+  {
+   "name": "utilization",
+   "kind": "time_plot",
+   "title": "FOB utilization each minute (%)",
+   "x": 0,
+   "y": 0,
+   "w": 480,
+   "h": 260,
+   "series": [
+    {
+     "title": "FOB 2",
+     "source": [
+      "var",
+      "fob2_util"
+     ],
+     "color": "#1f77b4"
+    },
+    {
+     "title": "FOB 3",
+     "source": [
+      "var",
+      "fob3_util"
+     ],
+     "color": "#ff7f0e"
+    }
+   ],
+   "legend": true
+  },
+  {
+   "name": "utilization_histogram",
+   "kind": "histogram",
+   "title": "Minute utilization (%)",
+   "x": 500,
+   "y": 0,
+   "w": 480,
+   "h": 260,
+   "series": [
+    {
+     "title": "FOB 2",
+     "source": [
+      "data",
+      "fob2_util_hist"
+     ],
+     "color": "#1f77b4"
+    },
+    {
+     "title": "FOB 3",
+     "source": [
+      "data",
+      "fob3_util_hist"
+     ],
+     "color": "#ff7f0e"
+    }
+   ],
+   "legend": true
+  }
+ ]
 }
