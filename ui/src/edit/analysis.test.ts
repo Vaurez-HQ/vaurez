@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { addPlot, addSeries, CHART_KINDS, movePlots, moveSeries, plotKey, parsePlotKey, plots, removePlots, removeSeries, renamePlot, resizePlot, setPlot, setSeries, sources } from './analysis'
+import { addPlot, addSeries, CHART_KINDS, nextSpot, movePlots, moveSeries, plotKey, parsePlotKey, plots, removePlots, removeSeries, renamePlot, resizePlot, setPlot, setSeries, sources } from './analysis'
 
 const doc = {
   vz_model: 1,
@@ -63,4 +63,10 @@ test('charts stand below everything else on Main\'s canvas, from the left of it'
   const d = { vz_model: 1, blocks: [{ id: 'a', type: 'Sink', x: 40, y: 100 }], params: [{ name: 'k', default: 1, x: -20, y: 300 }] }
   expect(chartOrigin(d)).toEqual({ x: -20, y: 440 })
   expect(chartOrigin({ ...d, charts: [{ name: 'c', kind: 'bar', series: [], x: 0, y: 9999 }] })).toEqual({ x: -20, y: 440 }) // charts do not move it
+})
+
+test('a chart clicked in takes the next free Dashboard spot, two to a row', () => {
+  expect(nextSpot({ vz_model: 1 })).toEqual({ x: 0, y: 0 })
+  const d = addPlot(addPlot({ vz_model: 1 }, 'bar', 0, 0).doc, 'pie', 500, 0).doc
+  expect(nextSpot(d)).toEqual({ x: 0, y: 280 })
 })

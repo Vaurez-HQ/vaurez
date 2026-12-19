@@ -7,7 +7,7 @@ import { pictureUrl, cancelRun, checkModel, deleteExperiment, getRun, getStamp, 
 import { Experiment } from './Experiment'
 import { MODES, newRecipe, type Mode } from './experiments'
 import { Canvas, FLOOR, type Previews } from './Canvas'
-import { addPlot, CHART_KINDS, duplicatePlot, movePlots, parsePlotKey, plotKey, plotTaken, removePlots, renamePlot, resizePlot } from './analysis'
+import { addPlot, CHART_KINDS, nextSpot, duplicatePlot, movePlots, parsePlotKey, plotKey, plotTaken, removePlots, renamePlot, resizePlot } from './analysis'
 import { getMeta, getSeries } from '../api'
 import { chartData } from '../dashboard.ts'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History, type Problem } from './doc'
@@ -494,6 +494,10 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (chart && states(chart).length) { // a click puts a state clear of the others, under the lowest: only a drop puts one inside another
       const bs = states(chart).map(stateBox)
       return add(type, Math.min(...bs.map((b) => b.x)), Math.max(...bs.map((b) => b.y + b.h)) + 80)
+    }
+    if (type in CHART_KINDS && owner === null) { // a chart clicked in takes the next free spot on the Dashboard
+      const o = chartOrigin(doc), p = nextSpot(doc)
+      return add(type, o.x + p.x, o.y + p.y)
     }
     if (type in ELEMENT_OF) { // elements go in rows of six round the middle of the view, so clicks do not stack
       const n = (owner === null ? MAIN_LISTS : AGENT_LISTS).reduce((sum, l) => sum + list(doc, owner, l).length, 0)

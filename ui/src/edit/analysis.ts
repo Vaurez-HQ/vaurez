@@ -70,6 +70,16 @@ export function addPlot(doc: Doc, kind: string, x: number, y: number): { doc: Do
   return { doc: withPlots(doc, [...plots(doc), { name, kind, x: round(x), y: round(y), w: 480, h: 260, series: first ? [{ source: first.source }] : [] }]), name }
 }
 
+// The next free spot on the Dashboard for a chart added by a click: two to a row, 480 by 260, 20
+// apart, the first spot no chart already stands at.
+export function nextSpot(doc: Doc): { x: number; y: number } {
+  const at = new Set(plots(doc).map((c) => `${c.x},${c.y}`))
+  for (let i = 0; ; i++) {
+    const p = { x: (i % 2) * 500, y: Math.floor(i / 2) * 280 }
+    if (!at.has(`${p.x},${p.y}`)) return p
+  }
+}
+
 // One key; undefined removes it, so it takes its default.
 export const setPlot = (doc: Doc, name: string, key: string, value: unknown): Doc => edit(doc, name, (c) => {
   if (value !== undefined) return { ...c, [key]: value }
