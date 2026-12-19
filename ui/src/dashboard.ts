@@ -146,3 +146,32 @@ export function liveValue(src: Source, graph: any, st: State): number | null {
   if (decl?.kind === 'dataset' || decl?.kind === 'output' || decl?.continuous) return d.v
   return d.sum / d.n
 }
+
+export const PALETTE = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f']
+
+// Where a chart stands on the Dashboard: its own x, y, w, h, or for one with none, the next spot in
+// rows of two 480 by 260 below the placed ones.
+export function boxes(charts: ChartDecl[]): { x: number; y: number; w: number; h: number }[] {
+  const placed = charts.filter((c) => c.x !== undefined && c.y !== undefined)
+  const below = placed.reduce((m, c) => Math.max(m, c.y! + (c.h ?? 260)), 0) + (placed.length ? 20 : 0)
+  let k = 0
+  return charts.map((c) => {
+    if (c.x !== undefined && c.y !== undefined) return { x: c.x, y: c.y, w: c.w ?? 480, h: c.h ?? 260 }
+    const i = k++
+    return { x: (i % 2) * 500, y: below + Math.floor(i / 2) * 280, w: c.w ?? 480, h: c.h ?? 260 }
+  })
+}
+
+// A drawing at the playhead: the time kinds reach the playhead with the state's values (between
+// grid points), and bar, stack, and pie show the state's values.
+export function live(d: Drawn, c: ChartDecl, graph: any, st: State | null, t: number): Drawn {
+  if (!st) return d
+  const now = c.series.map((x) => liveValue(x.source, graph, st))
+  if (d.values) return { ...d, values: now.map((v, i) => v ?? d.values![i]) }
+  if (d.t && d.y && (!d.t.length || d.t[d.t.length - 1] < t)) {
+    // a Data Set series keeps its grid value: its last point may be later than the grid but not at t
+    const at = c.series.map((x, i) => (x.source[0] === 'data' ? d.y![i][d.y![i].length - 1] ?? null : now[i]))
+    return { ...d, t: [...d.t, t], y: d.y.map((col, i) => [...col, at[i]]) }
+  }
+  return d
+}

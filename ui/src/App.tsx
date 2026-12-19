@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMeta, getState, RowStream } from './api'
 import { Charts } from './Charts.tsx'
 import { Controls } from './Controls'
+import { Dashboard } from './Dashboard.tsx'
 import { Dots } from './Dots'
 import { EntityPanel } from './EntityPanel'
 import { Floor, type ViewApi } from './floor/Floor'
@@ -23,7 +24,7 @@ export default function App({ at, trustKey, onSelect, picture }: { at?: Record<s
   const [rep, setRep] = useState(0)
   const [lay, setLay] = useState<Layout | null>(null)
   const [eid, setEid] = useState<number | null>(null)
-  const [flow, setFlow] = useState(false) // a run with a space opens on its floor
+  const [pick, setPick] = useState<'floor' | 'flow' | 'dash' | null>(null) // null: the first view there is
   const [trusted, setTrusted] = useState(false)
   const player = useRef<Player | null>(null)
   const [, setVer] = useState(0) // one bump per frame
@@ -110,8 +111,12 @@ export default function App({ at, trustKey, onSelect, picture }: { at?: Record<s
 
   if (loadErr) return <div className="err">{loadErr}</div>
   if (!meta) return <div className="loading">Loading the run</div>
-  // A model of agents and no blocks has no flowchart: it opens on the floor, with no Flow switch.
+  // A model of agents and no blocks has no flowchart: it opens on the floor, with no Flow view. A
+  // model with charts has a Dashboard too. A run with a space opens on its floor.
   const agentsOnly = !meta.graph.blocks.length && (meta.graph.populations?.length ?? 0) > 0
+  const views = ([['floor', 'Floor', !!meta.graph.space || agentsOnly], ['flow', 'Flow', !agentsOnly],
+    ['dash', 'Dashboard', ((meta.graph as any).charts?.length ?? 0) > 0]] as const).filter((v) => v[2])
+  const shown = views.some((v) => v[0] === pick) ? pick! : views[0][0]
   return (
     <div className="app">
       <Controls
@@ -121,19 +126,19 @@ export default function App({ at, trustKey, onSelect, picture }: { at?: Record<s
       {p?.error && <div className="err">{p.error.message}<button onClick={retry}>Retry</button></div>}
       <div className="main">
         <div className="chart">
-          {meta.graph.space && !agentsOnly && (
+          {views.length > 1 && (
             <div className="tabs view-switch">
-              <button className={flow ? '' : 'on'} onClick={() => setFlow(false)}>Floor</button>
-              <button className={flow ? 'on' : ''} onClick={() => setFlow(true)}>Flow</button>
+              {views.map(([k, label]) => <button key={k} className={shown === k ? 'on' : ''} onClick={() => setPick(k)}>{label}</button>)}
             </div>
           )}
-          {view.state && meta.graph.space && (!flow || agentsOnly) && <Floor graph={meta.graph} state={view.state} t={view.t} rep={rep} end={meta.end} trusted={trusted} api={api} picture={picture} onClickEntity={onEntity} />}
-          {view.state && !meta.graph.space && agentsOnly && <div className="empty">This model's agents have no space to stand in.</div>}
-          {view.state && (!meta.graph.space || flow) && !agentsOnly && (
+          {view.state && shown === 'floor' && meta.graph.space && <Floor graph={meta.graph} state={view.state} t={view.t} rep={rep} end={meta.end} trusted={trusted} api={api} picture={picture} onClickEntity={onEntity} />}
+          {view.state && shown === 'floor' && !meta.graph.space && <div className="empty">This model's agents have no space to stand in.</div>}
+          {view.state && shown === 'flow' && (
             <Flowchart graph={meta.graph} at={at} state={view.state} onReady={setLay}>
               {lay && <Dots positions={lay} state={view.state} glides={view.glides} onClickEntity={onEntity} />}
             </Flowchart>
           )}
+          {shown === 'dash' && <Dashboard graph={meta.graph} rep={rep} end={meta.end} t={view.t} state={view.state} />}
         </div>
         <div className="side">
           <Charts rep={rep} end={meta.end} t={view.t} state={view.state} graph={meta.graph} />

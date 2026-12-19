@@ -445,3 +445,9 @@ input.bad { border-color: var(--danger); }
 .exp-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .exp-chart { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--bg, #fff); min-width: 0; }
 .exp-chart h4 { margin: 0 0 4px; font-size: 12.5px; }
+
+/* The Dashboard: the model's charts where the modeller put them (charts and data, stage 2). */
+.dashboard { position: absolute; inset: 0; overflow: auto; background: var(--canvas, #f6f7f9); }
+.dash-sheet { position: relative; margin: 56px 12px 12px; }
+.dash-chart { position: absolute; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg, 8px); box-shadow: var(--shadow-1); padding: 6px 8px; box-sizing: border-box; overflow: hidden; }
+.dash-chart h4 { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 0 0 4px; height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
