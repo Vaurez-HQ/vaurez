@@ -18,6 +18,9 @@ export interface State {
   // only when the header lists statecharts: population -> chart -> leaf -> count, and agent -> chart -> its leaf
   charts?: Record<string, Record<string, Record<string, number>>>
   chart_of?: Record<string, Record<string, string>>
+  // only when the header lists data elements: per element, pooled over owners, the values added so
+  // far, their sum, and the last x and v
+  data?: Record<string, { n: number; sum: number; x: number | null; v: number | null }>
 }
 // A location in a move row: a place id, a point along a path, or a point off every path.
 export type Loc = string | { path: string; at: number } | { x: number; y: number }
@@ -63,6 +66,7 @@ export function newState(meta: any): State {
     }
     s.chart_of = {}
   }
+  if (g.data?.length) s.data = Object.fromEntries(g.data.map((d: any) => [d.name, { n: 0, sum: 0, x: null, v: null }]))
   return s
 }
 
@@ -262,6 +266,18 @@ export function applyRow(s: State, r: Row): void {
     case 'attr':
       if (s.charts) chartRow(s, r)
       break
+    case 'custom': {
+      const d = b === null && s.data && data && typeof data.data === 'string' ? s.data[data.data] : undefined
+      if (d) {
+        d.x = data!.x ?? null
+        d.v = data!.v
+        if (data!.v !== null) { // an Output of null adds no value
+          d.n += 1
+          d.sum += data!.v
+        }
+      }
+      break
+    }
   }
   if (s.floor) floorRow(s.floor, r)
   s.t = t

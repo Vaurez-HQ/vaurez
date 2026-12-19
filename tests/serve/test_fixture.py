@@ -89,6 +89,28 @@ def _charts():
     return m.run(until=30).trace
 
 
+def _data():
+    """Data elements of every kind, on Main and on agents that come and go; an Output of None."""
+    from vz import Agent, output, statistics
+
+    class Bot(Agent):
+        s = statistics(continuous=True)
+        o = output(value=lambda self: None if self.id % 2 else self.now - self.created_at)
+
+        def on_startup(self):
+            self.s.add(self.rng.random())
+            self.after(self.rng.expovariate(0.5), lambda: self in self.main.bots and self.main.bots.remove(self))
+
+    m = Model(seed=4)
+    m.dataset("d", value=lambda main: len(main.bots), every=0.5)
+    m.dataset("pts", keep=3)
+    m.histogram_data("h", bins=4)
+    m.output("left", value=lambda main: len(main.bots))
+    m.population("bots", Bot, size=2)
+    m.event("arrive", lambda main: (main.bots.add(), main.h.add(main.rng.random()), main.pts.add(main.now, 1.0)), rate=1.5)
+    return m.run(until=12).trace
+
+
 def _build(table, n, every):
     idx = Index(table, 0)
     rows, s, states = idx.rows[:n], new_state(idx.meta), []
@@ -113,6 +135,7 @@ def test_fixtures_match_apply(assembly, clinic):
         "kanjurmarg": (load_model("examples/dogfood/kanjurmarg.py").run(until=2, replications=1).trace, 1200, 400),
         "agents": (_agents(), 600, 200),
         "charts": (_charts(), 180, 60),
+        "data": (_data(), 136, 34),  # every row, the Outputs at the end included
     }
     seen = set()
     for name, (table, n, every) in cases.items():
