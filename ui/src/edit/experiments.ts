@@ -150,7 +150,7 @@ export function parseList(text: string): Scalar[] {
   })
 }
 
-export const metricName = (scope: string, id: string, metric: string) => `${id ? `${id}_` : ''}${metric}`.replace(/[^A-Za-z0-9_]/g, '_')
+export const metricName = (_scope: string, id: string, metric: string) => `${id ? `${id}_` : ''}${metric}`.replace(/[^A-Za-z0-9_]/g, '_')
 export function addMetric(r: Recipe, scope: string, id: string, metric: string, name = metricName(scope, id, metric)): { recipe: Recipe; name: string } {
   const n = unique(name, Object.keys(r.metrics))
   return { recipe: put(r, 'metrics', { ...r.metrics, [n]: [scope, scope === 'system' ? '' : id, metric] }), name: n }

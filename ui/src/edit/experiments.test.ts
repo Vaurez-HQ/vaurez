@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import kanjurmarg from '../../../examples/dogfood/kanjurmarg_scenarios.vzexp.json'
+import sensitivity from '../../../examples/dogfood/hospital_floor_sensitivity.vzexp.json'
+import monteCarlo from '../../../examples/dogfood/hospital_floor_monte_carlo.vzexp.json'
+import sampled from '../../../examples/dogfood/hospital_floor_monte_carlo_sampled.vzexp.json'
 import {
   addInput, addMetric, bindingLabel, caseCount, choiceFor, metricName, newRecipe, parseList, rangeList, removeInput,
   removeMetric, renameInput, renameMetric, setDraws, setMode, setSampler, setSetting, setValues, type Choice, type Recipe,
 } from './experiments'
 
-const dog = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, '../../../examples/dogfood', name), 'utf8'))
+const FILES: Record<string, unknown> = {
+  'kanjurmarg_scenarios.vzexp.json': kanjurmarg, 'hospital_floor_sensitivity.vzexp.json': sensitivity,
+  'hospital_floor_monte_carlo.vzexp.json': monteCarlo, 'hospital_floor_monte_carlo_sampled.vzexp.json': sampled,
+}
+const dog = (name: string) => JSON.parse(JSON.stringify(FILES[name])) as Recipe
 const multiplier: Choice = { name: 'multiplier', binding: { kind: 'param', id: 'multiplier' }, value: 1.0, field: 'param' }
 const night: Choice = { name: 'doctors_schedule_0_1', binding: { kind: 'pool', id: 'doctors', path: ['schedule', 0, 1] }, value: 3, field: 'schedule' }
 const beds: Choice = { name: 'beds_capacity', binding: { kind: 'pool', id: 'beds', path: ['capacity'] }, value: 8, field: 'number' }
