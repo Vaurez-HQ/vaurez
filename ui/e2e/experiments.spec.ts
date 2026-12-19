@@ -1,6 +1,6 @@
 // Experiments in the editor (Phase 9, stage 2): the Model tree's Experiments group, the experiment
 // page, a run with progress and cancel, and its results, against the files `vz experiment` runs.
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -123,4 +123,29 @@ test('a wrong recipe shows its problem in the bottom dock', async ({ page }) => 
   await openModel(page, 'mm1.vz.json')
   await openExp(page, 'wrong')
   await expect(page.locator('.problem-line[data-experiment="wrong"]')).toContainText('grid.servers must be a non-empty list of values')
+  await page.getByRole('button', { name: 'Run experiment' }).click()
+  await expect(page.locator('[data-refused]')).toHaveText('Run refused: grid.servers: must be a non-empty list of values')
+  expect(existsSync(join(dir, 'wrong.vzexp'))).toBe(false)
+})
+
+test('Cancel stops a run within a few seconds and keeps the last result', async ({ page }) => {
+  const quick = { vz_experiment: 1, model: 'mm1.vz.json', mode: 'variation', until: 200, seed: 3, replications: 2,
+    inputs: { servers: { kind: 'block', id: 'server', path: ['capacity'] } }, metrics: { done: ['system', '', 'destroyed'] }, grid: { servers: [1, 2] } }
+  writeFileSync(join(dir, 'cancel_me.vzexp.json'), JSON.stringify(quick))
+  await openModel(page, 'mm1.vz.json')
+  await openExp(page, 'cancel_me')
+  const exp = page.getByLabel('Experiment cancel_me')
+  await page.getByRole('button', { name: 'Run experiment' }).click()
+  await expect(exp.locator('[data-run="done"]')).toBeVisible({ timeout: 60_000 })
+  const before = readFileSync(join(dir, 'cancel_me.vzexp/results.json'))
+  await exp.getByLabel('until').fill('500000')
+  await exp.getByLabel('replications').fill('50')
+  await page.getByRole('button', { name: 'Run experiment' }).click()
+  await expect(exp.locator('[data-run="running"]')).toHaveText(/^case [12] of 2, replication \d+ of 50$/, { timeout: 60_000 })
+  const t = Date.now()
+  await exp.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(exp.locator('[data-run="cancelled"]')).toBeVisible({ timeout: 5_000 })
+  expect(Date.now() - t).toBeLessThan(5_000)
+  expect(readFileSync(join(dir, 'cancel_me.vzexp/results.json')).equals(before)).toBe(true)
+  await expect.poll(() => readdirSync(dir).filter((f) => f.startsWith('.vz-experiment-')), { timeout: 10_000 }).toEqual([])
 })

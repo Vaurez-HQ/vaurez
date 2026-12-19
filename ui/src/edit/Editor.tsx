@@ -384,13 +384,17 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const problemCount = check.problems.filter((p) => !p.warning).length // warnings are listed, but do not stop a run
   const shownExpProblems = exp !== null ? expProblems : [] // the open experiment's recipe: listed, not counted against Run
 
-  const go = () => {
-    // Running a model runs its Python. Asked once per file in this tab.
-    const trusted = `vz-trust:${opened.path}`
-    if (hasCode(doc) && sessionStorage.getItem(trusted) !== 'yes') {
-      if (!confirm('This model holds Python code. Running the model runs that code on this computer.\n\nRun it?')) return
-      sessionStorage.setItem(trusted, 'yes')
+  // Running a model runs its Python, and so does an experiment of it. Asked once per file in this tab.
+  const trusted = () => {
+    const key = `vz-trust:${opened.path}`
+    if (hasCode(doc) && sessionStorage.getItem(key) !== 'yes') {
+      if (!confirm('This model holds Python code. Running the model runs that code on this computer.\n\nRun it?')) return false
+      sessionStorage.setItem(key, 'yes')
     }
+    return true
+  }
+  const go = () => {
+    if (!trusted()) return
     startRun(doc, opened.file).then((status) => { started.current = doc; setRun(status) }, (e: Error) => setNotice({ text: `Could not run: ${e.message}` }))
   }
   const failed = run.state === 'failed' && hidden !== run.id
@@ -766,7 +770,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             {floor && <span className="crumb">Main / Floor<button onClick={() => setFloor(false)}>Back to the canvas</button></span>}
           </div>
           <div className="chart" ref={canvas}>
-            {exp !== null ? <Experiment key={exp} file={opened.file} name={exp} onProblems={setExpProblems} onMode={refreshExps} /> : floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
+            {exp !== null ? <Experiment key={exp} file={opened.file} name={exp} onProblems={setExpProblems} onMode={refreshExps} trusted={trusted} onRan={refreshExps} /> : floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
               key={owner ?? ''} doc={doc} check={check} owner={owner} onOpenFloor={() => openFloor()} picked={picked} onPick={pick} onAdd={add}
               onMove={moveOnCanvas}
               onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}

@@ -4,7 +4,7 @@ import sensitivity from '../../../examples/dogfood/hospital_floor_sensitivity.vz
 import monteCarlo from '../../../examples/dogfood/hospital_floor_monte_carlo.vzexp.json'
 import sampled from '../../../examples/dogfood/hospital_floor_monte_carlo_sampled.vzexp.json'
 import {
-  addInput, addMetric, bindingLabel, caseCount, choiceFor, metricName, newRecipe, parseList, rangeList, removeInput,
+  addInput, addMetric, bindingLabel, progress, caseCount, choiceFor, metricName, newRecipe, parseList, rangeList, removeInput,
   removeMetric, renameInput, renameMetric, setDraws, setMode, setSampler, setSetting, setValues, type Choice, type Recipe,
 } from './experiments'
 
@@ -147,5 +147,13 @@ describe('bindings', () => {
     expect(bindingLabel({ kind: 'space', path: ['speed'] })).toBe('space speed')
     expect(choiceFor([multiplier, night], { path: ['schedule', 0, 1], id: 'doctors', kind: 'pool' })).toBe(night)
     expect(choiceFor([multiplier], { kind: 'block', id: 'x', path: ['y'] })).toBeUndefined()
+  })
+})
+
+describe('progress', () => {
+  it('says which case and replication', () => {
+    expect(progress({})).toBe('starting')
+    expect(progress({ cases: 5, reps: 30, done: 2, case: 2, rep: 11 } as never)).toBe('case 3 of 5, replication 12 of 30')
+    expect(progress({ cases: 5, reps: 30 })).toBe('case 1 of 5, replication 1 of 30')
   })
 })

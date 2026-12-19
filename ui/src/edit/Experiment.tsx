@@ -2,10 +2,10 @@
 // edit is a pure function on the recipe (experiments.ts) and is saved a moment after the last one;
 // the server writes nothing when the recipe is as the file holds it.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { getChoices, openExperiment, saveExperiment, type OpenedExp } from './api'
+import { cancelExperiment, getChoices, getExperimentRun, openExperiment, saveExperiment, startExperiment, type ExpStatus, type OpenedExp } from './api'
 import type { Problem } from './doc'
 import {
-  addInput, addMetric, bindingLabel, caseCount, choiceFor, MODES, parseList, rangeList, removeInput, removeMetric,
+  addInput, addMetric, bindingLabel, progress, caseCount, choiceFor, MODES, parseList, rangeList, removeInput, removeMetric,
   renameInput, renameMetric, setDraws, setMode, setSampler, setSetting, setValues,
   type Choice, type Choices, type Mode, type Recipe, type Sampler, type Scalar,
 } from './experiments'
@@ -15,6 +15,8 @@ interface Props {
   name: string
   onProblems: (problems: Problem[]) => void // the recipe's, for the bottom dock
   onMode: () => void // the mode changed: the tree's glyph follows
+  trusted: () => boolean // the model's code may run (asked once per file, as Run asks)
+  onRan: () => void // a run kept a result: the tree knows
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -53,13 +55,17 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <details className="section" open><summary>{title}</summary>{children}</details>
 }
 
-export function Experiment({ file, name, onProblems, onMode }: Props) {
+export function Experiment({ file, name, onProblems, onMode, trusted, onRan }: Props) {
   const [opened, setOpened] = useState<OpenedExp | null>(null)
   const [recipe, setRecipe] = useState<Recipe | null>(null)
   const [choices, setChoices] = useState<Choices | null>(null)
   const [cases, setCases] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState<'saved' | 'saving' | string>('saved')
+  const [run, setRun] = useState<ExpStatus | null>(null) // the server's experiment run, while it is this page's concern
+  const [refused, setRefused] = useState<string | null>(null)
+  const [kept, setKept] = useState(0) // bumped when a run keeps a new result
+  const mine = useRef(-1) // the id of the run this page started
   const onProblemsRef = useRef(onProblems)
   onProblemsRef.current = onProblems
 
@@ -69,6 +75,20 @@ export function Experiment({ file, name, onProblems, onMode }: Props) {
     getChoices(file).then(setChoices, (e: Error) => setError(`the model's choices: ${e.message}`))
   }, [file, name])
   useEffect(() => () => onProblemsRef.current([]), [])
+  // A run of this experiment may be going from before the page opened.
+  useEffect(() => {
+    getExperimentRun().then((s) => { if (s.state === 'running' && s.file === file && s.name === name) { mine.current = s.id; setRun(s) } }, () => {})
+  }, [file, name])
+  // While it runs, ask how it goes a few times a second; each answer sets up the next ask.
+  useEffect(() => {
+    if (run?.state !== 'running') return
+    const t = setTimeout(() => getExperimentRun().then((s) => {
+      if (s.id !== mine.current) return setRun(null)
+      setRun(s)
+      if (s.state === 'done') { setKept((k) => k + 1); onRan() }
+    }, (e: Error) => setRun({ ...run, state: 'failed', error: `lost the server: ${e.message}` })), 250)
+    return () => clearTimeout(t)
+  }, [run, onRan])
 
   // Saves go one at a time, the newest recipe each time, a moment after the last edit.
   const queue = useRef<Promise<unknown>>(Promise.resolve())
@@ -95,6 +115,14 @@ export function Experiment({ file, name, onProblems, onMode }: Props) {
     return () => clearTimeout(t)
   }, [recipe, opened, save])
 
+  const go = async () => {
+    setRefused(null)
+    if (!trusted()) return
+    await save() // the run reads the file: what is on the screen goes in it first
+    startExperiment(file, name).then((s) => { mine.current = s.id; setRun(s) }, (e: Error) => setRefused(e.message))
+  }
+  const cancel = () => cancelExperiment().then(setRun, () => {})
+
   if (error) return <div className="exp-page"><div className="err">{error}</div></div>
   if (!opened) return <div className="exp-page loading">Loading the experiment</div>
   if (!recipe) {
@@ -113,11 +141,24 @@ export function Experiment({ file, name, onProblems, onMode }: Props) {
   }
 
   return (
-    <div className="exp-page" aria-label={`Experiment ${name}`}>
+    <div className="exp-page" aria-label={`Experiment ${name}`} data-kept={kept}>
       <div className="exp-head">
         <h2>{name}<span className="muted"> {MODES[recipe.mode] ?? recipe.mode}</span></h2>
         <span className={`state small ${saving === 'saved' ? 'muted' : saving.startsWith('not') ? 'bad' : 'dirty'}`} data-save={saving}>{saving}</span>
+        <span className="grow" />
+        {run?.state === 'running'
+          ? <><span className="running" data-run="running">{progress(run)}</span><button onClick={cancel}>Cancel</button></>
+          : <button className="run" onClick={() => void go()}>Run experiment</button>}
       </div>
+      {refused && <div className="err" role="alert" data-refused>Run refused: {refused}</div>}
+      {run && run.state !== 'running' && (
+        <div className={run.state === 'failed' ? 'err' : 'note'} data-run={run.state}>
+          {run.state === 'done' ? `The experiment finished in ${Math.round(run.elapsed ?? 0)} s.`
+            : run.state === 'cancelled' ? 'The experiment was cancelled; the last kept result stays.'
+            : `The experiment failed: ${run.error}`}
+          <button onClick={() => setRun(null)}>Dismiss</button>
+        </div>
+      )}
 
       <Section title="General">
         <div className="exp-grid">

@@ -168,3 +168,9 @@ const canon = (v: unknown): string => (v && typeof v === 'object' && !Array.isAr
   ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(',')}}`
   : Array.isArray(v) ? `[${v.map(canon).join(',')}]` : JSON.stringify(v))
 export const choiceFor = (choices: Choice[], b: Binding) => choices.find((c) => canon(c.binding) === canon(b))
+
+// How a run is going, in words: "case 3 of 5, replication 12 of 30".
+export function progress(s: { cases?: number; case?: number; rep?: number; reps?: number }): string {
+  if (s.cases === undefined) return 'starting'
+  return `case ${(s.case ?? 0) + 1} of ${s.cases}, replication ${(s.rep ?? 0) + 1} of ${s.reps}`
+}
