@@ -15,6 +15,9 @@ export interface State {
   gates: Record<string, boolean>
   floor?: Floor
   agents?: Record<string, string> // agent -> its population; only when the header lists populations
+  // only when the header lists statecharts: population -> chart -> leaf -> count, and agent -> chart -> its leaf
+  charts?: Record<string, Record<string, Record<string, number>>>
+  chart_of?: Record<string, Record<string, string>>
 }
 // A location in a move row: a place id, a point along a path, or a point off every path.
 export type Loc = string | { path: string; at: number } | { x: number; y: number }
@@ -50,7 +53,47 @@ export function newState(meta: any): State {
     s.agents = {}
     if (s.floor) s.floor.pos = {}
   }
+  if (g.statecharts) {
+    s.charts = {}
+    for (const p of g.populations ?? []) {
+      const cs = g.statecharts[p.agent]
+      if (!cs) continue
+      s.charts[p.name] = {}
+      for (const [c, leaves] of Object.entries(cs as Record<string, string[]>)) s.charts[p.name][c] = Object.fromEntries(leaves.map((l) => [l, 0]))
+    }
+    s.chart_of = {}
+  }
   return s
+}
+
+// Statecharts: the count of each population's agents in each leaf state, and each agent's leaf.
+function chartRow(s: State, r: Row): void {
+  const [, , kind, e, b, , , , data] = r
+  if (b !== null) return
+  const k = String(e)
+  const of = s.chart_of!
+  if (kind === 'create') {
+    const counts = s.charts![data!.population]
+    if (!counts) return
+    const held: Record<string, string> = {}
+    for (const c in counts) {
+      held[c] = data!.attrs[c]
+      counts[c][held[c]] += 1
+    }
+    of[k] = held
+  } else if (kind === 'attr' && k in of) {
+    const counts = s.charts![s.agents![k]]
+    for (const [c, leaf] of Object.entries(data!)) {
+      if (!(c in of[k])) continue
+      counts[c][of[k][c]] -= 1
+      counts[c][leaf as string] += 1
+      of[k][c] = leaf as string
+    }
+  } else if (kind === 'destroy' && k in of) {
+    const counts = s.charts![s.agents![k]]
+    for (const [c, leaf] of Object.entries(of[k])) counts[c][leaf] -= 1
+    delete of[k]
+  }
 }
 
 function leave(f: Floor, k: string): void {
@@ -161,7 +204,10 @@ export function applyRow(s: State, r: Row): void {
   switch (kind) {
     case 'create':
       if (b !== null) s.where[k] = b
-      else s.agents![k] = data!.population // an agent: in a population, not in a block
+      else {
+        s.agents![k] = data!.population // an agent: in a population, not in a block
+        if (s.charts) chartRow(s, r)
+      }
       break
     case 'enter':
       s.where[k] = b
@@ -179,6 +225,7 @@ export function applyRow(s: State, r: Row): void {
     case 'destroy':
     case 'drop':
       delete s.where[k]
+      if (b === null && s.charts) chartRow(s, r) // before the agent leaves `agents`: its population is read there
       if (b === null && s.agents) delete s.agents[k]
       if (b !== null) s.out[b] = (s.out[b] ?? 0) + 1
       delete s.blocked[k]
@@ -211,6 +258,9 @@ export function applyRow(s: State, r: Row): void {
       break
     case 'gate':
       s.gates[b!] = data!.open
+      break
+    case 'attr':
+      if (s.charts) chartRow(s, r)
       break
   }
   if (s.floor) floorRow(s.floor, r)

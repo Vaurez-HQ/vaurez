@@ -30,7 +30,37 @@ def new_state(meta: dict) -> dict:
         s["agents"] = {}  # agent -> its population
         if "floor" in s:
             s["floor"]["pos"] = {}  # agent -> where it stands when that is not a place: a point, or along a path
+    charts = g.get("statecharts")
+    if charts:  # only then, so a trace with no statechart replays as it always did
+        s["charts"] = {p["name"]: {c: {leaf: 0 for leaf in leaves} for c, leaves in charts[p["agent"]].items()}
+                       for p in g.get("populations", []) if p["agent"] in charts}  # population -> chart -> leaf -> count
+        s["chart_of"] = {}  # agent -> chart -> its leaf
     return s
+
+
+def _charts(state: dict, row: Row) -> None:
+    """Statecharts: the count of each population's agents in each leaf state, and each agent's leaf."""
+    _, _, kind, e, b, _, _, _, data = row
+    if b is not None:
+        return
+    k, of = str(e), state["chart_of"]
+    if kind == "create":
+        counts = state["charts"].get(data["population"])
+        if counts is not None:
+            of[k] = held = {c: data["attrs"][c] for c in counts}
+            for c, leaf in held.items():
+                counts[c][leaf] += 1
+    elif kind == "attr" and k in of:
+        counts = state["charts"][state["agents"][k]]
+        for c, leaf in data.items():
+            if c in of[k]:
+                counts[c][of[k][c]] -= 1
+                counts[c][leaf] += 1
+                of[k][c] = leaf
+    elif kind == "destroy" and k in of:
+        counts = state["charts"][state["agents"][k]]
+        for c, leaf in of.pop(k).items():
+            counts[c][leaf] -= 1
 
 
 def _leave(f: dict, k: str) -> None:
@@ -136,6 +166,8 @@ def apply(state: dict, row: Row) -> None:
         where[k] = b
     elif kind == "create":  # an agent: in a population, not in a block
         state["agents"][k] = data["population"]
+        if "charts" in state:
+            _charts(state, row)
     elif kind == "exit":
         where[k] = None
         state["blocked"].pop(k, None)
@@ -145,6 +177,8 @@ def apply(state: dict, row: Row) -> None:
         where[k] = b
     elif kind in ("destroy", "drop"):
         where.pop(k, None)
+        if b is None and "charts" in state:
+            _charts(state, row)  # before the agent leaves `agents`: its population is read there
         if b is None and "agents" in state:
             state["agents"].pop(k, None)
         if b is not None:  # cumulative per block, the "out" series of /api/series
@@ -168,6 +202,8 @@ def apply(state: dict, row: Row) -> None:
         state["vars"][data["name"]] = data["value"]
     elif kind == "gate":
         state["gates"][b] = data["open"]
+    elif kind == "attr" and "charts" in state:
+        _charts(state, row)
     if "floor" in state:
         _floor(state["floor"], row)
     state["t"], state["seq"] = t, seq

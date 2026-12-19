@@ -1,0 +1,45 @@
+"""The replay state of statecharts: per population and chart, the count in each leaf state, and
+each agent's leaf (statecharts, stage 2)."""
+import copy
+import json
+
+from vz import Agent, Model, final, state, statechart, transition
+from vz.serve.state import Index, apply, new_state
+
+
+class Cell(Agent):
+    sc = statechart(initial="A", states=[state("A"), state("B", initial="B1"), state("B1", parent="B"),
+                                         final("Gone", on_enter=lambda self: self.population.remove(self))],
+                    transitions=[transition("A", "B", timeout=1.0), transition("B", "Gone", timeout=2.0)])
+
+
+def table():
+    m = Model()
+    m.population("cells", Cell, size=2)
+    m.event("more", lambda main: main.cells.add(), at=1.5)
+    return m.run(until=10).trace
+
+
+def state_at(tbl, t):
+    snap, rest = Index(tbl, 0).state_at(t)
+    s = copy.deepcopy(snap)
+    for r in rest:
+        apply(s, r)
+    return s
+
+
+def test_counts_by_leaf_and_each_agents_leaf_over_time():
+    tbl = table()
+    s = state_at(tbl, 0)
+    assert s["charts"] == {"cells": {"sc": {"A": 2, "B1": 0, "Gone": 0}}}
+    assert s["chart_of"] == {"0": {"sc": "A"}, "1": {"sc": "A"}}
+    s = state_at(tbl, 1.5)
+    assert s["charts"]["cells"]["sc"] == {"A": 1, "B1": 2, "Gone": 0}
+    s = state_at(tbl, 3.0)  # 0 and 1 reached Gone and were removed; 2 is in B1
+    assert s["charts"]["cells"]["sc"] == {"A": 0, "B1": 1, "Gone": 0}
+    assert s["chart_of"] == {"2": {"sc": "B1"}}
+
+
+def test_a_trace_without_statecharts_has_no_chart_parts(hospital):
+    s = new_state(json.loads(hospital.schema.metadata[b"vz"]))
+    assert "charts" not in s and "chart_of" not in s
