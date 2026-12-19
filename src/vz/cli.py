@@ -140,7 +140,9 @@ def cmd_run(args, console):
         if scope == "system":
             system.add_row(metric, fmt(st, (scope, "", metric), n))
     console.print(system)
-    for scope, title, label in (("var", "vars (mean, min, max over the window; final at the end)", "var"),
+    for scope, title, label in (("population", "populations (created and removed after warmup; size over the window)",
+                                 "population"),
+                                ("var", "vars (mean, min, max over the window; final at the end)", "var"),
                                 ("custom", "custom row fields (emit)", "block field")):
         t = scoped_table(st, scope, title, label, n)
         if t is not None:

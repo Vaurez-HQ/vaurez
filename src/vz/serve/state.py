@@ -26,6 +26,10 @@ def new_state(meta: dict) -> dict:
         s["floor"] = {"of": {b["id"]: b["place"] for b in g["blocks"] if b.get("place")},
                       "lines": [p["id"] for p in g["space"].get("places", []) if p.get("kind") == "line"],
                       "at": {}, "key": {}, "slot": {}, "used": {}, "walk": {}, "ent": {}}
+    if g.get("populations"):  # only then, so a trace with no agents replays as it always did
+        s["agents"] = {}  # agent -> its population
+        if "floor" in s:
+            s["floor"]["pos"] = {}  # agent -> where it stands when that is not a place: a point, or along a path
     return s
 
 
@@ -62,7 +66,23 @@ def _floor(f: dict, row: Row) -> None:
     """Where each entity stands and walks. Mirrors the engine's location rules (core spec, Space and movement)."""
     _, t, kind, e, b, _, _, _, data = row
     k = str(e)
-    if kind == "create":
+    if kind == "create" and b is None and "population" in data:  # an agent: no block, maybe a place or a point
+        f["ent"][k] = [data.get("type"), dict(data.get("attrs") or {}), t, t, data["population"]]
+        at = data.get("at")
+        if isinstance(at, str):
+            _arrive(f, k, at, t)
+        elif at is not None:
+            f["pos"][k] = at
+    elif kind == "move" and b is None:  # an agent's walk: no block, to a place or a point
+        had = f["slot"].get(k) if f["at"].get(k) == data["from"] else None
+        f["walk"][k] = [t, data["time"], data["from"], data["to"], data["paths"], None, None, had]
+        if isinstance(data["to"], str):
+            f["pos"].pop(k, None)
+            _arrive(f, k, data["to"], t + data["time"])
+        else:
+            _leave(f, k)
+            f["pos"][k] = data["to"]
+    elif kind == "create":
         f["ent"][k] = [data.get("type"), dict(data.get("attrs") or {}), t, t]  # type, attrs, created, since (in its block)
         if data.get("clone_of") is not None:
             _copy(f, k, str(data["clone_of"]), t)
@@ -105,13 +125,17 @@ def _floor(f: dict, row: Row) -> None:
         _leave(f, k)
         f["walk"].pop(k, None)
         f["ent"].pop(k, None)
+        if "pos" in f:
+            f["pos"].pop(k, None)
 
 
 def apply(state: dict, row: Row) -> None:
     seq, t, kind, e, b, _, res, unit, data = row
     where, k = state["where"], str(e)
-    if kind in ("create", "enter"):
+    if kind == "enter" or (kind == "create" and b is not None):
         where[k] = b
+    elif kind == "create":  # an agent: in a population, not in a block
+        state["agents"][k] = data["population"]
     elif kind == "exit":
         where[k] = None
         state["blocked"].pop(k, None)
@@ -121,6 +145,8 @@ def apply(state: dict, row: Row) -> None:
         where[k] = b
     elif kind in ("destroy", "drop"):
         where.pop(k, None)
+        if b is None and "agents" in state:
+            state["agents"].pop(k, None)
         if b is not None:  # cumulative per block, the "out" series of /api/series
             state["out"][b] = state["out"].get(b, 0) + 1
         state["blocked"].pop(k, None)

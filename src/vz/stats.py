@@ -605,3 +605,18 @@ def pool_levels(table, pool, rep=0) -> dict:
         elif kind == "capacity":
             out["capacity"].append((t, json.loads(r[9])["capacity"]))
     return out
+
+
+def population_levels(table, name, rep=0) -> list:
+    """Size of population `name` over time as a step series [(t, size), ...]."""
+    out, members = [(0.0, 0)], set()
+    for r in rows(table):
+        if r[0] != rep or r[5] is not None:
+            continue
+        if r[3] == "create" and r[9] and json.loads(r[9]).get("population") == name:
+            members.add(r[4])
+            out.append((r[2], out[-1][1] + 1))
+        elif r[3] == "destroy" and r[4] in members:
+            members.discard(r[4])
+            out.append((r[2], out[-1][1] - 1))
+    return out

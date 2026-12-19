@@ -29,7 +29,33 @@ def series(table, rep: int, t0: float, t1: float, points: int) -> dict:
         "capacity": {p: pts([(0.0, next(q["size"] for q in g["pools"] if q["id"] == p))] + pl[p]["capacity"][1:]) for p in pools},
         "vars": {v["name"]: pts([(0.0, v["initial"])] + stats.var_levels(table, v["name"], rep)) for v in g.get("vars", [])},
         "out": {b: pts(s) for b, s in outs.items()},
+        **({"populations": {p["name"]: pts(stats.population_levels(table, p["name"], rep)) for p in g["populations"]}}
+           if g.get("populations") else {}),
     }
+
+
+def agent_history(table, rep: int, eid: int) -> dict | None:
+    """What the drawer shows of agent `eid`: type, population, values at creation (params and
+    traced vars), each change of a traced var as [t, name, value], walks, created and removed
+    times. None if `eid` is not an agent in that replication."""
+    import json
+    out = None
+    for r in rows(table):
+        if r[0] != rep or r[4] != eid or r[5] is not None:
+            continue
+        data = json.loads(r[9]) if r[9] else None
+        if r[3] == "create" and data and "population" in data:
+            out = {"type": data["type"], "population": data["population"], "created": r[2], "removed": None,
+                   "attrs": data.get("attrs", {}), "changes": [], "walks": 0}
+        elif out is None:
+            continue
+        elif r[3] == "attr":
+            out["changes"] += [[r[2], name, value] for name, value in data.items()]
+        elif r[3] == "move":
+            out["walks"] += 1
+        elif r[3] == "destroy":
+            out["removed"] = r[2]
+    return out
 
 
 def entity_journey(table, rep: int, eid: int) -> list[dict]:

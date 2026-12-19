@@ -27,6 +27,51 @@ def _drops():
     return m.run(until=200).trace
 
 
+def _agents():
+    """Agents that stand at places and points, walk straight and over paths, jump, stop, and leave."""
+    from vz import Agent, var
+    from vz.space import Space
+
+    class Bot(Agent):
+        step = var(0)
+
+        def on_startup(self):
+            self.to_c()
+
+        def halt(self):  # stop part way, then go on to c
+            self.stop()
+            self.to_c()
+
+        def to_c(self):  # over the paths from a place; straight from a point off them
+            self.move_to("c", via="paths" if isinstance(self.at, str) else "straight")
+
+        def on_arrival(self):
+            self.step += 1
+            kind = self.step % 4
+            if kind == 1:
+                self.move_to((self.rng.uniform(0, 10), self.rng.uniform(0, 10)))
+                if self.rng.random() < 0.5:
+                    self.after(0.5, self.halt)
+            elif kind == 2:
+                self.jump_to("a")
+                self.move_to("b")
+            elif kind == 3:
+                self.to_c()
+            else:
+                self.main.bots.remove(self)
+
+    m = Model(seed=4)
+    sp = m.space = Space(speed=2.0)
+    for id, x, y in (("a", 0, 0), ("b", 10, 0), ("c", 10, 10)):
+        sp.point(id, x, y)
+    sp.path("a", "b")
+    sp.path("b", "c")
+    m.population("bots", Bot, size=2, init={"at": "a"})
+    m.event("arrive", lambda main: main.bots.add(at=(main.rng.uniform(0, 10), 5.0)), rate=0.3)
+    m.event("nudge", lambda main: next((b.stop() for b in main.bots if b.moving), None), every=7.0)  # stops one
+    return m.run(until=800).trace
+
+
 def _build(table, n, every):
     idx = Index(table, 0)
     rows, s, states = idx.rows[:n], new_state(idx.meta), []
@@ -48,6 +93,8 @@ def test_fixtures_match_apply(assembly, clinic):
         "inventory": (inventory, 1000, 500),
         "drops": (_drops(), 800, 400),
         "floor": (load_model("examples/dogfood/hospital_floor.py").run(until=600, replications=1).trace, 1500, 500),
+        "kanjurmarg": (load_model("examples/dogfood/kanjurmarg.py").run(until=2, replications=1).trace, 1200, 400),
+        "agents": (_agents(), 600, 200),
     }
     seen = set()
     for name, (table, n, every) in cases.items():

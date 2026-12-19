@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from vz.core.trace import meta as trace_meta
-from vz.serve.series import entity_journey, series
+from vz.serve.series import agent_history, entity_journey, series
 from vz.serve.state import Index, reps
 
 STATIC = Path(__file__).parent / "static"
@@ -79,7 +79,8 @@ def add_replay_routes(app: FastAPI, current) -> None:
     @app.get("/api/entity/{eid}")
     def get_entity(eid: int, rep: int):
         t = current().rep_table(rep)
-        return {"journey": entity_journey(t.filter(pc.equal(t.column("entity"), eid)), rep, eid)}
+        mine = t.filter(pc.equal(t.column("entity"), eid))
+        return {"journey": entity_journey(mine, rep, eid), "agent": agent_history(mine, rep, eid)}
 
     @app.websocket("/ws/rows")
     async def ws_rows(ws: WebSocket):

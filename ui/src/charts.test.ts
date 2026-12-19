@@ -37,3 +37,11 @@ test('liveValues and caption read the replay state', () => {
   expect(caption({ kind: 'contents', name: 'q' }, st)).toBe('q: 2 inside')
   expect(caption({ kind: 'out', name: 'k' }, null)).toBe('k')
 })
+
+test('a chart per population: its size over time, live from the agents in the state', () => {
+  const cs = charts({ t: [0, 1], vars: { v: [0, 1] }, populations: { passengers: [0, 3] } })
+  expect(cs.map((c) => `${c.kind}:${c.name}`)).toEqual(['population:passengers', 'var:v'])
+  const st: any = { where: {}, pools: {}, out: {}, vars: {}, agents: { 1: 'passengers', 2: 'passengers', 3: 'crew' } }
+  expect(liveValues({ kind: 'population', name: 'passengers' }, st)).toEqual([2])
+  expect(caption({ kind: 'population', name: 'passengers' }, st)).toBe('passengers: 2 agents')
+})

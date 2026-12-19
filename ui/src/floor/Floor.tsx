@@ -232,6 +232,7 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
     }
     drawn.current = env
     c.dataset.figures = String(sc.figures.length)
+    c.dataset.walking = String(sc.figures.filter((f) => f.walking).length) // for the browser test
     c.dataset.shapes = String(env.count)
     c.dataset.first = sc.figures.length ? JSON.stringify(S([sc.figures[0].x, sc.figures[0].y])) : '' // where the first figure is on screen, for the browser test
     c.dataset.errors = String(env.marks.length)

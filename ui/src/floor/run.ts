@@ -4,7 +4,7 @@
 import type { State } from '../replay'
 import type { Figure, Scene, Unit } from './scene'
 
-export interface E { id: number; type: string | null; block: string | null; x?: number; y?: number; heading?: number; since: number; created: number; blocked: boolean; walking: boolean; holding: string[]; [attr: string]: any }
+export interface E { id: number; type: string | null; block: string | null; population: string | null; x?: number; y?: number; heading?: number; since: number; created: number; blocked: boolean; walking: boolean; holding: string[]; [attr: string]: any }
 export interface U { index: number; pool: string; busy: boolean; holder: number | null; failed: boolean; x?: number; y?: number }
 export interface S {
   t: number
@@ -34,12 +34,12 @@ export function runView(meta: { graph: any }, state: State, t: number, sc: Scene
     const k = String(key)
     let e = es.get(k)
     if (!e) {
-      const [type, attrs, created, since] = state.floor?.ent[k] ?? [null, {}, 0, 0]
+      const [type, attrs, created, since, population = null] = state.floor?.ent[k] ?? [null, {}, 0, 0]
       const f = fig.get(Number(k))
       const w = state.where[k]
       // The names below win over a traced attribute of the same name.
       e = Object.freeze({ ...attrs, id: Number(k), type, block: typeof w === 'string' ? w : null, x: f?.x, y: f?.y, heading: f?.heading,
-        since, created, blocked: k in state.blocked, walking: f?.walking ?? false, holding: holding(Number(k)) })
+        since, created, population, blocked: k in state.blocked, walking: f?.walking ?? false, holding: holding(Number(k)) })
       es.set(k, e)
     }
     return e

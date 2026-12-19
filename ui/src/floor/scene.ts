@@ -1,7 +1,7 @@
 // State and a time in, what to draw out: a figure for each entity that is somewhere, a unit for
 // each resource unit of a placed pool. No DOM, no clock of its own: scrubbing redraws from here.
 import type { State, Walk } from '../replay'
-import { length, maps, pointAt, routePoints, slotPoint, type PlaceDoc, type Pt, type SpaceDoc } from './geometry'
+import { length, maps, pointAt, routePoints, slotPoint, xy, type PlaceDoc, type Pt, type SpaceDoc } from './geometry'
 
 export interface Figure { eid: number; x: number; y: number; heading: number; walking: boolean; blocked: boolean; type: string | null; attrs: Record<string, any> }
 export interface Unit { pool: string; index: number; x: number; y: number; busy: boolean; failed: boolean }
@@ -63,20 +63,23 @@ export function scene(meta: { graph: any }, state: State, t: number): Scene {
     const [type, attrs] = f.ent[k] ?? [null, {}, 0, 0]
     figures.push({ eid: Number(k), x, y, heading, walking, blocked: k in state.blocked, type, attrs })
   }
-  for (const k of new Set([...Object.keys(f.at), ...Object.keys(f.walk)])) {
+  for (const k of new Set([...Object.keys(f.at), ...Object.keys(f.walk), ...Object.keys(f.pos ?? {})])) {
     const w = f.walk[k]
     const p = k in f.at ? places.get(f.at[k]) : undefined
+    const q = f.pos && k in f.pos ? xy(space, f.pos[k]) : undefined // an agent standing where no place is
     if (w && w[6] !== null) { // cut short: it stays at the point it had reached
       const pts = routePoints(space, w[2], w[4], w[3])
       add(k, pointAt(pts, w[1] > 0 ? (length(pts) * (w[6] - w[0])) / w[1] : 0), 0, false)
-    } else if (w && walkingAt(w, t) && p) {
-      const pts = walkPoints(space, w, stand(k, p), step)
+    } else if (w && walkingAt(w, t) && (p || q)) {
+      const pts = walkPoints(space, w, p ? stand(k, p) : q!, step)
       const d = (length(pts) * Math.max(0, t - w[0])) / w[1]
       const a = pointAt(pts, d - 1e-6 * step), b = pointAt(pts, d + 1e-3 * step)
       add(k, pointAt(pts, d), Math.atan2(b[1] - a[1], b[0] - a[0]), true)
     } else if (p) {
       const head = p.kind === 'line' ? Math.atan2(p.points![0][1] - p.points![1][1], p.points![0][0] - p.points![1][0]) : 0
       add(k, stand(k, p), head, false)
+    } else if (q) {
+      add(k, q, 0, false)
     }
   }
 
