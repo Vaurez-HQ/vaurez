@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { csvUrl, getExperimentResult, type ExpResult } from './api'
-import { resultViews, type View } from './experiments'
+import { lineTicks, resultViews, type View } from './experiments'
 
 const ACCENT = '#0e7a62', INK = '#6b7482', BAND = '#9ca4b0', DARK = '#161a21' // index.css: --accent, --ink-3, --ink-4
 const axis = { font: '10px system-ui', stroke: INK, grid: { stroke: '#e9ecf1', width: 1 }, ticks: { stroke: '#e1e4ea', width: 1 } }
@@ -31,7 +31,11 @@ function plot(view: View, width: number): [uPlot.Options, uPlot.AlignedData] | n
   const base = { width, height: 200, legend: { show: false }, cursor: { show: false } }
   const bars = uPlot.paths.bars!({ size: [0.6, 60] })
   if (view.kind === 'line') {
-    return [{ ...base, scales: { x: { time: false } }, axes: [{ ...axis, label: view.input, labelSize: 14, labelFont: '11px system-ui' }, { ...axis, size: 50 }],
+    const ticks = lineTicks(view.x)
+    const span = (view.x.at(-1)! - view.x[0]) * 0.04 || 0.5 // a little room, so the end ticks and points are not on the edge
+    return [{ ...base, scales: { x: { time: false, range: [view.x[0] - span, view.x.at(-1)! + span] } },
+      axes: [{ ...axis, label: view.input, labelSize: 14, labelFont: '11px system-ui',
+        ...(ticks ? { splits: () => ticks, values: (_u: uPlot, s: number[]) => s.map((v) => String(v)) } : {}) }, { ...axis, size: 50 }],
       series: [{}, { label: 'mean', stroke: ACCENT, width: 2, points: { show: true, size: 6 } },
         { label: 'low', stroke: BAND, dash: [4, 4], width: 1 }, { label: 'high', stroke: BAND, dash: [4, 4], width: 1 }] },
     [view.x, view.mean, view.lo, view.hi] as uPlot.AlignedData]
@@ -92,7 +96,7 @@ function Chart({ metric, view }: { metric: string; view: View }) {
   }, [view])
   const marks = view.kind === 'histogram' ? { 'data-mean': view.mean ?? '', 'data-p05': view.p05 ?? '', 'data-p95': view.p95 ?? '' }
     : view.kind === 'tornado' ? { 'data-order': view.bars.map((b) => b.axis).join(',') }
-    : view.kind === 'line' ? { 'data-x': view.x.join(',') } : {}
+    : view.kind === 'line' ? { 'data-x': view.x.join(','), 'data-ticks': (lineTicks(view.x) ?? []).join(',') } : {}
   return (
     <div className="exp-chart" data-chart={metric} data-kind={view.kind} {...marks}>
       <h4>{metric}{view.kind === 'line' || view.kind === 'bars' ? <span className="muted small"> mean, with its 95% interval</span> : null}</h4>

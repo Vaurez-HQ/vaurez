@@ -4,7 +4,7 @@ import sensitivity from '../../../examples/dogfood/hospital_floor_sensitivity.vz
 import monteCarlo from '../../../examples/dogfood/hospital_floor_monte_carlo.vzexp.json'
 import sampled from '../../../examples/dogfood/hospital_floor_monte_carlo_sampled.vzexp.json'
 import {
-  addInput, addMetric, bindingLabel, progress, resultViews, caseCount, choiceFor, metricName, newRecipe, parseList, rangeList, removeInput,
+  addInput, addMetric, bindingLabel, lineTicks, progress, resultViews, caseCount, choiceFor, metricName, newRecipe, parseList, rangeList, removeInput,
   removeMetric, renameInput, renameMetric, setDraws, setMode, setSampler, setSetting, setValues, type Choice, type Recipe,
 } from './experiments'
 
@@ -192,5 +192,13 @@ describe('result views', () => {
     const r = { ...base, settings: { mode: 'sensitivity' } as never, cases: [],
       swings: { x: { base: 5, axes: [{ axis: 'b', low: 1, high: 9, swing: 8, points: [] }, { axis: 'a', low: 4, high: 6, swing: 2, points: [] }, { axis: 'c', low: null, high: null, swing: null, points: [] }] } } }
     expect(resultViews(r as never).x).toEqual({ kind: 'tornado', base: 5, bars: [{ axis: 'b', low: 1, high: 9 }, { axis: 'a', low: 4, high: 6 }] })
+  })
+})
+
+describe('line ticks', () => {
+  it('ticks at the tested values when there are 12 or fewer, else leaves it to the chart', () => {
+    expect(lineTicks([1, 1.1, 1.2])).toEqual([1, 1.1, 1.2])
+    expect(lineTicks(Array.from({ length: 12 }, (_, i) => i))).toHaveLength(12)
+    expect(lineTicks(Array.from({ length: 13 }, (_, i) => i))).toBeNull()
   })
 })

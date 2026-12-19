@@ -223,3 +223,7 @@ export function resultViews(r: ResultData): Record<string, View> {
   }
   return out
 }
+
+// A Variation line's x ticks: the tested values themselves when there are 12 or fewer (no 1.02,
+// 1.04 between a grid of 1, 1.1, 1.2); more than that, the chart picks its own.
+export const lineTicks = (x: number[]): number[] | null => (x.length <= 12 ? x : null)

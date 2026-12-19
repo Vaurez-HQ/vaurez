@@ -105,6 +105,7 @@ test('Kanjurmarg scenarios built from nothing on the page is the shipped recipe'
   const chart = exp.locator('.exp-chart[data-chart="fob2_crossings"]')
   await expect(chart).toHaveAttribute('data-kind', 'line')
   await expect(chart).toHaveAttribute('data-x', '1,1.1,1.2')
+  await expect(chart).toHaveAttribute('data-ticks', '1,1.1,1.2') // the x axis ticks at the tested values only
   if (shots) {
     await exp.locator('.exp-downloads').evaluate((e) => e.scrollIntoView({ block: 'start' }))
     await page.screenshot({ path: join(shots, 'variation-result.png') })
