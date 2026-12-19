@@ -12,7 +12,40 @@ def sample(step: list[tuple[float, float]], t0: float, t1: float, points: int) -
     return [step[i - 1][1] if (i := bisect_right(ts, p)) else 0 for p in ps]
 
 
-def series(table, rep: int, t0: float, t1: float, points: int) -> dict:
+CAP = 2000  # a data element's points per replication sent to the Dashboard; the report sends all
+
+
+def capped(p: dict, decl: dict, grid: list, cap) -> dict:
+    """A data element's points, at most `cap` of them. Over the cap, a Histogram Data with a declared
+    low and high becomes its cumulative bin counts (and count and sum) at each grid point, exact
+    there; anything else keeps every k-th point (k = ceil((n - 1) / (cap - 1)), the last kept too), each kept
+    point standing for k ("w"). Under the cap, or with cap None, the points as they are."""
+    n = len(p["v"])
+    if cap is None or n <= cap:
+        return p
+    if decl["kind"] == "histogram" and decl.get("low") is not None and decl.get("high") is not None:
+        low, high, bins = decl["low"], decl["high"], decl["bins"]
+        span = high - low
+        counts, total, acc, k = [0] * bins, 0, 0, 0
+        out = {"binned": True, "edges": [low + span * i / bins for i in range(bins)] + [high], "counts": [], "n": [], "sum": []}
+        for g in grid:
+            while k < n and p["t"][k] <= g:
+                x = p["v"][k]
+                total, acc, k = total + 1, acc + x, k + 1
+                if low <= x <= high:
+                    counts[min(int((x - low) * bins / span), bins - 1)] += 1
+            out["counts"].append(list(counts))
+            out["n"].append(total)
+            out["sum"].append(acc)
+        return out
+    stride = -(-(n - 1) // (cap - 1)) if cap > 1 else n  # with the last point kept, still at most `cap`
+    keep = list(range(0, n, stride))
+    if keep[-1] != n - 1:
+        keep.append(n - 1)
+    return {**{key: [p[key][i] for i in keep] for key in ("t", "x", "v")}, "w": stride}
+
+
+def series(table, rep: int, t0: float, t1: float, points: int, cap=CAP) -> dict:
     g = meta(table)["graph"]
     pools = [p["id"] for p in g.get("pools", [])]
     pl = {p: stats.pool_levels(table, p, rep) for p in pools}
@@ -22,8 +55,10 @@ def series(table, rep: int, t0: float, t1: float, points: int) -> dict:
             s = outs.setdefault(r[5], [(0.0, 0)])
             s.append((r[2], s[-1][1] + 1))
     pts = lambda s: sample(s, t0, t1, points)  # noqa: E731
+    grid = [t0 + (t1 - t0) * i / (points - 1) for i in range(points)] if points > 1 else [t1]
+    dp = data_points(table, rep) if g.get("data") else {}
     return {
-        "t": [t0 + (t1 - t0) * i / (points - 1) for i in range(points)] if points > 1 else [t1],
+        "t": grid,
         "contents": {b["id"]: pts(stats.levels(table, b["id"], rep)) for b in g["blocks"]},
         "busy": {p: pts(pl[p]["busy"]) for p in pools},
         "capacity": {p: pts([(0.0, next(q["size"] for q in g["pools"] if q["id"] == p))] + pl[p]["capacity"][1:]) for p in pools},
@@ -35,7 +70,7 @@ def series(table, rep: int, t0: float, t1: float, points: int) -> dict:
                                    for c in g["statecharts"][p["agent"]]}
                        for p in g.get("populations", []) if p["agent"] in g["statecharts"]}}
            if g.get("statecharts") else {}),
-        **({"data": data_points(table, rep)} if g.get("data") else {}),
+        **({"data": {d["name"]: capped(dp[d["name"]], d, grid, cap) for d in g["data"]}} if g.get("data") else {}),
     }
 
 
@@ -115,11 +150,17 @@ def chart_data(graph: dict, s: dict, at: float) -> list[dict]:
         n += 1
 
     def so_far(name):
+        """(xs, vs, ws) of the element's points at or before `at`: a binned element gives its bin
+        middles weighted by their counts at the last grid point, a sampled one its weight k."""
         p = pts.get(name, {"t": [], "x": [], "v": []})
+        if p.get("binned"):
+            e = p["edges"]
+            got = [((a + b) / 2, c) for a, b, c in zip(e, e[1:], p["counts"][n - 1] if n else [0] * (len(e) - 1)) if c]
+            return [None] * len(got), [m for m, _ in got], [c for _, c in got]
         k = 0
         while k < len(p["t"]) and p["t"][k] <= at:
             k += 1
-        return p["x"][:k], p["v"][:k]
+        return p["x"][:k], p["v"][:k], [p.get("w", 1)] * k
 
     def column(src):
         """A source's values on the whole grid."""
@@ -133,7 +174,7 @@ def chart_data(graph: dict, s: dict, at: float) -> list[dict]:
             return busy if src[2] == "in_use" else [b / c if c else 0 for b, c in zip(busy, cap)]
         if scope == "block":
             return s["contents"][id]
-        xs, vs = so_far(id)
+        xs, vs, _ = so_far(id)
         return _hold(xs, vs, s["t"])
 
     def now(src):
@@ -141,8 +182,10 @@ def chart_data(graph: dict, s: dict, at: float) -> list[dict]:
         if src[0] != "data":
             col = column(src)
             return col[n - 1] if n else None
-        _, vs = so_far(src[1])
-        d = kinds[src[1]]
+        d, p = kinds[src[1]], pts.get(src[1], {})
+        if p.get("binned"):
+            return p["sum"][n - 1] / p["n"][n - 1] if n and p["n"][n - 1] else None
+        _, vs, _ = so_far(src[1])
         if not vs:
             return None
         if d["kind"] in ("dataset", "output") or d.get("continuous"):
@@ -166,11 +209,12 @@ def chart_data(graph: dict, s: dict, at: float) -> list[dict]:
         elif c["kind"] == "plot":
             got["x"], got["y"] = [], []
             for src in srcs:
-                xs, vs = so_far(src[1])
+                xs, vs, _ = so_far(src[1])
                 got["x"].append(xs)
                 got["y"].append(vs)
         elif c["kind"] == "histogram":
             values = [so_far(src[1])[1] for src in srcs]
+            weights = [so_far(src[1])[2] for src in srcs]
             decls = [kinds[src[1]] for src in srcs]
             bins = max([d["bins"] for d in decls if d["kind"] == "histogram"] or [10])  # Statistics declare none
             lows = [d["low"] if d.get("low") is not None else min(v) for d, v in zip(decls, values)
@@ -184,11 +228,11 @@ def chart_data(graph: dict, s: dict, at: float) -> list[dict]:
                 span = high - low
                 got["edges"] = [low + span * i / bins for i in range(bins)] + [high]
                 got["counts"] = []
-                for v in values:
+                for v, w in zip(values, weights):
                     counts = [0] * bins
-                    for x in v:
+                    for x, wx in zip(v, w):
                         if low <= x <= high:
-                            counts[min(int((x - low) * bins / span), bins - 1) if span else 0] += 1
+                            counts[min(int((x - low) * bins / span), bins - 1) if span else 0] += wx
                     got["counts"].append(counts)
         else:
             got["values"] = [now(src) for src in srcs]

@@ -8,6 +8,10 @@ test.each(fx.cases.map((c: any) => [c.at, c]))('chartData matches Python chart_d
   expect(chartData(fx.graph, fx.series as any, c.at)).toEqual(c.charts)
 })
 
+test.each(fx.capped_cases.map((c: any) => [c.at, c]))('over the cap (binned and sampled) chartData matches Python at t=%s', (_at, c: any) => {
+  expect(chartData(fx.graph, fx.capped as any, c.at)).toEqual(c.charts)
+})
+
 test('liveValue reads a data element from the state: last value or mean', () => {
   const s = newState(data.meta)
   for (const r of data.rows as Row[]) applyRow(s, r)

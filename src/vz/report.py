@@ -372,9 +372,9 @@ def charts(table, m) -> str:
         return ""
     go, _, _ = _plotly()
     until, reps = m["until"], m["replications"]
-    first = series(table, 0, 0, until, 400)
+    first = series(table, 0, 0, until, 400, cap=None)  # every point: the report is exact
     need_all = any(c["kind"] in ("bar", "stack", "pie") for c in g["charts"])
-    each = [first, *(series(table, r, 0, until, 400) for r in range(1, reps))] if need_all else [first]
+    each = [first, *(series(table, r, 0, until, 400, cap=None) for r in range(1, reps))] if need_all else [first]
     pooled = dict(first)
     if g.get("data"):
         points = [first["data"], *(data_points(table, r) for r in range(1, reps))]

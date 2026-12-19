@@ -61,7 +61,10 @@ def test_chart_data_matches_the_fixture_and_its_numbers_hold():
     g = meta(table)["graph"]
     s = series(table, 0, 0, 10, 41)
     cases = [{"at": at, "charts": chart_data(g, s, at)} for at in (0, 2.6, 7.25, 10)]
-    text = json.dumps({"graph": g, "series": s, "cases": cases}, sort_keys=True, allow_nan=False)
+    small = series(table, 0, 0, 10, 41, cap=5)  # over the cap: h binned (its range is declared), the rest sampled
+    capped = [{"at": at, "charts": chart_data(g, small, at)} for at in (0, 2.6, 7.25, 10)]
+    text = json.dumps({"graph": g, "series": s, "cases": cases, "capped": small, "capped_cases": capped},
+                      sort_keys=True, allow_nan=False)
     if os.environ.get("VZ_WRITE_FIXTURE"):
         FIXTURE.write_text(text)
     assert FIXTURE.exists() and FIXTURE.read_text() == text, "dashboard fixture stale: rerun with VZ_WRITE_FIXTURE=1"
@@ -82,3 +85,29 @@ def test_a_histogram_with_no_values_and_no_range_has_no_bins():
          "charts": [{"name": "c", "kind": "histogram", "series": [{"source": ["data", "h"]}]}]}
     assert chart_data(g, {"t": [0, 1], "data": {"h": {"t": [], "x": [], "v": []}}}, 1) == [
         {"name": "c", "kind": "histogram", "edges": [], "counts": [[]]}]
+
+
+def test_over_the_cap_a_declared_histogram_is_binned_and_the_rest_sampled():
+    table = model().run(until=10, replications=1).trace
+    g = meta(table)["graph"]
+    full, small = series(table, 0, 0, 10, 41), series(table, 0, 0, 10, 41, cap=5)
+    h = small["data"]["h"]
+    assert h["binned"] and h["edges"] == [0, 0.25, 0.5, 0.75, 1] and h["n"][-1] == 15 and sum(h["counts"][-1]) == 15
+    assert small["data"]["s"]["w"] == 4 and len(small["data"]["s"]["v"]) == 5  # 15 points: 0, 4, 8, 12, and the last
+    assert small["data"]["pts"]["v"][-1] == full["data"]["pts"]["v"][-1]
+    exact = {c["name"]: c for c in chart_data(g, full, 10)}
+    got = {c["name"]: c for c in chart_data(g, small, 10)}
+    # at a grid point a binned histogram counts exactly; the sampled Statistics is off by under k per bin
+    assert sum(got["spread"]["counts"][0]) == sum(exact["spread"]["counts"][0]) == 15
+    alone = {**g, "charts": [{"name": "hh", "kind": "histogram", "series": [{"source": ["data", "h"]}]}]}
+    for at in (2.5, 7.5, 10):  # grid points: the binned counts are exact there
+        assert chart_data(alone, small, at) == chart_data(alone, full, at)
+    assert abs(sum(got["spread"]["counts"][1]) - 15) <= 5  # 5 points of weight 4: 20, off by under k per point
+    assert got["now_bar"]["values"][1] is not None
+    # under the cap nothing changes
+    assert series(table, 0, 0, 10, 41, cap=100) == full
+
+
+def test_the_report_and_the_default_cap():
+    from vz.serve.series import CAP
+    assert CAP == 2000

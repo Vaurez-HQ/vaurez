@@ -27,7 +27,7 @@ export interface Sampled {
   vars?: Record<string, number[]>
   populations?: Record<string, number[]>
   states?: Record<string, Record<string, Record<string, number[]>>> // population -> chart -> leaf -> count
-  data?: Record<string, { t: number[]; x: (number | null)[]; v: number[] }> // per data element, its points
+  data?: Record<string, any> // per data element, its points (see Points in dashboard.ts)
 }
 
 export type Kind = 'pool' | 'contents' | 'out' | 'var' | 'population' | 'states'

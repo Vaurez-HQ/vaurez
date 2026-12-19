@@ -16,7 +16,10 @@ export interface Drawn {
   edges?: number[]; counts?: number[][] // histogram
   values?: (number | null)[] // bar, stack, pie
 }
-export type Points = { t: number[]; x: (number | null)[]; v: number[] }
+// An element's points as /api/series sends them: as they are, sampled (each kept point stands for w),
+// or, for a Histogram Data with a declared range over the cap, its cumulative bin counts on the grid.
+export type Points = { t: number[]; x: (number | null)[]; v: number[]; w?: number }
+  | { binned: true; edges: number[]; counts: number[][]; n: number[]; sum: number[] }
 
 // The least and greatest of many numbers, folded: spreading them into Math.min overflows the stack past about 100k.
 export const least = (v: number[]) => v.reduce((a, b) => Math.min(a, b), Infinity)
@@ -45,11 +48,17 @@ export function chartData(graph: any, s: Sampled & { data?: Record<string, Point
   let n = 0
   while (n < s.t.length && s.t[n] <= at) n++
 
-  const soFar = (name: string): [(number | null)[], number[]] => {
+  const soFar = (name: string): [(number | null)[], number[], number[]] => {
     const p = pts[name] ?? { t: [], x: [], v: [] }
+    if ('binned' in p) {
+      const e = p.edges, cs = n ? p.counts[n - 1] : new Array(e.length - 1).fill(0)
+      const got: [number, number][] = []
+      for (let i = 0; i < e.length - 1; i++) if (cs[i]) got.push([(e[i] + e[i + 1]) / 2, cs[i]])
+      return [got.map(() => null), got.map((g) => g[0]), got.map((g) => g[1])]
+    }
     let k = 0
     while (k < p.t.length && p.t[k] <= at) k++
-    return [p.x.slice(0, k), p.v.slice(0, k)]
+    return [p.x.slice(0, k), p.v.slice(0, k), new Array(k).fill(p.w ?? 1)]
   }
 
   const column = (src: Source): (number | null)[] => {
@@ -74,8 +83,9 @@ export function chartData(graph: any, s: Sampled & { data?: Record<string, Point
       const col = column(src)
       return n ? col[n - 1] : null
     }
+    const d = kinds[src[1]], p = pts[src[1]]
+    if (p && 'binned' in p) return n && p.n[n - 1] ? p.sum[n - 1] / p.n[n - 1] : null
     const [, vs] = soFar(src[1])
-    const d = kinds[src[1]]
     if (!vs.length) return null
     if (d.kind === 'dataset' || d.kind === 'output' || d.continuous) return vs[vs.length - 1]
     return vs.reduce((a, b) => a + b, 0) / vs.length
@@ -100,6 +110,7 @@ export function chartData(graph: any, s: Sampled & { data?: Record<string, Point
       }
     } else if (c.kind === 'histogram') {
       const values = srcs.map((src) => soFar(src[1])[1])
+      const weights = srcs.map((src) => soFar(src[1])[2])
       const decls = srcs.map((src) => kinds[src[1]])
       const declared = decls.filter((d) => d.kind === 'histogram').map((d) => d.bins as number)
       const bins = declared.length ? Math.max(...declared) : 10 // Statistics declare none
@@ -116,9 +127,9 @@ export function chartData(graph: any, s: Sampled & { data?: Record<string, Point
         const low = Math.min(...lows), high = Math.max(...highs)
         const span = high - low
         got.edges = [...Array.from({ length: bins }, (_, i) => low + span * i / bins), high]
-        got.counts = values.map((v) => {
+        got.counts = values.map((v, j) => {
           const counts = new Array(bins).fill(0)
-          for (const x of v) if (low <= x && x <= high) counts[span ? Math.min(Math.trunc((x - low) * bins / span), bins - 1) : 0] += 1
+          v.forEach((x, i) => { if (low <= x && x <= high) counts[span ? Math.min(Math.trunc((x - low) * bins / span), bins - 1) : 0] += weights[j][i] })
           return counts
         })
       }
