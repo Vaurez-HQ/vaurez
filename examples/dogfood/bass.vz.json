@@ -2,10 +2,16 @@
  "vz_model": 1,
  "name": "bass",
  "seed": 1,
- "notes": "Bass diffusion as a statechart; numbers from the AnyLogic lab model (N 5000, p 0.1, c 1, f 0.1). Time in days. EXPECTED and results: docs/dogfood/bass.md.",
+ "notes": "Bass diffusion as a statechart; numbers from the AnyLogic lab model (N 5000, p 0.1, c 1, f 0.1). Time in days. The people stand on a grid, by index, so the replay shows them. EXPECTED and results: docs/dogfood/bass.md.",
  "run": {
   "until": 40,
   "replications": 30
+ },
+ "space": {
+  "unit": "m",
+  "width": 100,
+  "height": 50,
+  "places": []
  },
  "params": [
   {
@@ -38,7 +44,12 @@
   {
    "name": "people",
    "agent": "Person",
-   "size": 5000
+   "size": 5000,
+   "init": {
+    "at": {
+     "code": "lambda i: (i % 100 + 0.5, i // 100 + 0.5)"
+    }
+   }
   }
  ],
  "agents": [
