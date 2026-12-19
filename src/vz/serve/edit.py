@@ -757,21 +757,27 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
     @app.get("/api/experiment/result")
     def get_experiment_result(file: str, name: str):
         model, path, out = result_dir(file, name)
-        data = json.loads((out / "results.json").read_text(encoding="utf-8"))
+        try:
+            data = json.loads((out / "results.json").read_text(encoding="utf-8"))
+            result = experiments.ExperimentResult(data)
+            body = {"settings": result.settings, "version": data["version"],
+                    "cases": [{k: v for k, v in c.items() if k != "replications"} for c in result.cases],
+                    "summary": result.summary, "distributions": result.distributions,
+                    "swings": experiments.swings(data), "made_from": (data["recipe"], data["model"]["sha256"])}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as ex:  # cut short, or not ours
+            raise HTTPException(422, f"the kept result of {name} cannot be read ({type(ex).__name__}: {ex}); "
+                                     "run it again to replace it") from None
+        made_recipe, made_sha = body.pop("made_from")
         try:
             spec = read_recipe(path)
-            recipe_changed = not experiments.same_json({k: v for k, v in spec.items() if k != "model"}, data["recipe"])
+            recipe_changed = not experiments.same_json({k: v for k, v in spec.items() if k != "model"}, made_recipe)
         except ValueError:
             recipe_changed = True
         try:
-            model_changed = hashlib.sha256(model.read_bytes()).hexdigest() != data["model"].get("sha256")
+            model_changed = hashlib.sha256(model.read_bytes()).hexdigest() != made_sha
         except OSError:
             model_changed = True
-        result = experiments.ExperimentResult(data)
-        return {"settings": result.settings, "version": data["version"],
-                "cases": [{k: v for k, v in c.items() if k != "replications"} for c in result.cases],
-                "summary": result.summary, "distributions": result.distributions, "swings": experiments.swings(data),
-                "recipe_changed": recipe_changed, "model_changed": model_changed}
+        return {**body, "recipe_changed": recipe_changed, "model_changed": model_changed}
 
     @app.get("/api/experiment/result.csv")
     def get_experiment_csv(file: str, name: str, table: str):

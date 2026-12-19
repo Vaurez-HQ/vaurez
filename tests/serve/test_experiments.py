@@ -356,3 +356,12 @@ def test_a_child_that_cannot_start_leaves_no_work_folder(client, folder, monkeyp
     assert r.status_code == 400 and "Too many open files" in r.json()["detail"]
     assert [p.name for p in folder.iterdir() if p.name.startswith(".")] == []
 
+
+@pytest.mark.parametrize("text", ['{"vz_experiment_result": 1, "mode": "varia', "[]", '{"mode": "variation"}'])
+def test_a_kept_result_that_does_not_read_is_a_clear_error(client, folder, text):
+    put(client, "e", recipe(), create=True)
+    (folder / "e.vzexp").mkdir()
+    (folder / "e.vzexp/results.json").write_text(text)
+    r = client.get("/api/experiment/result", params={"file": "mm1.vz.json", "name": "e"})
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith("the kept result of e cannot be read") and "run it again" in r.json()["detail"]
