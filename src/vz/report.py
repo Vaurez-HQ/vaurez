@@ -296,7 +296,9 @@ def populations(table, m, st) -> str:
         parts.append(_fig(fig))
     g = m["graph"]
     for p in g.get("populations", []):  # per statechart, its agents by leaf state, stacked
-        own = {c["chart"]: c["fills"] for c in g.get("statechart_fills", {}).get(p["agent"], [])}
+        got = g.get("statechart_fills", {}).get(p["agent"], [])
+        got = [got] if isinstance(got, dict) else got  # a stage 2 trace: one object, its first chart's
+        own = {c["chart"]: c["fills"] for c in got}
         for chart in g.get("statecharts", {}).get(p["agent"], {}):
             fig = go.Figure()
             levels = state_levels(table, p["name"], chart)

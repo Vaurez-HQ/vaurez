@@ -216,3 +216,15 @@ def test_the_stacked_bands_share_one_timeline_and_add_up_to_the_population():
     bands = next(f for f in figs if len(f) == 2 and all(t.get("stackgroup") == "one" for t in f))
     assert bands[0]["x"] == bands[1]["x"] and bands[0]["x"][-1] == 20
     assert {a + b for a, b in zip(bands[0]["y"], bands[1]["y"])} == {50}
+
+
+def test_a_stage_2_trace_with_fills_as_one_object_still_reports_its_states_in_their_fills():
+    from vz.core import trace as tr
+    from vz.report import populations
+    from vz.stats import summarize
+    bass = runpy.run_path("examples/dogfood/bass.py")["make"](n=50, seed=2)
+    table = bass.run(until=20, replications=1).trace
+    m = tr.meta(table)
+    m["graph"]["statechart_fills"] = {"Person": {"chart": "adoption", "fills": {"Potential": "#8ab4f8", "Adopter": "#f28b82"}}}
+    section = populations(table, m, summarize(table))
+    assert '"fillcolor":"#8ab4f8"' in section and '"fillcolor":"#f28b82"' in section

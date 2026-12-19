@@ -63,3 +63,9 @@ test('a stacked chart per population and statechart, in the states fills, live f
   expect(liveValues(cs[0], st)).toEqual([1, 4])
   expect(caption(cs[0], st)).toBe('people adoption: Potential 1, Adopter 4')
 })
+
+test('a stage 2 trace\'s fills (one object per type) colour its stacked chart', () => {
+  const graph = { populations: [{ name: 'people', agent: 'Person' }], statechart_fills: { Person: { chart: 'adoption', fills: { Adopter: '#f28b82' } } } }
+  const cs = charts({ t: [0], states: { people: { adoption: { Potential: [1], Adopter: [0] } } } }, graph)
+  expect(cs[0].colors![1]).toBe('#f28b82')
+})

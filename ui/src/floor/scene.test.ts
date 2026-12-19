@@ -152,3 +152,9 @@ test('stateLegend keys each state by its agent type, so a shared state name is t
   expect(got.map((g) => g.label)).toEqual(['A On', 'B On'])
   expect(stateLegend({ statechart_fills: { A: [{ chart: 'c', fills: { On: '#111111' } }] } })[0].label).toBe('On')
 })
+
+test('a stage 2 trace\'s fills (one object per type) are read as a list of one', () => {
+  const graph = { statechart_fills: { Person: { chart: 'adoption', fills: { Adopter: '#f28b82' } } } }
+  expect(stateFill(graph, 'Person', { adoption: 'Adopter' })).toBe('#f28b82')
+  expect(stateLegend(graph)).toEqual([{ key: 'state:Person:Adopter', label: 'Adopter', color: '#f28b82' }])
+})
