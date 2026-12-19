@@ -24,7 +24,8 @@ function Plot({ g, t, end, state }: { g: Chart; t: number; end: number; state: S
         height: 96,
         legend: { show: false },
         cursor: { show: false },
-        scales: { x: { time: false, range: () => [0, end] } },
+        // a stacked chart's bands stand on zero, so their heights read as counts
+        scales: { x: { time: false, range: () => [0, end] }, ...(stacked ? { y: { range: (_u: uPlot, _lo: number, hi: number) => [0, Math.max(1, hi)] as uPlot.Range.MinMax } } : {}) },
         // small axes, so the line gets the height
         axes: [{ size: 28 }, { size: 34 }].map((a) => ({ ...a, font: '10px system-ui', stroke: '#6b7482', grid: { stroke: '#e9ecf1', width: 1 }, ticks: { stroke: '#e1e4ea', width: 1 } })),
         series: [{}, ...order.map((i) => ({ label: g.labels[i], stroke: color(i), width: stacked ? 1 : 1.5, ...(stacked ? { fill: color(i) } : {}) }))],

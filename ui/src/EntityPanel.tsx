@@ -32,12 +32,14 @@ function Agent({ a, t }: { a: AgentHistory; t: number }) {
           <tbody>{steps.map(([ct, st], i) => <tr key={i}><td>{f(ct)}</td><td>{st}</td></tr>)}</tbody>
         </table>
       ))}
-      <table>
-        <thead><tr><th>name</th><th>at start</th><th>now</th></tr></thead>
-        <tbody>
-          {Object.keys(now).sort().map((k) => <tr key={k}><td>{k}</td><td>{v(a.attrs[k])}</td><td>{v(now[k])}</td></tr>)}
-        </tbody>
-      </table>
+      {Object.keys(now).length > 0 && (
+        <table>
+          <thead><tr><th>name</th><th>at start</th><th>now</th></tr></thead>
+          <tbody>
+            {Object.keys(now).sort().map((k) => <tr key={k}><td>{k}</td><td>{v(a.attrs[k])}</td><td>{v(now[k])}</td></tr>)}
+          </tbody>
+        </table>
+      )}
       {changes.length > 0 && (
         <table>
           <thead><tr><th>t</th><th>var</th><th>value</th></tr></thead>
