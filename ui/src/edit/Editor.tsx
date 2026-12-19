@@ -8,7 +8,7 @@ import { Experiment } from './Experiment'
 import { MODES, newRecipe, type Mode } from './experiments'
 import { Canvas, FLOOR } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History, type Problem } from './doc'
-import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
+import { addAgentType, addElement, AGENT_LISTS, agentTypes, DATA_KINDS, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
 import { addChart, addState, addTransition, box as stateBox, chartKey, charts, moveStates, states, parseChartKey, removeChart, removeStates, removeTransitions, resizeState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
 import { EXPERIMENTS_ROW, expKey, expName, MAIN_ROW, SPACE_ROW, Tree, type ExpRow } from './Tree'
@@ -49,7 +49,8 @@ async function placed(doc: Doc, all = false): Promise<Doc> {
 }
 
 // What a palette chip of the Agent, Space, and Presentation sections does.
-const ELEMENT_OF: Record<string, List> = { Parameter: 'params', Variable: 'vars', Function: 'functions', Event: 'events', Population: 'populations' }
+const ELEMENT_OF: Record<string, List> = { Parameter: 'params', Variable: 'vars', Function: 'functions', Event: 'events', Population: 'populations',
+  ...Object.fromEntries(Object.keys(DATA_KINDS).map((k) => [k, 'data' as List])) }
 const SC_KIND: Record<string, 'state' | 'branch' | 'final'> = { State: 'state', Branch: 'branch', 'Final state': 'final' }
 const TOOL_OF: Record<string, Tool> = {
   Point: 'point', Area: 'area', Line: 'line', Spot: 'spot', Path: 'path', Wall: 'wall', Scale: 'scale',
@@ -411,7 +412,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (type in ELEMENT_OF) {
       if (owner !== null && type === 'Population') return // a population belongs to Main
       const l = ELEMENT_OF[type]
-      const r = addElement(doc, owner, l, x, y)
+      const r = addElement(doc, owner, l, x, y, DATA_KINDS[type])
       change(r.doc)
       setSelected(elementKey(owner, l, r.name))
       return

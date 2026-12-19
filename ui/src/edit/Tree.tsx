@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Icon, TypeIcon } from '../look'
 import { blocks, pools, type Doc } from './doc'
-import { agentTypes, AGENT_LISTS, elementKey, list, MAIN_LISTS, type List, type Owner } from './elements'
+import { agentTypes, AGENT_LISTS, DATA_LABEL, elementKey, list, MAIN_LISTS, type List, type Owner } from './elements'
 import { spaceOf } from './space'
 import { chartKey, charts, stateKey, states, transitionKey, transitions } from './statecharts'
 import { MODES, type Mode } from './experiments'
@@ -15,8 +15,10 @@ export const expKey = (name: string) => `#exp/${name}`
 export const expName = (key: string) => (key.startsWith('#exp/') ? key.slice(5) : null)
 export interface ExpRow { name: string; mode: string | null; result: boolean }
 
-export const LIST_TITLE: Record<List, string> = { params: 'Parameters', vars: 'Variables', functions: 'Functions', events: 'Events', populations: 'Populations' }
-export const LIST_TYPE: Record<List, string> = { params: 'Parameter', vars: 'Variable', functions: 'Function', events: 'Event', populations: 'Population' }
+export const LIST_TITLE: Record<List, string> = { params: 'Parameters', vars: 'Variables', functions: 'Functions', events: 'Events', populations: 'Populations', data: 'Data' }
+export const LIST_TYPE: Record<List, string> = { params: 'Parameter', vars: 'Variable', functions: 'Function', events: 'Event', populations: 'Population', data: 'Data' }
+// A data element shows its kind (Data Set, Statistics, Histogram Data, Output).
+export const typeOf = (l: List, e: Record<string, any>) => (l === 'data' ? DATA_LABEL[e.kind] ?? 'Data' : LIST_TYPE[l])
 
 export interface Row { key: string; label: string; type: string; depth?: number }
 const KIND_TYPE: Record<string, string> = { state: 'State', branch: 'Branch', final: 'Final state' }
@@ -36,7 +38,7 @@ export interface Branch { owner: Owner; title: string; key: string; groups: Grou
 // `exps`: the model's experiments, once known; their group shows even empty, so New has a place.
 export function tree(doc: Doc, exps?: ExpRow[]): Branch[] {
   const els = (owner: Owner, lists: List[]): Group[] => lists.map((l) => ({
-    title: LIST_TITLE[l], rows: list(doc, owner, l).map((e) => ({ key: elementKey(owner, l, e.name), label: e.name, type: LIST_TYPE[l] })),
+    title: LIST_TITLE[l], rows: list(doc, owner, l).map((e) => ({ key: elementKey(owner, l, e.name), label: e.name, type: typeOf(l, e) })),
   }))
   const sp = spaceOf(doc)
   const main: Group[] = [

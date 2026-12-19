@@ -152,6 +152,7 @@ textarea { resize: vertical; line-height: 1.5; }
 .f-agent { --tile-ink: #0e7a62; --tile-bg: #e2f3ee; }
 .f-space { --tile-ink: #3d6f8c; --tile-bg: #e3eef4; }
 .f-present { --tile-ink: #8a5a2b; --tile-bg: #f5ece2; }
+.f-analysis { --tile-ink: #2f5fa7; --tile-bg: #e3ecf8; }
 
 /* Palette */
 .palette { width: 236px; flex: none; background: var(--surface); border-right: 1px solid var(--line); padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }

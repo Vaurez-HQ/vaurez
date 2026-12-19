@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { TypeIcon } from '../look'
 import type { Catalog, Check } from './api'
 import { codeMentions, find, isCode, isPool, rename, setField, setTop, target, type Doc } from './doc'
-import { agentTypes, list, nameTaken, parseKey, renameAgentType, renameElement, setAgentType, setElement, setTrigger, TRIGGER_KEYS, typeTaken, type List, type Owner } from './elements'
+import { agentTypes, DATA_LABEL, list, nameTaken, parseKey, renameAgentType, renameElement, setAgentType, setElement, setTrigger, TRIGGER_KEYS, typeTaken, type List, type Owner } from './elements'
 import { Field } from './Fields'
 import { LIST_TYPE } from './Tree'
 import { asEntities, codeLines, codeText } from './values'
@@ -24,6 +24,7 @@ export function Panel(props: Props) {
   let body: ReactNode = <ModelPanel {...props} />
   if (sc && chart) body = <ChartPanel {...props} at={sc} />
   else if (selected && find(doc, selected)) body = <ItemPanel {...props} id={selected} />
+  else if (el && 'list' in el && el.list === 'data' && list(doc, el.owner, 'data').some((e) => e.name === el.name)) body = <DataPanel {...props} at={el} />
   else if (el && 'list' in el && list(doc, el.owner, el.list).some((e) => e.name === el.name)) body = <ElementPanel {...props} at={el} />
   else if (el && 'agent' in el && agentTypes(doc).some((a) => a.name === el.agent)) body = <AgentPanel {...props} name={el.agent} />
   else if (!selected && owner !== null && agentTypes(doc).some((a) => a.name === owner)) body = <AgentPanel {...props} name={owner} />
@@ -158,7 +159,7 @@ const BODY_HINT: Record<string, string> = {
 function ElementPanel({ doc, check, catalog, onChange, onSelect, at }: Props & { at: { owner: Owner; list: List; name: string } }) {
   const { owner, list: l, name } = at
   const e = list(doc, owner, l).find((x) => x.name === name)!
-  const kind = { params: 'param', vars: 'var', functions: 'function', events: 'event', populations: 'population' }[l]
+  const kind = { params: 'param', vars: 'var', functions: 'function', events: 'event', populations: 'population', data: 'data' }[l]
   const fields = (catalog.elements?.[kind] ?? []).filter((f) => !['name', 'x', 'y'].includes(f.name))
   const prefix = owner === null ? `${l}.${name}` : `agents.${owner}.${l}.${name}`
   const problems = (key: string) => check.problems.filter((p) => p.where === `${prefix}.${key}`).map((p) => p.message)
@@ -214,6 +215,59 @@ function ElementPanel({ doc, check, catalog, onChange, onSelect, at }: Props & {
       {l === 'events' && <Section title="Trigger">{by(['trigger', 'at', 'first', 'every', 'rate'])}</Section>}
       {(l === 'events' || l === 'functions') && <Section title="Action">{by(['action', 'body'])}</Section>}
       {(l === 'vars' || l === 'populations') && <Section title="Advanced" shut>{by(['traced', 'init'])}</Section>}
+    </>
+  )
+}
+
+// A data element (charts and data, stage 3): its declared values, by its kind.
+const DATA_TEXT: Record<string, string> = {
+  dataset: 'Points (x, y): add them with add(x, y), or sample a value every so often.',
+  statistics: 'Values added with add(v): count, mean, min, max, std; continuous weighs a level by time.',
+  histogram: 'Values added with add(v), counted in bins; with no range, the bins span the values.',
+  output: 'A number worked out once, when each replication ends.',
+}
+
+function DataPanel({ doc, check, onChange, onSelect, at }: Props & { at: { owner: Owner; list: List; name: string } }) {
+  const { owner, name } = at
+  const e = list(doc, owner, 'data').find((x) => x.name === name)!
+  const prefix = owner === null ? `data.${name}` : `agents.${owner}.data.${name}`
+  const problems = (key: string) => check.problems.filter((p) => p.where === `${prefix}.${key}`).map((p) => p.message)
+  const own = check.problems.filter((p) => p.where === prefix || p.where === `${prefix}.name`).map((p) => p.message)
+  const set = (key: string, v: unknown) => onChange(setElement(doc, owner, 'data', name, key, v))
+  const setName = (text: string) => {
+    const next = text.trim()
+    if (!ID.test(next)) throw new Error('letters, digits, and _ only, not starting with a digit')
+    if (next !== name && nameTaken(doc, owner, next)) throw new Error(`${next} is taken`)
+    onChange(renameElement(doc, owner, 'data', name, next))
+    onSelect(owner === null ? `data.${next}` : `agents.${owner}.data.${next}`)
+  }
+  const num = (key: string, hint: string) => (
+    <Row key={key} label={key} problems={problems(key)}>
+      <Text number label={key} value={typeof e[key] === 'number' ? String(e[key]) : ''} parse={asNumber} onCommit={(v) => set(key, v)} placeholder={hint} />
+    </Row>
+  )
+  const label = DATA_LABEL[e.kind] ?? 'Data'
+  return (
+    <>
+      <Head name={name} kind={label} icon={label} text={`${DATA_TEXT[e.kind] ?? ''} ${owner === null ? 'Of Main.' : `Of agent type ${owner}; every agent's values are pooled.`}`} />
+      <Section title="General">
+        <Row label="name" problems={[...own, ...problems('kind')]}><Text mono label="name" value={name} onCommit={setName} /></Row>
+        {e.kind === 'statistics' && (
+          <Row label="continuous" problems={problems('continuous')}>
+            <label className="small"><input type="checkbox" aria-label="continuous" checked={e.continuous === true} onChange={(ev) => set('continuous', ev.target.checked ? true : undefined)} /> a level held over time, its mean weighed by time</label>
+          </Row>
+        )}
+        {e.kind === 'output' && <ValueField label="value" value={e.value} set={(x) => set('value', x)} problems={problems('value')} />}
+      </Section>
+      {e.kind === 'dataset' && (
+        <Section title="Sampling">
+          <ValueField label="value" value={e.value} set={(x) => set('value', x)} problems={problems('value')} />
+          {num('every', 'none: filled by hand')}
+          {num('first', 'default: 0')}
+          {num('keep', 'default: every point')}
+        </Section>
+      )}
+      {e.kind === 'histogram' && <Section title="Bins">{num('bins', 'default: 10')}{num('low', 'from the values')}{num('high', 'from the values')}</Section>}
     </>
   )
 }

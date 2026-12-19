@@ -3,15 +3,19 @@
 // params, vars, functions, events, populations, and agents.
 import { blocks, pools, type Doc } from './doc'
 
-export type List = 'params' | 'vars' | 'functions' | 'events' | 'populations'
+export type List = 'params' | 'vars' | 'functions' | 'events' | 'populations' | 'data'
 export type Owner = string | null // null: Main; else an agent type's name
 export interface El { name: string; x?: number; y?: number; [key: string]: any }
 
-export const MAIN_LISTS: List[] = ['populations', 'params', 'vars', 'functions', 'events']
-export const AGENT_LISTS: List[] = ['params', 'vars', 'functions', 'events']
+export const MAIN_LISTS: List[] = ['populations', 'params', 'vars', 'functions', 'events', 'data']
+export const AGENT_LISTS: List[] = ['params', 'vars', 'functions', 'events', 'data']
 // The catalog's element kind and the name a new one starts with.
-export const KIND: Record<List, string> = { params: 'param', vars: 'var', functions: 'function', events: 'event', populations: 'population' }
-const BASE: Record<List, string> = { params: 'parameter', vars: 'variable', functions: 'function', events: 'event', populations: 'population' }
+export const KIND: Record<List, string> = { params: 'param', vars: 'var', functions: 'function', events: 'event', populations: 'population', data: 'data' }
+const BASE: Record<List, string> = { params: 'parameter', vars: 'variable', functions: 'function', events: 'event', populations: 'population', data: 'data' }
+// Data elements (charts and data, stage 3): the palette's name of each kind, and a new one's first name.
+export const DATA_KINDS: Record<string, string> = { 'Data Set': 'dataset', Statistics: 'statistics', 'Histogram Data': 'histogram', Output: 'output' }
+export const DATA_LABEL: Record<string, string> = Object.fromEntries(Object.entries(DATA_KINDS).map(([k, v]) => [v, k]))
+const DATA_BASE: Record<string, string> = { dataset: 'dataset', statistics: 'statistics', histogram: 'histogram_data', output: 'output' }
 export const TRIGGER_KEYS: Record<string, string[]> = { once: ['at'], cyclic: ['every', 'first'], rate: ['rate'], manual: [] }
 const TIMES = ['at', 'first', 'every', 'rate']
 const NEEDS: Record<string, [string, number] | null> = { once: ['at', 0], cyclic: ['every', 1], rate: ['rate', 1], manual: null }
@@ -52,7 +56,8 @@ export function fresh(base: string, names: string[]): string {
   }
 }
 
-function starts(doc: Doc, l: List): Record<string, unknown> {
+function starts(doc: Doc, l: List, kind?: string): Record<string, unknown> {
+  if (l === 'data') return { kind, ...(kind === 'histogram' ? { bins: 10 } : kind === 'output' ? { value: { code: '0' } } : {}) }
   if (l === 'params') return { default: 0 }
   if (l === 'vars') return { initial: 0 }
   if (l === 'functions') return { args: '', body: 'pass' }
@@ -61,9 +66,10 @@ function starts(doc: Doc, l: List): Record<string, unknown> {
   return { ...(first ? { agent: first } : {}), size: 0 }
 }
 
-export function addElement(doc: Doc, owner: Owner, l: List, x: number, y: number): { doc: Doc; name: string } {
-  const name = fresh(BASE[l], taken(doc, owner))
-  return { doc: withList(doc, owner, l, [...list(doc, owner, l), { name, ...starts(doc, l), ...at(x, y) }]), name }
+// `kind`: a data element's (dataset, statistics, histogram, output).
+export function addElement(doc: Doc, owner: Owner, l: List, x: number, y: number, kind?: string): { doc: Doc; name: string } {
+  const name = fresh(l === 'data' ? DATA_BASE[kind ?? ''] ?? 'data' : BASE[l], taken(doc, owner))
+  return { doc: withList(doc, owner, l, [...list(doc, owner, l), { name, ...starts(doc, l, kind), ...at(x, y) }]), name }
 }
 
 const edit = (doc: Doc, owner: Owner, l: List, name: string, fix: (e: El) => El) =>

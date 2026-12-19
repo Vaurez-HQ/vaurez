@@ -57,8 +57,23 @@ export const STATECHART_CHIPS: Chip[] = [
   { type: 'Branch', group: 'Statechart', text: 'A decision that takes no time: conditions, then a default.' },
   { type: 'Final state', group: 'Statechart', text: 'Entering it ends the statechart.' },
 ]
-// What an agent type's canvas takes; everything else belongs on Main's.
-export const ON_AGENT = new Set(['Parameter', 'Variable', 'Function', 'Event', 'Agent type', ...STATECHART_CHIPS.map((c) => c.type)])
+// AnyLogic's Analysis palette: data elements collect numbers in the run; charts draw the trace.
+export const ANALYSIS_CHIPS: Chip[] = [
+  { type: 'Data Set', group: 'Data', text: 'Points (x, y): sampled every so often, or added by hand.' },
+  { type: 'Statistics', group: 'Data', text: 'Values added during the run: count, mean, min, max, std.' },
+  { type: 'Histogram Data', group: 'Data', text: 'Values added during the run, counted in bins.' },
+  { type: 'Output', group: 'Data', text: 'One number worked out when the run ends.' },
+  { type: 'Time Plot', group: 'Charts', text: 'Values over time, as lines.' },
+  { type: 'Time Stack Chart', group: 'Charts', text: 'Values over time, stacked.' },
+  { type: 'Plot', group: 'Charts', text: 'A Data Set\'s points, x against y.' },
+  { type: 'Bar Chart', group: 'Charts', text: 'Values now, a bar each.' },
+  { type: 'Stack Chart', group: 'Charts', text: 'Values now, stacked in one bar.' },
+  { type: 'Pie Chart', group: 'Charts', text: 'Values now, as shares of a whole.' },
+  { type: 'Histogram', group: 'Charts', text: 'Histogram Data or Statistics, counted in bins.' },
+]
+// What an agent type's canvas takes; everything else belongs on Main's (charts are Main's only).
+export const ON_AGENT = new Set(['Parameter', 'Variable', 'Function', 'Event', 'Agent type', ...STATECHART_CHIPS.map((c) => c.type),
+  'Data Set', 'Statistics', 'Histogram Data', 'Output'])
 
 // `agentTab`: an agent type's canvas is showing, so only its kinds of element can be placed.
 export function Palette({ types, about, onAdd, agentTab }: { types: string[]; about: About; onAdd: (type: string) => void; agentTab: boolean }) {
@@ -72,7 +87,7 @@ export function Palette({ types, about, onAdd, agentTab }: { types: string[]; ab
   const searching = query.trim() !== ''
   const sections: [string, [string, Chip[]][]][] = [
     ['Process', filter(chips(types, about), query)],
-    ...([['Agent', AGENT_CHIPS], ['Statechart', STATECHART_CHIPS], ['Space', SPACE_CHIPS], ['Presentation', PRESENT_CHIPS]] as const)
+    ...([['Agent', AGENT_CHIPS], ['Statechart', STATECHART_CHIPS], ['Analysis', ANALYSIS_CHIPS], ['Space', SPACE_CHIPS], ['Presentation', PRESENT_CHIPS]] as const)
       .map(([name, cs]): [string, [string, Chip[]][]] => [name, filter(cs, query)]),
   ].filter(([, groups]) => groups.length > 0) as [string, [string, Chip[]][]][]
   const chip = (c: Chip) => {
@@ -105,7 +120,7 @@ export function Palette({ types, about, onAdd, agentTab }: { types: string[]; ab
             <button className="group-name" aria-expanded={open} onClick={() => fold(section)}><Icon name={open ? 'down' : 'right'} />{section}<span className="count">{n}</span></button>
             {open && groups.map(([group, cs]) => (
               <div key={group}>
-                {section === 'Process' && <div className="subgroup">{group}</div>}
+                {(section === 'Process' || section === 'Analysis') && <div className="subgroup">{group}</div>}
                 {cs.map(chip)}
               </div>
             ))}
