@@ -338,3 +338,21 @@ def test_vz_edit_stops_an_experiment_on_exit(folder, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         cli.main(["edit", str(folder)])
     assert sorted(closed) == ["experiments", "runs"]
+
+
+def test_a_child_that_cannot_start_leaves_no_work_folder(client, folder, monkeypatch):
+    import subprocess
+    put(client, "e", recipe(), create=True)
+
+    def no(*a, **k):
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(subprocess, "Popen", no)
+    with pytest.raises(OSError):
+        client.app.state.experiments.start(folder / "e.vzexp.json", folder / "e.vzexp", "e", "mm1.vz.json")
+    assert [p.name for p in folder.iterdir() if p.name.startswith(".")] == []
+    assert client.get("/api/experiment/run").json()["state"] == "idle"
+    r = start(client, "e")  # through the route: a clear refusal, not a crash
+    assert r.status_code == 400 and "Too many open files" in r.json()["detail"]
+    assert [p.name for p in folder.iterdir() if p.name.startswith(".")] == []
+

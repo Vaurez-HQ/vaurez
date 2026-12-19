@@ -355,9 +355,13 @@ class Experiments:
                 raise HTTPException(409, "an experiment is already running")
             id = self._status["id"] + 1
             work = Path(tempfile.mkdtemp(dir=recipe.parent, prefix=".vz-experiment-"))
-            self._proc = subprocess.Popen(
-                [sys.executable, "-m", "vz.serve.runner", "--experiment", str(recipe), str(work)],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                self._proc = subprocess.Popen(
+                    [sys.executable, "-m", "vz.serve.runner", "--experiment", str(recipe), str(work)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            except BaseException:  # no child (out of processes or files): its folder must not stay
+                shutil.rmtree(work, ignore_errors=True)
+                raise
             self._path, self._work, self._started = recipe, work, time.monotonic()
             self._status = {"state": "running", "id": id, "name": name, "file": file}
             threading.Thread(target=self._follow, args=(self._proc, id, work, kept), daemon=True).start()
