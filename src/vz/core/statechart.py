@@ -320,6 +320,10 @@ class Chart:
             if v == 0:
                 return  # rate 0 never fires
             v = 0.0 if v == math.inf else m.rng.expovariate(v)
+        if t.internal and v == 0:  # it records nothing, so no row limit would stop it
+            raise SimError(f"{self.owner!r}: statechart {self.decl.name}, internal transition {t.name} has "
+                           f"{t.trigger} {t.value if t.trigger == 'timeout' else 'inf'} at t={m.env.now}: "
+                           f"it would fire for ever")
         self._pending[i] = m.env.now + v
         m.env.timeout(v).callbacks.append(lambda _: self._due())
 
@@ -386,6 +390,7 @@ class Chart:
 
 
 ROUNDS = 1000  # condition rounds at one time before a run is called a loop
+ZERO_TIME_LIMIT = 1_000_000  # messages delivered in one settling, as the model's limit on rows at one time
 
 
 def settle(m):
@@ -393,7 +398,7 @@ def settle(m):
     deliver the next message, and again, until no message is left."""
     m._depth += 1
     try:
-        rounds = 0
+        rounds = delivered = 0
         while True:
             while m._conds:
                 fired = [c for c in sorted(m._conds, key=lambda c: c.key) if c._condition()]
@@ -406,6 +411,10 @@ def settle(m):
                                    f"{who}; a condition that stays true after its transition loops")
             if not m._mail:
                 return
+            delivered += 1
+            if delivered > ZERO_TIME_LIMIT:  # messages record nothing, so no row limit would stop a loop of them
+                raise SimError(f"{ZERO_TIME_LIMIT:,} messages delivered at t={m.env.now} without time advancing: "
+                               f"do two agents answer each other's messages for ever?")
             deliver(m, *m._mail.popleft())
     finally:
         m._depth -= 1

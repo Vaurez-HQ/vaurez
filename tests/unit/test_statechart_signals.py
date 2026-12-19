@@ -173,3 +173,24 @@ def test_main_statechart_names_and_no_arrival():
     with pytest.raises(ValueError, match="main does not move"):
         m.statechart("walk", initial="A", states=[state("A"), state("B")],
                      transitions=[transition("A", "B", arrival=True)])
+
+
+def test_zero_time_loops_that_record_nothing_are_errors_not_hangs():
+    class Spin(Agent):
+        sc = statechart(initial="A", states=[state("A")],
+                        transitions=[transition("A", "A", internal=True, timeout=0.0)])
+
+    m = Model()
+    m.population("pop", Spin, size=1)
+    with pytest.raises(SimError, match="internal transition A->A has timeout 0.0 at t=0: it would fire for ever"):
+        m.run(until=1)
+
+    class Echo(Agent):
+        def on_message(self, msg, sender):
+            self.send(msg, sender)
+
+    m = Model()
+    m.population("pop", Echo, size=2)
+    m.event("go", lambda main: next(iter(main.pop)).send("ping", main.pop), at=1.0)
+    with pytest.raises(SimError, match="1,000,000 messages delivered at t=1.0 without time advancing"):
+        m.run(until=2)
