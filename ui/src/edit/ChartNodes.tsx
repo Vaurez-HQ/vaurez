@@ -4,7 +4,7 @@
 // curves with an icon at the start for their trigger. An internal transition is a loop in its state.
 import { BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, Position, useInternalNode, type EdgeProps, type NodeProps } from '@xyflow/react'
 import type { ReactNode } from 'react'
-import type { ChartNode } from './statecharts'
+import { initialArrow, type ChartNode } from './statecharts'
 
 export interface StateData extends Omit<ChartNode, 'id' | 'kind' | 'x' | 'y'> { bad: boolean; onPick: (key: string) => void; onResize: (b: { x: number; y: number; w: number; h: number }) => void; [k: string]: unknown }
 
@@ -115,11 +115,19 @@ export function TransitionEdge({ id, source, target, data, selected, markerEnd, 
   const a = useInternalNode(source), b = useInternalNode(target)
   if (!a || !b) return null
   const ca = centre(a), cb = centre(b)
+  if (d.kind === 'initial') { // a composite's initial: a dot by the child's corner and a short dashed arrow to its edge
+    const { from, to } = initialArrow({ x: cb.x - cb.w / 2, y: cb.y - cb.h / 2, w: cb.w, h: cb.h })
+    return (
+      <>
+        <circle cx={from.x} cy={from.y} r={3.5} fill="#3b4350" />
+        <BaseEdge id={id} path={`M ${from.x} ${from.y} L ${to.x} ${to.y}`} markerEnd={markerEnd} style={{ ...style, strokeDasharray: '4 3' }} />
+      </>
+    )
+  }
   const mx = (ca.x + cb.x) / 2, my = (ca.y + cb.y) / 2
   const len = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1
   const ctl = { x: mx - ((cb.y - ca.y) / len) * d.offset, y: my + ((cb.x - ca.x) / len) * d.offset }
-  // a composite's initial starts by its name, at its top left, not from its middle
-  const s = d.kind === 'initial' ? { x: ca.x - ca.w / 2 + 14, y: ca.y - ca.h / 2 + 26 } : rim(ca, ctl), t = rim(cb, ctl)
+  const s = rim(ca, ctl), t = rim(cb, ctl)
   const path = `M ${s.x} ${s.y} Q ${ctl.x} ${ctl.y} ${t.x} ${t.y}`
   const q = (u: number) => ({ x: (1 - u) ** 2 * s.x + 2 * (1 - u) * u * ctl.x + u ** 2 * t.x, y: (1 - u) ** 2 * s.y + 2 * (1 - u) * u * ctl.y + u ** 2 * t.y })
   const icon = q(Math.min(0.5, 18 / len)), mid = q(0.5)
@@ -130,7 +138,7 @@ export function TransitionEdge({ id, source, target, data, selected, markerEnd, 
       : (by < 0 ? 'translate(-50%, -100%) translate(0, -4px)' : 'translate(-50%, 4px)')
   return (
     <>
-      <BaseEdge id={id} path={path} markerEnd={markerEnd} style={{ ...style, ...(d.kind === 'initial' ? { strokeDasharray: '4 3' } : {}), ...(selected ? { strokeWidth: 2.5 } : {}) }} interactionWidth={14} />
+      <BaseEdge id={id} path={path} markerEnd={markerEnd} style={{ ...style, ...(selected ? { strokeWidth: 2.5 } : {}) }} interactionWidth={14} />
       {d.kind === 'transition' && (
         <EdgeLabelRenderer>
           <div className="sc-edge-icon" style={{ transform: `translate(-50%, -50%) translate(${icon.x}px, ${icon.y}px)` }}><TriggerIcon trigger={d.trigger} /></div>

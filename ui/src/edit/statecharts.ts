@@ -292,3 +292,16 @@ export function resizeState(doc: Doc, owner: Owner, chart: string, name: string,
     return out
   })
 }
+
+// The dashed arrow that marks a composite's initial child, in canvas units: from a dot just above
+// and left of the child's top left corner to the child's edge, toward its corner, so it never
+// crosses the child's name in the middle.
+export function initialArrow(child: { x: number; y: number; w: number; h: number }): { from: { x: number; y: number }; to: { x: number; y: number } } {
+  const from = { x: child.x - 22, y: child.y - 18 }
+  const aim = { x: child.x + Math.min(16, child.w / 4), y: child.y + Math.min(12, child.h / 4) } // a point just inside the corner
+  // where the segment from `from` toward `aim` meets the box: on its top edge or its left edge
+  const dx = aim.x - from.x, dy = aim.y - from.y
+  const tTop = (child.y - from.y) / dy, tLeft = (child.x - from.x) / dx
+  const t = Math.max(tTop, tLeft) // the later of the two crossings is the one on the box
+  return { from, to: { x: from.x + dx * t, y: from.y + dy * t } }
+}

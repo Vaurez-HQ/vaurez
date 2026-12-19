@@ -151,3 +151,19 @@ test('a resize settles parents again: a box that now covers a state takes it, on
   expect(ss[2].parent).toBeUndefined()
   expect(ss[1].initial).toBeUndefined()
 })
+
+test('a composite\'s initial arrow starts by the child\'s top left corner, ends on its edge, and keeps clear of its label', async () => {
+  const { initialArrow } = await import('./statecharts')
+  const child = { x: 330, y: 110, w: 130, h: 46 } // the Working of the composite screenshot
+  const { from, to } = initialArrow(child)
+  expect(from.x).toBeLessThan(child.x)
+  expect(from.y).toBeLessThan(child.y)
+  const onEdge = Math.abs(to.x - child.x) < 0.01 || Math.abs(to.y - child.y) < 0.01
+  expect(onEdge && to.x >= child.x - 0.01 && to.x <= child.x + child.w && to.y >= child.y - 0.01 && to.y <= child.y + child.h).toBe(true)
+  // the label's box (the middle half of the state) is never touched by the segment
+  const label = { x0: child.x + child.w / 4, x1: child.x + (3 * child.w) / 4, y0: child.y + child.h / 4, y1: child.y + (3 * child.h) / 4 }
+  for (let k = 0; k <= 100; k++) {
+    const p = { x: from.x + ((to.x - from.x) * k) / 100, y: from.y + ((to.y - from.y) * k) / 100 }
+    expect(p.x >= label.x0 && p.x <= label.x1 && p.y >= label.y0 && p.y <= label.y1).toBe(false)
+  }
+})
