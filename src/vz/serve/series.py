@@ -31,6 +31,10 @@ def series(table, rep: int, t0: float, t1: float, points: int) -> dict:
         "out": {b: pts(s) for b, s in outs.items()},
         **({"populations": {p["name"]: pts(stats.population_levels(table, p["name"], rep)) for p in g["populations"]}}
            if g.get("populations") else {}),
+        **({"states": {p["name"]: {c: {leaf: pts(lv) for leaf, lv in stats.state_levels(table, p["name"], c, rep).items()}
+                                   for c in g["statecharts"][p["agent"]]}
+                       for p in g.get("populations", []) if p["agent"] in g["statecharts"]}}
+           if g.get("statecharts") else {}),
     }
 
 

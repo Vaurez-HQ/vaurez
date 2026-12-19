@@ -650,6 +650,37 @@ def pool_levels(table, pool, rep=0) -> dict:
     return out
 
 
+def state_levels(table, pop, chart, rep=0) -> dict:
+    """Per leaf state of `chart`, the count of population `pop`'s agents in it over time, as step
+    series {leaf: [(t, count), ...]} in the header's order of leaves."""
+    g = meta(table)["graph"]
+    agent = next(p["agent"] for p in g["populations"] if p["name"] == pop)
+    out = {leaf: [(0.0, 0)] for leaf in g["statecharts"][agent][chart]}
+    now = {}  # agent -> its leaf
+
+    def step(leaf, t, d):
+        out[leaf].append((t, out[leaf][-1][1] + d))
+
+    for r in rows(table):
+        if r[0] != rep or r[5] is not None or r[3] not in ("create", "attr", "destroy"):
+            continue
+        e, t = r[4], r[2]
+        if r[3] == "create":
+            d = json.loads(r[9])
+            if d.get("population") == pop:
+                now[e] = d["attrs"][chart]
+                step(now[e], t, 1)
+        elif e in now and r[3] == "attr":
+            leaf = json.loads(r[9]).get(chart)
+            if leaf is not None:
+                step(now[e], t, -1)
+                now[e] = leaf
+                step(leaf, t, 1)
+        elif e in now:
+            step(now.pop(e), t, -1)
+    return out
+
+
 def population_levels(table, name, rep=0) -> list:
     """Size of population `name` over time as a step series [(t, size), ...]."""
     out, members = [(0.0, 0)], set()

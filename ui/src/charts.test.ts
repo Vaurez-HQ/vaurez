@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { caption, charts, liveValues, upTo, upToLive } from './charts'
+import { caption, charts, liveValues, stack, upTo, upToLive } from './charts'
 
 test('upTo drops points after t and keeps columns aligned', () => {
   const s = { t: [0, 1, 2, 3], y: [[5, 6, 7, 8], [1, 2, 3, 4]] }
@@ -44,4 +44,22 @@ test('a chart per population: its size over time, live from the agents in the st
   const st: any = { where: {}, pools: {}, out: {}, vars: {}, agents: { 1: 'passengers', 2: 'passengers', 3: 'crew' } }
   expect(liveValues({ kind: 'population', name: 'passengers' }, st)).toEqual([2])
   expect(caption({ kind: 'population', name: 'passengers' }, st)).toBe('passengers: 2 agents')
+})
+
+test('a stacked chart per population and statechart, in the states fills, live from the mirror', () => {
+  const graph = {
+    populations: [{ name: 'people', agent: 'Person' }],
+    statecharts: { Person: { adoption: ['Potential', 'Adopter'], mood: ['Calm', 'Cross'] } },
+    statechart_fills: { Person: { chart: 'adoption', fills: { Potential: '#8ab4f8', Adopter: '#f28b82' } } },
+  }
+  const s = { t: [0, 1], states: { people: { adoption: { Potential: [5, 3], Adopter: [0, 2] }, mood: { Calm: [5, 5], Cross: [0, 0] } } } }
+  const cs = charts(s, graph)
+  expect(cs.map((c) => [c.kind, c.name, c.labels])).toEqual([
+    ['states', 'people.adoption', ['Potential', 'Adopter']], ['states', 'people.mood', ['Calm', 'Cross']]])
+  expect(cs[0].colors).toEqual(['#8ab4f8', '#f28b82'])
+  expect(cs[1].colors).toHaveLength(2)
+  expect(stack([[5, 3], [0, 2]])).toEqual([[5, 3], [5, 5]])
+  const st = { charts: { people: { adoption: { Potential: 1, Adopter: 4 } } } } as any
+  expect(liveValues(cs[0], st)).toEqual([1, 4])
+  expect(caption(cs[0], st)).toBe('people adoption: Potential 1, Adopter 4')
 })

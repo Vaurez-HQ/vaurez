@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { getSeries } from './api'
-import { caption, charts, liveValues, upToLive, type Chart } from './charts.ts'
+import { caption, charts, liveValues, stack, upToLive, type Chart } from './charts.ts'
 import type { State } from './replay'
 
 const COLORS = ['#0e7a62', '#9ca4b0'] // --accent and --ink-4 of index.css
@@ -11,6 +11,11 @@ function Plot({ g, t, end, state }: { g: Chart; t: number; end: number; state: S
   const host = useRef<HTMLDivElement>(null)
   const plot = useRef<uPlot | null>(null)
   const cur = useRef(t)
+  // A states chart is stacked: each band's top is a running sum, drawn top band first, each filled
+  // to zero, so the bands below paint over the ones above.
+  const stacked = g.kind === 'states'
+  const order = g.labels.map((_, i) => (stacked ? g.labels.length - 1 - i : i))
+  const color = (i: number) => g.colors?.[i] ?? COLORS[i % COLORS.length]
   useEffect(() => {
     const el = host.current!
     const u = new uPlot(
@@ -22,7 +27,7 @@ function Plot({ g, t, end, state }: { g: Chart; t: number; end: number; state: S
         scales: { x: { time: false, range: () => [0, end] } },
         // small axes, so the line gets the height
         axes: [{ size: 28 }, { size: 34 }].map((a) => ({ ...a, font: '10px system-ui', stroke: '#6b7482', grid: { stroke: '#e9ecf1', width: 1 }, ticks: { stroke: '#e1e4ea', width: 1 } })),
-        series: [{}, ...g.labels.map((label, i) => ({ label, stroke: COLORS[i % COLORS.length], width: 1.5 }))],
+        series: [{}, ...order.map((i) => ({ label: g.labels[i], stroke: color(i), width: stacked ? 1 : 1.5, ...(stacked ? { fill: color(i) } : {}) }))],
         hooks: {
           // Playhead cursor line.
           draw: [(u) => {
@@ -47,18 +52,20 @@ function Plot({ g, t, end, state }: { g: Chart; t: number; end: number; state: S
   useEffect(() => {
     cur.current = t
     const s = upToLive(g.series, t, state ? liveValues(g, state) : null)
-    plot.current?.setData([s.t, ...s.y] as uPlot.AlignedData)
+    const y = stacked && s.t.length ? stack(s.y) : s.y
+    plot.current?.setData([s.t, ...order.map((i) => y[i])] as uPlot.AlignedData)
   }, [g, t, state])
   return (
-    <div className="plot" data-chart={g.name}>
+    <div className="plot" data-chart={g.name} data-kind={g.kind}>
       <h4>{caption(g, state)}</h4>
       <div ref={host} />
+      {stacked && <div className="plot-legend">{g.labels.map((l, i) => <span key={l}><i style={{ background: color(i) }} />{l}</span>)}</div>}
     </div>
   )
 }
 
 // One small chart per pool, block, exit, and variable. One fetch per rep for the whole run; drawn only up to the playhead.
-export function Charts({ rep, end, t, state }: { rep: number; end: number; t: number; state: State | null }) {
+export function Charts({ rep, end, t, state, graph }: { rep: number; end: number; t: number; state: State | null; graph?: any }) {
   const [groups, setGroups] = useState<Chart[]>([])
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
@@ -68,7 +75,7 @@ export function Charts({ rep, end, t, state }: { rep: number; end: number; t: nu
     getSeries(rep, 0, end, 400).then(
       (s) => {
         if (!live) return
-        setGroups(charts(s))
+        setGroups(charts(s, graph))
       },
       (e: Error) => live && setErr(e.message),
     )

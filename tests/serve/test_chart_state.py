@@ -43,3 +43,15 @@ def test_counts_by_leaf_and_each_agents_leaf_over_time():
 def test_a_trace_without_statecharts_has_no_chart_parts(hospital):
     s = new_state(json.loads(hospital.schema.metadata[b"vz"]))
     assert "charts" not in s and "chart_of" not in s
+
+
+def test_state_levels_and_the_series_count_each_leaf_over_time():
+    from vz.serve.series import series
+    from vz.stats import state_levels
+    tbl = table()
+    lv = state_levels(tbl, "cells", "sc")
+    assert lv["A"] == [(0.0, 0), (0.0, 1), (0.0, 2), (1.0, 1), (1.0, 0), (1.5, 1), (2.5, 0)]
+    assert lv["Gone"] == [(0.0, 0), (3.0, 1), (3.0, 0), (3.0, 1), (3.0, 0), (4.5, 1), (4.5, 0)]
+    s = series(tbl, 0, 0, 10, 11)
+    assert s["states"]["cells"]["sc"]["B1"] == [0, 2, 2, 1, 1, 0, 0, 0, 0, 0, 0]
+    assert set(s["states"]["cells"]["sc"]) == {"A", "B1", "Gone"}
