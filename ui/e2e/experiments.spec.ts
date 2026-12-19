@@ -121,6 +121,14 @@ test('a shipped recipe opened with no edit is not written', async ({ page }) => 
   await expect(exp.locator('tr[data-input="multiplier"]')).toContainText('param multiplier')
   await expect(exp.getByLabel('values of multiplier')).toHaveValue('1, 1.1, 1.2')
   await expect(exp.locator('tr[data-metric]')).toHaveCount(5)
+  // every box on the page has the editor's field look, the metric names and the range boxes too
+  await exp.getByRole('button', { name: 'range of multiplier' }).click()
+  const looks = await exp.locator('input').evaluateAll((els) => els.map((e) => {
+    const c = getComputedStyle(e)
+    return `${e.getAttribute('aria-label')}: ${c.paddingLeft} ${c.minHeight}`
+  }))
+  expect(looks.length).toBeGreaterThan(10)
+  for (const l of looks) expect(l).toMatch(/: 8px 28px$/)
   await page.waitForTimeout(1500) // longer than the save's wait after an edit
   await saved(page)
   expect(statSync(join(dir, 'shipped_scenarios.vzexp.json')).mtimeMs).toBe(before)

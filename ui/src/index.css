@@ -435,9 +435,12 @@ button.link { border: 0; background: none; box-shadow: none; padding: 0; height:
 .exp-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .exp-add select { max-width: 420px; }
 .values-cell { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.values-cell .range input { width: 64px; }
+.values-cell .range { display: inline-flex; gap: 6px; align-items: center; }
+.values-cell .range input { width: 72px; }
+.exp-add input { width: 180px; }
+.exp-table .textbox input { width: 200px; }
 .textbox { display: inline-flex; flex-direction: column; gap: 2px; }
-input.bad { border-color: var(--bad, #c0392b); }
+input.bad { border-color: var(--danger); }
 .exp-downloads { display: flex; gap: 16px; margin: 4px 0 10px; font-size: 12.5px; }
 .exp-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .exp-chart { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--bg, #fff); min-width: 0; }

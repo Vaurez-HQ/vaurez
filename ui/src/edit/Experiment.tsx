@@ -30,7 +30,7 @@ function NumberBox({ label, value, onCommit, int = false }: { label: string; val
   const [text, setText] = useState(value === undefined ? '' : String(value))
   useEffect(() => { setText((t) => (Number(t) === value ? t : value === undefined ? '' : String(value))) }, [value])
   return (
-    <input aria-label={label} inputMode="decimal" value={text} className={text.trim() && !Number.isFinite(Number(text)) ? 'bad' : ''}
+    <input type="text" aria-label={label} inputMode="decimal" value={text} className={text.trim() && !Number.isFinite(Number(text)) ? 'bad' : ''}
       onChange={(e) => {
         setText(e.target.value)
         const v = Number(e.target.value)
@@ -47,7 +47,7 @@ function TextBox({ label, value, commit }: { label: string; value: string; commi
   const done = () => { if (text !== value) setError(commit(text)) }
   return (
     <span className="textbox">
-      <input aria-label={label} value={text} className={error ? 'bad' : ''} onChange={(e) => setText(e.target.value)} onBlur={done}
+      <input type="text" aria-label={label} value={text} className={error ? 'bad' : ''} onChange={(e) => setText(e.target.value)} onBlur={done}
         onKeyDown={(e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') { setText(value); setError(null) } }} />
       {error && <span className="bad small" role="alert">{error}</span>}
     </span>
@@ -263,7 +263,7 @@ function ValuesCell({ name, list, onSet }: { name: string; list: Scalar[] | unde
         ? (
           <span className="range">
             {(['from', 'to', 'step'] as const).map((k) => (
-              <input key={k} aria-label={`${k} of ${name}`} placeholder={k} value={range[k]} onChange={(e) => setRange({ ...range, [k]: e.target.value })} />
+              <input type="text" key={k} aria-label={`${k} of ${name}`} placeholder={k} value={range[k]} onChange={(e) => setRange({ ...range, [k]: e.target.value })} />
             ))}
             <button onClick={() => {
               try { onSet(rangeList(Number(range.from), Number(range.to), Number(range.step))); setRange(null); setError(null) } catch (e) { setError((e as Error).message) }
@@ -347,7 +347,7 @@ function Metrics({ recipe, choices, onChange }: { recipe: Recipe; choices: Choic
           <option value="">a metric</option>
           {offered.map((x) => <option key={x} value={x}>{x}</option>)}
         </select>
-        <input aria-label="new metric name" placeholder="name (optional)" value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input type="text" aria-label="new metric name" placeholder="name (optional)" value={label} onChange={(e) => setLabel(e.target.value)} />
         <button onClick={add} disabled={!metric || (scope !== 'system' && !item)}>Add metric</button>
       </div>
     </>
