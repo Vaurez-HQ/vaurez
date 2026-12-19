@@ -181,3 +181,11 @@ def test_describe_lists_data_and_chart_kinds():
     assert d["charts"]["series"] == ["title", "source", "color"]
     assert "series" in d["charts"]["keys"] and "window" in d["charts"]["keys"]
     json.dumps(d)
+
+
+def test_a_bad_state_parent_with_a_state_source_is_a_problem_not_a_crash():
+    for parent in (["a"], {"x": 1}):
+        doc = {"vz_model": 1, "agents": [{"name": "P", "statecharts": [{"name": "mood", "initial": "Calm", "states": [
+            {"name": "Calm"}, {"name": "Upset", "parent": parent}]}]}], "populations": [{"name": "ps", "agent": "P"}],
+            "charts": [{"name": "c", "kind": "time_stack", "series": [{"source": ["population", "ps", "mood.Calm"]}]}]}
+        assert any(p["where"].startswith("agents.P.statecharts.mood") for p in problems(doc))

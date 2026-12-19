@@ -856,7 +856,7 @@ def _charts_problems(doc, pool_ids, block_ids, add):
 
     def leaves(agent, chart):
         states = items(next((c for c in items(agents.get(agent), "statecharts") if name(c) == chart), None), "states")
-        parents = {s.get("parent") for s in states}
+        parents = {s.get("parent") for s in states if isinstance(s.get("parent"), str)}
         return [n for s in states if (n := name(s)) and n not in parents and s.get("kind", "state") != "branch"], \
             any(name(c) == chart for c in items(agents.get(agent), "statecharts"))
 
