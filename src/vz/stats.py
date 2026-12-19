@@ -380,7 +380,7 @@ def _one_rep(rs, blocks, until, warm):
             blocked[b].set(t, blocked[b].level - 1)
         if kind == "gate":
             gate.setdefault(b, _Step(warm)).set(t, int(json.loads(data)["open"]))
-        if kind == "move":
+        if kind == "move" and b is not None:  # an agent's walk (block null) is not a Move block's
             d = json.loads(data)
             lengths, speeds = walks.setdefault(b, ([], []))
             if t >= warm:

@@ -170,3 +170,11 @@ def test_on_arrival_may_walk_on_and_remove_itself():
     r = m.run(until=20)
     assert [(t, d["to"]) for t, e, b, d in moves(r)] == [(0.0, "c"), (3.0, "b")]
     assert [t for t, *_ in rows(r, ("destroy",))] == [7.0]
+
+
+def test_agent_walks_add_no_block_stats():
+    from vz.stats import per_rep
+    m = model()
+    m.event("go", lambda main: main.ws.add(at="a").move_to("b"), at=0)
+    keys = per_rep(m.run(until=10).trace)[0]
+    assert not [k for k in keys if k[1] is None or k[2] in ("mean_distance", "mean_speed")]
