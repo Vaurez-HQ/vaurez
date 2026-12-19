@@ -3,10 +3,13 @@ import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { getSeries } from './api'
 import { stack } from './charts'
-import { boxes, chartData, least, live, most, PALETTE, type ChartDecl, type Drawn } from './dashboard.ts'
+import { boxes, chartData, least, live, most, PALETTE, ticks, type ChartDecl, type Drawn } from './dashboard.ts'
 import type { State } from './replay'
 
 const fmt = (v: number | null | undefined) => (v === null || v === undefined ? 'none' : String(+v.toFixed(3)))
+const short = (v: number) => String(+v.toPrecision(3)) // an x label: 3 significant figures
+// label every n-th x tick so labels stand at least 36 pixels apart
+const every = (xt: [number, number][]) => (xt.length > 1 ? Math.max(1, Math.ceil(36 / Math.abs(xt[1][1] - xt[0][1] || 36))) : 1)
 
 function TimeChart({ c, d, w, h, start, stop }: { c: ChartDecl; d: Drawn; w: number; h: number; start: number; stop: number }) {
   const host = useRef<HTMLDivElement>(null)
@@ -41,14 +44,21 @@ function TimeChart({ c, d, w, h, start, stop }: { c: ChartDecl; d: Drawn; w: num
 // plot, bar, stack, pie, histogram: SVG in a w by h box, with a little room for the axis words.
 function Svg({ c, d, w, h }: { c: ChartDecl; d: Drawn; w: number; h: number }) {
   const color = (i: number) => c.series[i].color ?? PALETTE[i % PALETTE.length]
-  const L = 40, B = 22, T = 6, R = 8
+  const L = 40, B = 22, T = 6, R = 18
   const iw = Math.max(1, w - L - R), ih = Math.max(1, h - T - B)
-  const axis = (lo: number, hi: number) => (
-    <g fontSize="10" fill="#6b7482">
+  // y gridlines and labels at round ticks; on x, labels at the given (value, pixel) pairs
+  const axis = (lo: number, hi: number, yt = ticks(lo, hi, 4), xt: [number, number][] = []) => (
+    <g fontSize="10" fill="#6b7482" className="axis">
+      {yt.map((v) => {
+        const y = T + ih - ((v - lo) / (hi - lo || 1)) * ih
+        return <g key={`y${v}`} className="ytick"><line x1={L} y1={y} x2={L + iw} y2={y} stroke="#eef0f3" /><text x={L - 4} y={y + 3} textAnchor="end">{fmt(v)}</text></g>
+      })}
       <line x1={L} y1={T + ih} x2={L + iw} y2={T + ih} stroke="#c9ced6" />
       <line x1={L} y1={T} x2={L} y2={T + ih} stroke="#c9ced6" />
-      <text x={L - 4} y={T + 8} textAnchor="end">{fmt(hi)}</text>
-      <text x={L - 4} y={T + ih} textAnchor="end">{fmt(lo)}</text>
+      {xt.map(([v, x], i) => (
+        <g key={`x${i}`} className="xtick"><line x1={x} y1={T + ih} x2={x} y2={T + ih + 3} stroke="#c9ced6" />
+          {i % every(xt) === 0 && <text x={x} y={T + ih + 14} textAnchor="middle">{short(v)}</text>}</g>
+      ))}
     </g>
   )
   if (c.kind === 'pie') {
@@ -100,15 +110,16 @@ function Svg({ c, d, w, h }: { c: ChartDecl; d: Drawn; w: number; h: number }) {
   if (c.kind === 'histogram') {
     const e = d.edges!, counts = d.counts!
     if (!e.length) return <svg width={w} height={h} data-marks={0}><text x={w / 2} y={h / 2} textAnchor="middle" fontSize="11" fill="#6b7482">no values yet</text></svg>
-    const top = Math.max(1, most(counts.flat()))
+    const yt = ticks(0, Math.max(1, most(counts.flat())), 4).filter(Number.isInteger) // counts are whole
+    if (yt[yt.length - 1] < most(counts.flat())) yt.push(yt[yt.length - 1] + (yt.length > 1 ? yt[1] - yt[0] : 1))
+    const top = yt[yt.length - 1]
     const nb = e.length - 1, k = counts.length, bw = iw / nb
+    // every bin edge when there are 12 bins or fewer, else round ticks over the range
+    const xv = nb <= 12 ? e : ticks(e[0], e[nb])
+    const xt: [number, number][] = xv.map((v) => [v, L + ((v - e[0]) / (e[nb] - e[0] || 1)) * iw])
     return (
       <svg width={w} height={h} data-marks={counts.flat().reduce((a, b) => a + b, 0)}>
-        {axis(0, top)}
-        <g fontSize="10" fill="#6b7482">
-          <text x={L} y={h - 6}>{fmt(e[0])}</text>
-          <text x={L + iw} y={h - 6} textAnchor="end">{fmt(e[nb])}</text>
-        </g>
+        {axis(0, top, yt, xt)}
         {counts.map((cs, s) => cs.map((n, b) => n ? (
           <rect key={`${s}.${b}`} x={L + b * bw + (s * bw) / k + 1} y={T + ih - (n / top) * ih} width={Math.max(1, bw / k - 2)} height={(n / top) * ih} fill={color(s)} />
         ) : null))}
@@ -122,7 +133,7 @@ function Svg({ c, d, w, h }: { c: ChartDecl; d: Drawn; w: number; h: number }) {
   const px = (v: number) => L + ((v - x0) / (x1 - x0 || 1)) * iw, py = (v: number) => T + ih - ((v - y0) / (y1 - y0 || 1)) * ih
   return (
     <svg width={w} height={h} data-marks={xs.length}>
-      {axis(y0, y1)}
+      {axis(y0, y1, ticks(y0, y1, 4), ticks(x0, x1, 5).map((v) => [v, px(v)]))}
       {d.x!.map((col, s) => col.map((x, i) => x === null ? null : <circle key={`${s}.${i}`} cx={px(x)} cy={py(d.y![s][i] as number)} r={2.5} fill={color(s)} />))}
     </svg>
   )

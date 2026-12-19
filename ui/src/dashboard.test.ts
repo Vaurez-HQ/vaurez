@@ -53,3 +53,13 @@ test('a histogram of many values draws: no spread of every value into Math.min o
   expect(d.edges).toEqual([0, 249.75, 499.5, 749.25, 999])
   expect(d.counts![0].reduce((a, b) => a + b, 0)).toBe(200_000)
 })
+
+import { ticks } from './dashboard.ts'
+
+test('ticks: round steps of 1, 2, or 5 times a power of ten, inside the range', () => {
+  expect(ticks(0, 1000)).toEqual([0, 200, 400, 600, 800, 1000])
+  expect(ticks(0, 3)).toEqual([0, 0.5, 1, 1.5, 2, 2.5, 3])
+  expect(ticks(4.41, 28.81)).toEqual([5, 10, 15, 20, 25])
+  expect(ticks(0, 0.3)).toEqual([0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3])
+  expect(ticks(2, 2)).toEqual([2])
+})

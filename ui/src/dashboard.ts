@@ -190,3 +190,13 @@ export function live(d: Drawn, c: ChartDecl, graph: any, st: State | null, t: nu
   }
   return d
 }
+
+// Axis ticks: about `want` round steps (1, 2, or 5 times a power of ten) inside [lo, hi].
+export function ticks(lo: number, hi: number, want = 6): number[] {
+  if (!(hi > lo)) return [lo]
+  const raw = (hi - lo) / want, mag = 10 ** Math.floor(Math.log10(raw)), norm = raw / mag
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag
+  const out: number[] = []
+  for (let i = Math.ceil(lo / step - 1e-9); i * step <= hi + step * 1e-9; i++) out.push(+(i * step).toFixed(12))
+  return out
+}

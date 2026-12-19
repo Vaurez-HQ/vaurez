@@ -52,6 +52,9 @@ test('Kanjurmarg replays and its Dashboard draws the Time Plot and the Histogram
   // the histogram holds one value per FOB a minute so far: minutes 1 to floor(t)
   expect(await marks()).toBe(2 * Math.min(59, Math.floor(t)))
   await expect(plot.locator('canvas')).toBeVisible()
+  // a bar can be read: 10 bins, so a label at each of the 11 edges, and round ticks up the y axis
+  await expect(hist.locator('.xtick')).toHaveCount(11)
+  expect(await hist.locator('.ytick').count()).toBeGreaterThanOrEqual(3)
   if (shots) await page.screenshot({ path: join(shots, 'kanjurmarg-dashboard.png') })
 })
 
