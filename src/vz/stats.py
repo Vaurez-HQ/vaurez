@@ -81,6 +81,7 @@ def per_rep(table) -> list:
     blocks = [b["id"] for b in m["graph"]["blocks"]]
     pools = [p["id"] for p in m["graph"].get("pools", [])]
     waits_at = _waits_at(m)
+    pops = [p["name"] for p in m["graph"].get("populations", [])]
     services = {b["id"]: b["options"] for b in m["graph"]["blocks"] if b["type"] == "Service"}
     size = {p["id"]: p["size"] for p in m["graph"].get("pools", [])}
     return [{**_one_rep(by_rep[rep], blocks, m["until"], m["warmup"]),
@@ -88,7 +89,7 @@ def per_rep(table) -> list:
              **_stations_rep(by_rep[rep], services, size, m["until"], m["warmup"]),
              **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"]),
              **_vars_rep(by_rep[rep], m["until"], m["warmup"]),
-             **_populations_rep(by_rep[rep], m["until"], m["warmup"]),
+             **_populations_rep(by_rep[rep], m["until"], m["warmup"], pops),
              **_custom_rep(by_rep[rep], m["warmup"])} for rep in range(m["replications"])]
 
 
@@ -301,10 +302,13 @@ def _vars_rep(rs, until, warm):
 LOST = '{"lost": true}'
 
 
-def _populations_rep(rs, until, warm):
+def _populations_rep(rs, until, warm, pops=()):
     """Per population: agents created and removed after warm, size over [warm, until] (time
-    average, max, final), and the mean time alive of removed agents created after warm."""
-    size, peak, created, removed, lives = {}, {}, defaultdict(int), defaultdict(int), defaultdict(list)
+    average, max, final), and the mean time alive of removed agents created after warm. Every
+    population in `pops` (the header's) starts at size 0, so one that never had an agent has
+    its zeros; its mean time alive is missing (NaN), as an average of nothing is."""
+    size, peak, created, removed, lives = {p: _Step(warm) for p in pops}, {}, defaultdict(int), defaultdict(int), \
+        defaultdict(list)
     member = {}  # agent -> (population, t created)
     for _, _, t, kind, e, b, _, _, _, data in rs:
         if b is not None:

@@ -50,3 +50,11 @@ def test_littles_law_mean_size_is_rate_times_life():
     r = m.run(until=2000, warmup=100, replications=5)
     est = r.stats[("population", "ps", "mean_size")]
     assert abs(est.mean - 10.0) <= est.half99, est
+
+
+def test_a_population_that_never_had_an_agent_has_size_zero_not_missing():
+    r = model([]).run(until=10, replications=2)
+    for rep in per_rep(r.trace):
+        got = {k[2]: v for k, v in rep.items() if k[:2] == ("population", "ps")}
+        assert math.isnan(got.pop("mean_time_alive"))  # an average of no lives is missing, not 0
+        assert got == {"created": 0, "removed": 0, "mean_size": 0.0, "max_size": 0, "final_size": 0}
