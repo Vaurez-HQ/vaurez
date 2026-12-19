@@ -1,6 +1,6 @@
 # vz status
 
-vz is a discrete-event simulator for queues, resources, and flows: clinics, emergency departments, factories, service desks. You can build a model in Python or draw it in a visual editor, run it, watch it replay on a flowchart or a 2D floor plan, and get a report. Every run records a full trace of what happened, and the same seed always gives exactly the same trace.
+vz is a simulator for queues, resources, and flows (clinics, emergency departments, factories, service desks) and for agents that act on their own: passengers crossing a station, people adopting a product. You can build a model in Python or draw it in a visual editor, run it, watch it replay on a flowchart, a 2D floor plan, or a dashboard of charts, and get a report. Every run records a full trace of what happened, and the same seed always gives exactly the same trace.
 
 ## What it can do today
 
@@ -30,12 +30,32 @@ vz is a discrete-event simulator for queues, resources, and flows: clinics, emer
 - Parameter Variation: run every combination of the values you list for your inputs.
 - Monte Carlo: run the same inputs many times, or draw uncertain inputs from a distribution, and see the spread of outcomes.
 - Sensitivity Analysis: move one input at a time and see how far each result moves from the baseline.
-- Every run keeps its inputs and its seed, so any single result can be rerun and checked. From the command line or Python; not yet in the editor.
+- Every run keeps its inputs and its seed, so any single result can be rerun and checked. From the editor, the command line, or Python.
 
 **Get results**
 - An HTML report with waiting times, queue lengths, utilization, throughput, and charts per block, resource, and variable.
 - Walking results: distance and time walked per walking step, per route, and per entity, so you can compare layouts on numbers rather than by eye.
 - Command line tools to run models, inspect traces, and produce reports, for scripting and batch work.
+
+## Added in Phases 7 to 10
+
+**Agents (Phase 7, `docs/superpowers/specs/2026-12-19-agent-layer-design.md`).** Agent types with parameters, variables, functions, and events (once, every so often, at a rate, or on demand); populations of agents made and removed during a run; Main as the model's own agent; agents that walk the floor to places or points. The editor has AnyLogic's shape: a Model tree, a palette in sections, one canvas per agent type, and properties in folding sections. Checked by Kanjurmarg station, rebuilt from an AnyLogic model, which agrees on 15 of 15 numbers at 99%.
+
+**Statecharts (Phase 8, `docs/superpowers/specs/2026-12-19-statecharts-design.md`).** States, composite states, branches, and final states on an agent type or Main, with transitions by timeout, rate, condition, message, and arrival; messages between agents. Agents take their state's colour on the floor, the replay charts each population by state, and statecharts are drawn and edited on the canvas. Checked by Bass diffusion against the Bass curve.
+
+**Experiments in the editor (Phase 9, `docs/superpowers/specs/2026-12-19-editor-experiments-design.md`).** Parameter Variation, Monte Carlo, and Sensitivity Analysis set up, run, and read in the editor, from lists of what the model offers, with progress, cancel, charts, and the result kept beside the model.
+
+**Charts and data elements (Phase 10, `docs/superpowers/specs/2026-12-19-charts-data-design.md`).** Data Set, Statistics, Histogram Data, and Output collect numbers during a run, on Main or on agents, and experiments read them. Seven chart kinds (Time Plot, Time Stack Chart, Plot, Bar Chart, Stack Chart, Pie Chart, Histogram) are placed by the modeller and drawn live at the playhead on the replay's Dashboard, in the editor's Results tab, on Main's canvas, and in the report, which also gains a Data table.
+
+## Left open
+
+- Drawing floor markup directly on Main's canvas (it is drawn in the floor editor), and an agent type's look on its own canvas.
+- Agents in the Flow view of a model with both blocks and agents.
+- Main's statecharts in the replay charts; history states; an entry point inside a composite state; summing composite states in the stats; statecharts on entity types.
+- Agent networks; agents inside agents.
+- Histogram2D, Time Color Chart, charts on an agent type's canvas, and chart data export.
+- A population's start values are typed as JSON text in the editor.
+- Parallel replications; optimization and calibration; comparing two results.
 
 ## How the engine works
 
@@ -59,11 +79,11 @@ vz is a discrete-event simulator for queues, resources, and flows: clinics, emer
 - **Against another simulator.** Results are checked against Ciw, an independent queueing library.
 - **On random models.** Property-based testing generates thousands of random models and checks every trace for consistency: no entity in two places, no resource over capacity, no time running backward.
 - **For determinism.** The same seed gives a byte-identical trace, on every run.
-- **On realistic models.** Six end-to-end models, including a hospital emergency department and a hospital floor with walking, had their expected numbers written down before they first ran.
+- **On realistic models.** Eight end-to-end models, including a hospital emergency department, a hospital floor with walking, Kanjurmarg station (checked against an AnyLogic model), and Bass diffusion (checked against the Bass curve), had their expected numbers written down before they first ran.
 - **Under attack.** A dedicated round of adversarial tests feeds the engine bad input, edge cases, and hostile models. Bad input gives a clear error naming the block; it never gives a silent wrong answer or a hang.
 - **In the browser.** The editor and replay have their own unit tests and a browser test suite that builds a model, saves it, runs it, and replays it.
 
-Over 1,350 engine tests and over 100 interface tests run on every change.
+Over 1,900 engine tests, over 170 interface unit tests, and 42 browser tests run on every change.
 
 ## What's next
 
