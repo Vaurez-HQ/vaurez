@@ -883,18 +883,8 @@ def _charts_problems(doc, pool_ids, block_ids, add):
             at = f"{where}.{key}"
             if key not in CHART_KEYS:
                 add(at, f"unknown key for a chart; allowed: {', '.join(CHART_KEYS)}")
-            elif key == "title" and not isinstance(v, str):
-                add(at, "must be a string")
-            elif key in ("x", "y", "y_min", "y_max") and not _num(v):
-                add(at, "must be a number")
-            elif key in ("w", "h", "window") and not (_num(v) and v > 0):
-                add(at, "must be a number above 0")
-            elif key == "window" and kind is not None and kind not in _TIME_KINDS:
-                add(at, "only a time_plot or time_stack takes a window")
-            elif key == "legend" and not isinstance(v, bool):
-                add(at, "must be true or false")
-        if _num(c.get("y_min")) and _num(c.get("y_max")) and not c["y_min"] < c["y_max"]:
-            add(f"{where}.y_max", "must be above y_min")
+        for key, message in dt.option_problems(kind, {k: v for k, v in c.items() if k in CHART_KEYS and k not in ("name", "kind", "series")}):
+            add(f"{where}.{key}", message)
         series = c.get("series")
         if not isinstance(series, list):
             add(f"{where}.series", "must be a list of series" if "series" in c else "a chart needs at least one series")
@@ -906,11 +896,11 @@ def _charts_problems(doc, pool_ids, block_ids, add):
             if not isinstance(sr, dict):
                 add(at, "must be an object")
                 continue
-            for key, v in sr.items():
+            for key in sr:
                 if key not in SERIES_KEYS:
                     add(f"{at}.{key}", f"unknown key for a series; allowed: {', '.join(SERIES_KEYS)}")
-                elif key in ("title", "color") and not isinstance(v, str):
-                    add(f"{at}.{key}", "must be a string")
+            for key, message in dt.series_problems(sr):
+                add(f"{at}.{key}", message)
             if "source" not in sr:
                 add(f"{at}.source", "a series needs a source")
             elif kind is not None and (message := source(sr["source"], kind)):

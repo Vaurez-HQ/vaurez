@@ -65,3 +65,23 @@ def test_both_twins_give_the_same_charts(stem):
     fl = load(f"examples/dogfood/{stem}.vz.json")
     a, b = meta(py.run(until=1).trace)["graph"]["charts"], meta(fl.run(until=1).trace)["graph"]["charts"]
     assert a == b and len(a) == (2 if stem == "kanjurmarg" else 1)
+
+
+@pytest.mark.parametrize("kind, kw, message", [
+    ("time_plot", {"window": "5"}, "chart c: window: must be a number above 0"),
+    ("time_plot", {"w": -1}, "chart c: w: must be a number above 0"),
+    ("time_plot", {"y_min": "0"}, "chart c: y_min: must be a number"),
+    ("time_plot", {"y_min": 5, "y_max": 5}, "chart c: y_max: must be above y_min"),
+    ("bar", {"window": 5}, "chart c: window: only a time_plot or time_stack takes a window"),
+    ("bar", {"legend": "yes"}, "chart c: legend: must be true or false"),
+    ("bar", {"title": 3}, "chart c: title: must be a string"),
+    ("bar", {"x": float("nan")}, "chart c: x: must be a number"),
+])
+def test_option_values_are_checked_as_the_model_file_checks_them(kind, kw, message):
+    with pytest.raises(ValueError, match=message):
+        model().chart("c", kind, SERIES, **kw)
+
+
+def test_a_series_title_or_color_must_be_a_string():
+    with pytest.raises(ValueError, match="chart c: series 0: color: must be a string"):
+        model().chart("c", "bar", [{"source": ["var", "n"], "color": 3}])

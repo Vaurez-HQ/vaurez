@@ -376,6 +376,32 @@ def source_problem(src, chart_kind, has) -> str | None:
     return None
 
 
+def option_problems(kind, options) -> list:
+    """[(key, message)] for a chart's option values: numbers for x, y, y_min, y_max; above 0 for w,
+    h, window; a window only on the time kinds; true or false for legend; a string title; y_min
+    below y_max. The model file and the engine both ask this."""
+    out = []
+    for key, v in options.items():
+        if key == "title" and not isinstance(v, str):
+            out.append((key, "must be a string"))
+        elif key in ("x", "y", "y_min", "y_max") and not _finite(v):
+            out.append((key, "must be a number"))
+        elif key in ("w", "h", "window") and not (_finite(v) and v > 0):
+            out.append((key, "must be a number above 0"))
+        elif key == "window" and kind in CHART_KINDS and kind not in TIME_KINDS:
+            out.append((key, "only a time_plot or time_stack takes a window"))
+        elif key == "legend" and not isinstance(v, bool):
+            out.append((key, "must be true or false"))
+    if _finite(options.get("y_min")) and _finite(options.get("y_max")) and not options["y_min"] < options["y_max"]:
+        out.append(("y_max", "must be above y_min"))
+    return out
+
+
+def series_problems(s) -> list:
+    """[(key, message)] for a series' title and color: strings."""
+    return [(k, "must be a string") for k in ("title", "color") if k in s and not isinstance(s[k], str)]
+
+
 def chart(name, kind, series, options) -> dict:
     """A chart as the header holds it: {"name", "kind", "series", ...options}, checked for its form
     (its sources are checked against the model when the run starts). Raises ValueError."""
@@ -390,6 +416,8 @@ def chart(name, kind, series, options) -> dict:
             raise ValueError(f"{where}: unknown option {k!r}; there are {', '.join(CHART_KEYS[2:])}")
     if not isinstance(series, (list, tuple)) or not series:
         raise ValueError(f"{where}: a chart needs at least one series")
+    for k, message in option_problems(kind, options):
+        raise ValueError(f"{where}: {k}: {message}")
     out = []
     for i, s in enumerate(series):
         if not isinstance(s, dict) or "source" not in s:
@@ -397,6 +425,8 @@ def chart(name, kind, series, options) -> dict:
         bad = [k for k in s if k not in SERIES_KEYS]
         if bad:
             raise ValueError(f"{where}: series {i} has unknown key {bad[0]!r}; there are {', '.join(SERIES_KEYS)}")
+        for k, message in series_problems(s):
+            raise ValueError(f"{where}: series {i}: {k}: {message}")
         out.append({**s, "source": list(s["source"]) if isinstance(s["source"], (list, tuple)) else s["source"]})
     c = {"name": name, "kind": kind, "series": out, **options}
     try:
