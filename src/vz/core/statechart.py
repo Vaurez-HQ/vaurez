@@ -411,6 +411,7 @@ def settle(m):
                                    f"{who}; a condition that stays true after its transition loops")
             if not m._mail:
                 return
+            rounds = 0  # the limit is on rounds in a row; each delivery starts again
             delivered += 1
             if delivered > ZERO_TIME_LIMIT:  # messages record nothing, so no row limit would stop a loop of them
                 raise SimError(f"{ZERO_TIME_LIMIT:,} messages delivered at t={m.env.now} without time advancing: "

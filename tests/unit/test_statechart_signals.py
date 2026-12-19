@@ -194,3 +194,20 @@ def test_zero_time_loops_that_record_nothing_are_errors_not_hangs():
     m.event("go", lambda main: next(iter(main.pop)).send("ping", main.pop), at=1.0)
     with pytest.raises(SimError, match="1,000,000 messages delivered at t=1.0 without time advancing"):
         m.run(until=2)
+
+
+def test_the_condition_round_limit_counts_rounds_after_each_message_not_over_all_of_them():
+    class Ready(Agent):
+        ready = var(False)
+        sc = statechart(initial="Wait", states=[state("Wait"), state("Go")],
+                        transitions=[transition("Wait", "Go", condition=lambda self: self.ready)])
+
+        def on_message(self, msg, sender):
+            self.ready = True
+
+    m = Model()
+    m.population("people", Ready, size=1500)
+    m.event("go", lambda main: main.send("go", main.people), at=1.0)
+    r = m.run(until=2)
+    assert sum(1 for _, s in [(t, d) for t, k, d in events(r, ("t", "kind", "data")) if k == "attr"]
+               if s == '{"sc": "Go"}') == 1500
