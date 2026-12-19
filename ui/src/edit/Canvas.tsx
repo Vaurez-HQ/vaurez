@@ -9,6 +9,7 @@ import { elementNodes, floorBox } from './onecanvas'
 
 const nodeTypes = { block: BlockNode, pool: PoolNode, element: ElementNode, floor: FloorNode }
 export const FLOOR = '#floor' // the floor's node id: no block id holds a #
+const FIRST_MIN = 0.8 // the first view's least zoom: element labels stay readable
 export const DRAG_TYPE = 'application/vz-block'
 
 function poolSummary(p: Record<string, any>): string {
@@ -106,7 +107,11 @@ export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, 
   useEffect(() => {
     if (!measured || fitted.current) return
     fitted.current = true
-    void flow.fitView({ maxZoom: 1, padding: '8%' })
+    // The first view shows the flowchart and the elements, never smaller than labels can be read;
+    // the floor (often much bigger) is a pan, a zoom, or Fit View away.
+    // ponytail: FIRST_MIN fixed at 0.8; a model wider than the window opens on its middle, not all of it
+    const mine = flow.getNodes().filter((n) => n.id !== FLOOR).map((n) => ({ id: n.id }))
+    void flow.fitView({ nodes: mine.length ? mine : undefined, maxZoom: 1, minZoom: FIRST_MIN, padding: '8%' })
   }, [measured, flow])
 
   // stable, or React Flow reports the selection again on every render

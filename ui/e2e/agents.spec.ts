@@ -94,6 +94,7 @@ test('a floor model shows its blocks and its floor on one canvas; the floor open
   const floor = page.locator('.react-flow__node[data-id="#floor"]')
   await expect(floor).toBeVisible()
   await expect(page.getByRole('button', { name: 'Logic', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Fit View' }).click() // the first view is the flowchart; the floor is beside it
   await floor.dblclick()
   await expect(page.getByRole('toolbar', { name: 'Floor tools' })).toBeVisible()
   await page.getByRole('button', { name: 'Back to the canvas' }).click()
@@ -208,12 +209,14 @@ test('Kanjurmarg built from an empty model in the editor gives the shipped model
   await floorField(page, 'speed \\(units per time unit\\)').press('Enter')
   await page.getByRole('button', { name: 'Back to the canvas' }).click()
   await expect(page.getByRole('tabpanel', { name: 'Problems' })).toHaveText('Nothing to fix.')
-  await page.getByRole('button', { name: 'Fit View' }).click()
+  await save(page)
+  await page.reload() // the first view a user gets of the saved model
+  await expect(page.locator('.react-flow__node[data-id="events.naval_in"]')).toBeVisible()
+  await page.waitForTimeout(500)
   await shot('main-canvas')
   await page.locator('.react-flow__node[data-id="events.naval_in"]').click()
   await expect(head(page)).toHaveText('naval_in - Event')
   await shot('properties')
-  await save(page)
 
   // run it on the screen
   answer(page)
@@ -265,4 +268,20 @@ test('a rename to a name already taken is refused, in the panel and in the tree'
   await save(page)
   expect(read('taken.vz.json').vars.map((v: { name: string }) => v.name)).toEqual(['x', 'variable'])
   expect(read('taken.vz.json').agents.map((a: { name: string }) => a.name)).toEqual(['MyAgent', 'MyAgent_2'])
+})
+
+test('on open, Main\'s canvas is at a zoom where an element\'s label can be read', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  copyFileSync(join(repo, 'examples/dogfood/kanjurmarg.vz.json'), path('readable.vz.json'))
+  await page.goto('/?file=readable.vz.json')
+  const pane = (await page.locator('.react-flow').boundingBox())!
+  await expect(page.locator('.react-flow__node-element').first()).toBeVisible()
+  await page.waitForTimeout(500) // the first fit, once the nodes are measured
+  const labels = await page.locator('.react-flow__node-element .node-id').evaluateAll((els) => els.map((e) => {
+    const r = e.getBoundingClientRect()
+    return { x: r.x, y: r.y, w: r.width, h: r.height }
+  }))
+  const inView = labels.filter((r) => r.x >= pane.x && r.y >= pane.y && r.x + r.w <= pane.x + pane.width && r.y + r.h <= pane.y + pane.height)
+  expect(inView.length).toBeGreaterThan(3)
+  for (const r of inView) expect(r.h).toBeGreaterThanOrEqual(11) // 12 px type at 1 is about 15.6 high; 11 is the floor
 })
