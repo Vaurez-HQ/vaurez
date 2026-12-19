@@ -214,7 +214,8 @@ class Chart:
 
     # what the engine calls
     def _start(self):
-        self._enter(self.decl.anc[self.decl.first_leaf], record=False)
+        # an agent's first state is in its create row; main has none, so it gets its own row
+        self._enter(self.decl.anc[self.decl.first_leaf], record=isinstance(self.owner, ag.Main))
 
     def _stop(self):
         self._pending.clear()
