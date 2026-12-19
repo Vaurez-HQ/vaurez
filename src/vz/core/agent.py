@@ -316,8 +316,87 @@ class Agent(Entity):
         names = sorted({*d.params, *(n for n, v in d.vars.items() if getattr(v, "traced", True))})
         return {n: getattr(self, n) for n in names}
 
+    # Movement. A walk is one `move` row and one timeout; `_walk` is (t0, time, start, paths, to,
+    # length, token) while it lasts, and a new move, a jump, a stop, or removal drops it.
+    @property
+    def moving(self) -> bool:
+        return self.__dict__.get("_walk") is not None
+
+    def _space(self, what):
+        self._live(what)
+        space = self._pop.model.space
+        if space is None:
+            raise SimError(f"{type(self).__name__}: {what} needs a space (set model.space)")
+        return space
+
     def _halt(self):
-        """Stop whatever the agent is doing in space (its walk); movement fills this in."""
+        """End the walk under way, if any, at the point reached; return where the agent is."""
+        walk = self.__dict__.get("_walk")
+        if walk is not None:
+            t0, time, start, paths, to, length, _ = walk
+            done = length * (self.now - t0) / time if time else length
+            self.at = self._pop.model.space.reached(start, paths, to, done)
+            self._walk = None
+        return self.at
+
+    def move_to(self, to, speed=None, via="straight"):
+        """Walk to `to` (a place id or a point (x, y)) at `speed` (None: this agent's `speed`
+        param if it has one, else the space's), "straight" or over the "paths". Returns at once;
+        `on_arrival` runs on getting there. A move during a walk starts from the point reached."""
+        space = self._space("move_to")
+        m = self._pop.model
+        if via not in ("straight", "paths"):
+            raise SimError(f"{type(self).__name__}: via must be 'straight' or 'paths', got {via!r}")
+        target = _location(m, self, to)
+        if target is None:
+            raise SimError(f"{type(self).__name__}: move_to needs a place or a point, got None")
+        start = self._halt()
+        if start is None:
+            raise SimError(f"{self!r} has no location to walk from: give it one with at= or jump_to")
+        if via == "paths":
+            if not isinstance(target, str):
+                raise SimError(f"{type(self).__name__}: via paths goes to a place, not the point {to!r}")
+            try:
+                paths, length = space.route(start, target)
+            except SimError as ex:
+                raise SimError(f"{self!r}: {str(ex).removeprefix('space: ')}") from None
+        else:
+            paths, length = [], math.dist(space.xy(start), space.xy(target))
+        if speed is None:
+            speed = self.speed if "speed" in type(self)._vz.params else space.speed
+        if isinstance(speed, bool) or not isinstance(speed, numbers.Real) or not speed > 0:
+            raise SimError(f"{self!r}: speed {speed!r} at t={self.now}; a speed must be above 0")
+        time = 0.0 if length == 0 or speed == math.inf else length / speed
+        m.record("move", self, None, data={"from": _json(start), "to": _json(target), "paths": paths,
+                                            "length": float(length), "time": time})
+        self._walk = (self.now, time, start, paths, target, length, tok := object())
+        m.env.timeout(time).callbacks.append(lambda _: self._arrive(tok))
+
+    def _arrive(self, tok):
+        walk = self.__dict__.get("_walk")
+        if walk is None or walk[-1] is not tok:
+            return
+        self._walk = None
+        self.at = walk[4]
+        _act(self, "on_arrival", self.on_arrival)
+
+    def jump_to(self, to):
+        """Be at `to` now: a `move` row with time 0, and no on_arrival."""
+        space = self._space("jump_to")
+        target = _location(self._pop.model, self, to)
+        start = self._halt()
+        length = 0.0 if start is None or target is None else math.dist(space.xy(start), space.xy(target))
+        self._pop.model.record("move", self, None, data={"from": _json(start), "to": _json(target), "paths": [],
+                                                         "length": float(length), "time": 0.0})
+        self.at = target
+
+    def stop(self):
+        """End the walk where it is: a `move` row with time 0 from that point to itself."""
+        self._space("stop")
+        if self.moving:
+            here = self._halt()
+            self._pop.model.record("move", self, None, data={"from": _json(here), "to": _json(here), "paths": [],
+                                                             "length": 0.0, "time": 0.0})
 
     def _live(self, what):
         if self.__dict__.get("_pop") is None or self.__dict__.get("_gone"):
