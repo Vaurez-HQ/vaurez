@@ -362,6 +362,79 @@ def replications(table) -> str:
     return _section("replications", "Per replication system metrics", "".join(figs))
 
 
+def charts(table, m) -> str:
+    """Each chart of the model, as the Dashboard draws it at the end of the run: the time kinds and
+    plot for replication 0; a histogram of the values of every replication; bar and stack one group
+    per replication; pie the mean over replications of each value at the end."""
+    from vz.serve.series import chart_data, data_points, series
+    g = m["graph"]
+    if not g.get("charts"):
+        return ""
+    go, _, _ = _plotly()
+    until, reps = m["until"], m["replications"]
+    first = series(table, 0, 0, until, 400)
+    need_all = any(c["kind"] in ("bar", "stack", "pie") for c in g["charts"])
+    each = [first, *(series(table, r, 0, until, 400) for r in range(1, reps))] if need_all else [first]
+    pooled = dict(first)
+    if g.get("data"):
+        points = [first["data"], *(data_points(table, r) for r in range(1, reps))]
+        pooled["data"] = {n: {k: [x for p in points for x in p[n][k]] for k in ("t", "x", "v")} for n in first["data"]}
+    at_end = [chart_data(g, s, until) for s in each]
+    hist = {d["name"]: d for d in chart_data(g, pooled, until)}
+    figs = []
+    for i, c in enumerate(g["charts"]):
+        names = [x.get("title") or " ".join(x["source"][1:]) for x in c["series"]]
+        colors = [x.get("color") for x in c["series"]]
+        d, k = at_end[0][i], c["kind"]
+        fig = go.Figure()
+        title = c.get("title") or c["name"]
+        if k in ("time_plot", "time_stack"):
+            for j, y in enumerate(d["y"]):
+                fig.add_trace(go.Scatter(x=d["t"], y=y, name=names[j], mode="lines", line_shape="hv",
+                                         line_color=colors[j], **({"stackgroup": "one"} if k == "time_stack" else {})))
+            title += " (replication 0)"
+        elif k == "plot":
+            for j in range(len(names)):
+                fig.add_trace(go.Scatter(x=d["x"][j], y=d["y"][j], name=names[j], mode="markers", marker_color=colors[j]))
+            title += " (replication 0)"
+        elif k == "histogram":
+            h = hist[c["name"]]
+            mids = [(a + b) / 2 for a, b in zip(h["edges"], h["edges"][1:])]
+            for j, counts in enumerate(h["counts"]):
+                fig.add_trace(go.Bar(x=mids, y=counts, name=names[j], marker_color=colors[j]))
+            title += f" (all {reps} replications)"
+        elif k in ("bar", "stack"):
+            runs = [f"Run {r + 1}" for r in range(len(at_end))]
+            for j in range(len(names)):
+                fig.add_trace(go.Bar(x=runs, y=[a[i]["values"][j] for a in at_end], name=names[j], marker_color=colors[j]))
+            fig.update_layout(barmode="stack" if k == "stack" else "group")
+            title += " (at the end, each replication)"
+        else:
+            means = []
+            for j in range(len(names)):
+                vs = [a[i]["values"][j] for a in at_end if a[i]["values"][j] is not None]
+                means.append(max(0, sum(vs) / len(vs)) if vs else 0)
+            fig.add_trace(go.Pie(labels=names, values=means, marker_colors=colors if all(colors) else None, sort=False))
+            title += f" (at the end, mean of {len(at_end)} replications)"
+        fig.update_layout(title=title, height=320, showlegend=c.get("legend", True), xaxis_title="t" if k.startswith("time") else None)
+        if c.get("y_min") is not None or c.get("y_max") is not None:
+            fig.update_yaxes(range=[c.get("y_min"), c.get("y_max")])
+        figs.append(f'<div data-chart="{html.escape(c["name"])}">{_fig(fig)}</div>')
+    return _section("charts", "Charts", "".join(figs))
+
+
+def data_table(st, m) -> str:
+    """Each data element's numbers, mean ± 95% CI over replications."""
+    from vz.stats import DATA_METRICS
+    decls = m["graph"].get("data", [])
+    if not decls:
+        return ""
+    cols = list(dict.fromkeys(x for ms in DATA_METRICS.values() for x in ms))
+    body = [(d["name"], d["kind"] + (" (continuous)" if d.get("continuous") else ""), d.get("agent", "main"),
+             *(st.get(("data", d["name"], c), "") if c in DATA_METRICS[d["kind"]] else "" for c in cols)) for d in decls]
+    return _section("data", "Data (mean ± 95% CI)", _table(("element", "kind", "owner", *cols), body))
+
+
 def build_report(table, by=(), period=None, bin=None) -> str:
     if (period is None) != (bin is None):
         raise ValueError("give both period and bin")
@@ -370,7 +443,7 @@ def build_report(table, by=(), period=None, bin=None) -> str:
     st = summarize(table, by=by)
     body = "".join([header(m), diagram(m), graph(m), summary(st, by), walking(table, m, st),
                     contents(table, m, period, bin), output_rate(table, m, period, bin), pools(table, m),
-                    populations(table, m, st), variables(table, m),
+                    populations(table, m, st), charts(table, m), data_table(st, m), variables(table, m),
                     time_in_system(table, m), replications(table)])
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>vz report</title><style>{CSS}</style>"
             f"<script>{po.get_plotlyjs()}</script></head><body><h1>vz report</h1>{body}</body></html>")
