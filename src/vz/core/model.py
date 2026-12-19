@@ -10,6 +10,7 @@ from importlib.metadata import version
 import simpy
 
 from vz.core import trace
+from vz.core import data as dt
 from vz.core.agent import MAIN_NAMES, Agent, Main, Population, _scope, event
 from vz.core.statechart import statechart
 from vz.core.callables import call
@@ -70,6 +71,7 @@ class Model:
         # Main's elements (agent layer); `main` is made fresh each replication.
         self.params, self.untraced, self.functions, self.populations, self.events = {}, {}, {}, {}, {}
         self.statecharts = {}
+        self.data = {}  # Main's data elements by name (vz.core.data)
         self.main = None
         self._depth, self._mail, self._conds = 0, deque(), set()  # statecharts: actions under way, mail, conditions
 
@@ -80,7 +82,7 @@ class Model:
         if name in MAIN_NAMES or name.startswith("_"):
             raise ValueError(f"{what} {name!r}: {name!r} is a name main already has")
         for group in (self.params, self.vars, self.untraced, self.functions, self.populations, self.events,
-                      self.statecharts, self.blocks, self.pools):
+                      self.statecharts, self.data, self.blocks, self.pools):
             if name in group:
                 raise ValueError(f"duplicate name {name!r}; names are unique across main's elements, blocks, and pools")
 
@@ -89,7 +91,7 @@ class Model:
         if item.id in self.blocks or item.id in self.pools:
             raise ValueError(f"duplicate id {item.id!r}")
         if any(item.id in g for g in (self.params, self.untraced, self.functions, self.populations, self.events,
-                                      self.statecharts)) \
+                                      self.statecharts, self.data)) \
                 or (item.id in self.vars and (self.params or self.populations or self.events)):
             raise ValueError(f"duplicate id {item.id!r}: main already has an element of that name")
         if item.model is not None:
@@ -116,7 +118,7 @@ class Model:
         if name in self.vars:
             raise ValueError(f"duplicate var {name!r}")
         if self.params or self.untraced or self.functions or self.populations or self.events or self.statecharts \
-                or not traced:
+                or self.data or not traced:
             self._new_name(name, "var")
         if not traced:
             self.untraced[name] = initial
@@ -163,6 +165,36 @@ class Model:
             raise ValueError(f"statechart {name}: main does not move, so it has no arrival trigger")
         self.statecharts[name] = c
         return c
+
+    def _data(self, name, decl):
+        self._new_name(name, decl.kind)
+        decl.name = name
+        self.data[name] = decl
+        return decl
+
+    def dataset(self, name, value=None, every=None, first=0, keep=None) -> dt.dataset:
+        """A Data Set of Main; see vz.core.data. `value(main[, rng])`. Read as `model.main.<name>`."""
+        return self._data(name, dt.dataset(value, every, first, keep))
+
+    def statistics(self, name, continuous=False) -> dt.statistics:
+        """A Statistics element of Main; see vz.core.data."""
+        return self._data(name, dt.statistics(continuous))
+
+    def histogram_data(self, name, bins=10, low=None, high=None) -> dt.histogram_data:
+        """A Histogram Data element of Main; see vz.core.data."""
+        return self._data(name, dt.histogram_data(bins, low, high))
+
+    def output(self, name, value) -> dt.output:
+        """An Output of Main: `value(main[, rng])` worked out when each replication ends."""
+        return self._data(name, dt.output(value))
+
+    def data_elements(self) -> list:
+        """(declaration, agent type name or None) of Main's data elements, then those of each
+        population's agent type, each type once."""
+        out = [(d, None) for d in self.data.values()]
+        for agent in dict.fromkeys(p.agent for p in self.populations.values()):
+            out += [(d, agent.__name__) for d in agent._vz.data.values()]
+        return out
 
     @property
     def now(self):
@@ -251,6 +283,17 @@ class Model:
                        f"loop where nothing takes time (zero delays, a zero interarrival without a limit)? "
                        f"Busiest blocks in the last rows: {top or 'none'}")
 
+    def _outputs(self):
+        """Each Output's value as the replication ends: Main's, then each population's agents."""
+        for x in self.main._data.values():
+            if isinstance(x, dt.Output):
+                x._finish()
+        for p in self.populations.values():
+            for a in p:
+                for x in a.__dict__["_data"].values():
+                    if isinstance(x, dt.Output):
+                        x._finish()
+
     def graph(self) -> dict:
         return {
             "blocks": [{"id": b.id, "type": type(b).__name__, **b.params()} for b in self.blocks.values()],
@@ -271,6 +314,7 @@ class Model:
             **({"statechart_fills": fills} if (fills := {
                 p.agent.__name__: cs for p in self.populations.values()
                 if (cs := [{"chart": c.name, "fills": c.fills} for c in p.agent._vz.charts.values() if c.fills])}) else {}),
+            **({"data": [d.header(agent) for d, agent in data]} if (data := self.data_elements()) else {}),
         }
 
     def _elaborate(self):
@@ -291,6 +335,13 @@ class Model:
                         raise SimError(f"{b.id}: asks for {qty} units of {pool.id!r}, which never has more than {pool.size}")
         for b in self.blocks.values():
             b._elaborated()
+        seen = {}  # a data element's stats go by its name, so one name has one owner in the model
+        for d, agent in self.data_elements():
+            if d.name in seen:
+                where = lambda a: "main" if a is None else f"agent type {a!r}"
+                raise SimError(f"data element {d.name!r} is declared on {where(seen[d.name])} and on {where(agent)}; "
+                               f"a data element's name is unique in the model")
+            seen[d.name] = agent
 
     def run(self, until, replications=1, warmup=0.0, on_rep=None) -> "RunResult":
         """`on_rep(rep)`, if given, is called as each replication starts (for progress)."""
@@ -326,9 +377,12 @@ class Model:
                         p._start()
                     for h in vars(self.main.events).values():
                         h._start()
+                    for x in self.main._data.values():
+                        x._start()
                     for c in self.main._charts.values():
                         c._start()
                 self.env.run(until=until)
+                self._outputs()
             except Exception as ex:
                 _locate(ex, self)
                 raise

@@ -1,0 +1,327 @@
+"""Data elements: Data Set, Statistics, Histogram Data, and Output. Declared as class attributes of
+an agent type, or on Main with `model.dataset(name, ...)` and so on; read during a run as
+`self.<name>` (or `main.<name>`). Each `add` records a `custom` row with block null:
+{"data": name, "v": v}, with "x" for a Data Set and "owner" (the agent's id) on an agent. An Output
+records one such row when the run ends. Everything resets every replication.
+Spec: docs/superpowers/specs/2026-12-19-charts-data-design.md
+"""
+import math
+import numbers
+from collections import deque
+
+from vz.core.callables import call
+from vz.core.errors import SimError
+
+
+def _finite(v) -> bool:
+    return isinstance(v, numbers.Real) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _check(where, key, v, above0=False):
+    if not _finite(v) or not (v > 0 if above0 else v >= 0):
+        raise ValueError(f"{where}: {key} must be a number {'above 0' if above0 else '>= 0'}, got {v!r}")
+    return v
+
+
+class _Decl:
+    """A data element's declaration. Its runtime object per owner is in the owner's `_data`."""
+    kind = ""
+
+    def __init__(self, name=None):
+        self.name = name
+
+    def __set_name__(self, owner, name):
+        if self.name is not None and self.name != name:
+            raise TypeError(f"{owner.__name__}: {self.kind} {self.name!r} is assigned to {name!r}; "
+                            f"a data element's name is its attribute's")
+        self.name = name
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        d = obj.__dict__.get("_data")
+        if d is None:
+            raise SimError(f"{obj!r}: {self.kind} {self.name} needs an agent in a population")
+        return d[self.name]
+
+    def numbers(self) -> dict:
+        """The declared numbers, for the trace header."""
+        return {}
+
+    def header(self, agent=None) -> dict:
+        return {"name": self.name, "kind": self.kind, **self.numbers(), **({} if agent is None else {"agent": agent})}
+
+
+class _Element:
+    def __init__(self, decl, owner, model):
+        self.decl, self.owner, self.model = decl, owner, model
+        self.where = f"{owner!r}, {'histogram data' if decl.kind == 'histogram' else decl.kind} {decl.name}"
+
+    @property
+    def name(self):
+        return self.decl.name
+
+    def _number(self, v, what="add"):
+        if not _finite(v):
+            raise SimError(f"{self.where}: {what} takes a finite number, got {v!r}")
+        return v
+
+    def _record(self, **data):
+        if self.owner.__dict__.get("_gone"):
+            raise SimError(f"{self.where}: its agent was removed")
+        row = {"data": self.name, **data}
+        if self.owner.__dict__.get("_pop") is not None:
+            row["owner"] = self.owner.id
+        self.model.record("custom", data=row)
+
+    def _start(self):
+        pass
+
+    def _stop(self):
+        pass
+
+
+class statistics(_Decl):
+    """`add(v)`; then `count`, `mean`, `min`, `max`, `std` (sample), `sum`, and `ci(0.95)`.
+    `continuous=True`: `add(v)` sets a level, and `mean` and `std` are weighted by the time each
+    level was held, from the first add up to now."""
+    kind = "statistics"
+
+    def __init__(self, continuous=False, name=None):
+        super().__init__(name)
+        if not isinstance(continuous, bool):
+            raise ValueError(f"statistics: continuous must be true or false, got {continuous!r}")
+        self.continuous = continuous
+
+    def numbers(self):
+        return {"continuous": self.continuous}
+
+    def _new(self, owner, model):
+        return Statistics(self, owner, model)
+
+
+class Statistics(_Element):
+    def __init__(self, decl, owner, model):
+        super().__init__(decl, owner, model)
+        self.count, self.sum, self.min, self.max = 0, 0.0, math.nan, math.nan
+        self._mean = self._m2 = 0.0  # Welford, for the discrete mean and std
+        self._t0 = self._t = self._level = None  # continuous: first add, last change, level held
+        self._area = self._area2 = 0.0
+
+    def add(self, v):
+        self._number(v)
+        self._record(v=v)
+        self.count += 1
+        self.sum += v
+        self.min = v if self.count == 1 else min(self.min, v)
+        self.max = v if self.count == 1 else max(self.max, v)
+        d = v - self._mean
+        self._mean += d / self.count
+        self._m2 += d * (v - self._mean)
+        if self.decl.continuous:
+            now = self.model.env.now
+            if self._t0 is None:
+                self._t0 = now
+            else:
+                self._area += self._level * (now - self._t)
+                self._area2 += self._level ** 2 * (now - self._t)
+            self._level, self._t = v, now
+
+    def _weighted(self):
+        """(time, area, area of squares) from the first add up to now."""
+        dt = self.model.env.now - self._t
+        return self.model.env.now - self._t0, self._area + self._level * dt, self._area2 + self._level ** 2 * dt
+
+    @property
+    def mean(self):
+        if not self.count:
+            return math.nan
+        if not self.decl.continuous:
+            return self._mean
+        span, area, _ = self._weighted()
+        return area / span if span else self._level
+
+    @property
+    def std(self):
+        if not self.decl.continuous:
+            return math.sqrt(self._m2 / (self.count - 1)) if self.count > 1 else math.nan
+        if not self.count:
+            return math.nan
+        span, area, area2 = self._weighted()
+        return math.sqrt(max(0.0, area2 / span - (area / span) ** 2)) if span else 0.0
+
+    def ci(self, level=0.95):
+        """(low, high): the t interval of the mean at `level`; NaNs with fewer than 2 values or
+        for a continuous statistic (its values are not a sample)."""
+        from vz.stats import t_quantile
+        if self.decl.continuous or self.count < 2:
+            return math.nan, math.nan
+        half = t_quantile((1 + level) / 2, self.count - 1) * self.std / math.sqrt(self.count)
+        return self.mean - half, self.mean + half
+
+
+class histogram_data(_Decl):
+    """`add(v)`; `count`, `mean`, and `bins()` as (low, high, count). With no range the bins are
+    fixed from the values so far (the trace holds them all, so nothing is lost). A value outside a
+    given range is counted and in the mean, but in no bin."""
+    kind = "histogram"
+
+    def __init__(self, bins=10, low=None, high=None, name=None):
+        super().__init__(name)
+        if isinstance(bins, bool) or not isinstance(bins, int) or bins < 1:
+            raise ValueError(f"histogram_data: bins must be an int >= 1, got {bins!r}")
+        for k, v in (("low", low), ("high", high)):
+            if v is not None and not _finite(v):
+                raise ValueError(f"histogram_data: {k} must be a number, got {v!r}")
+        if low is not None and high is not None and not low < high:
+            raise ValueError(f"histogram_data: low must be below high, got {low!r} and {high!r}")
+        self.bins, self.low, self.high = bins, low, high
+
+    def numbers(self):
+        return {"bins": self.bins, "low": self.low, "high": self.high}
+
+    def _new(self, owner, model):
+        return HistogramData(self, owner, model)
+
+
+class HistogramData(_Element):
+    # ponytail: every value is kept, for bins from the data; a fixed range could keep counts only
+    def __init__(self, decl, owner, model):
+        super().__init__(decl, owner, model)
+        self.values = []
+
+    def add(self, v):
+        self._number(v)
+        self._record(v=v)
+        self.values.append(v)
+
+    @property
+    def count(self):
+        return len(self.values)
+
+    @property
+    def mean(self):
+        return math.fsum(self.values) / len(self.values) if self.values else math.nan
+
+    def bins(self) -> list:
+        return bin_counts(self.values, self.decl.bins, self.decl.low, self.decl.high)
+
+
+def bin_counts(values, n, low=None, high=None) -> list:
+    """[(low, high, count)] of `n` equal bins; the last bin holds its high end. A missing end is
+    the values' own; with no values and a missing end, no bins."""
+    if (low is None or high is None) and not values:
+        return []
+    low = min(values) if low is None else low
+    high = max(values) if high is None else high
+    if high < low:
+        return [(low, low, 0)] * n
+    span = high - low
+    counts = [0] * n
+    for v in values:
+        if low <= v <= high:
+            counts[min(int((v - low) * n / span), n - 1) if span else 0] += 1
+    edge = [low + span * i / n for i in range(n)] + [high]
+    return [(edge[i], edge[i + 1], counts[i]) for i in range(n)]
+
+
+class dataset(_Decl):
+    """Points (x, y). `add(x, y)` by hand; with `value` (a callable of the owner) and `every`, it
+    also samples (now, value) every `every` from `first` after its owner starts. `keep` holds
+    only the latest N in memory (`points`); `count`, `mean` (of y), and `last` cover every add."""
+    kind = "dataset"
+
+    def __init__(self, value=None, every=None, first=0, keep=None, name=None):
+        super().__init__(name)
+        if (value is None) != (every is None):
+            raise ValueError("dataset: value and every go together (sampling), or neither (add by hand)")
+        if value is not None and not callable(value):
+            raise TypeError(f"dataset: value must be a callable of the owner, got {value!r}")
+        if every is not None:
+            _check("dataset", "every", every, above0=True)
+        _check("dataset", "first", first)
+        if keep is not None and (isinstance(keep, bool) or not isinstance(keep, int) or keep < 1):
+            raise ValueError(f"dataset: keep must be an int >= 1, got {keep!r}")
+        self.value, self.every, self.first, self.keep = value, every, first, keep
+
+    def numbers(self):
+        return {"every": self.every, "first": self.first, "keep": self.keep} if self.value is not None \
+            else {"keep": self.keep}
+
+    def _new(self, owner, model):
+        return DataSet(self, owner, model)
+
+
+class DataSet(_Element):
+    def __init__(self, decl, owner, model):
+        super().__init__(decl, owner, model)
+        self._points = deque(maxlen=decl.keep)
+        self.count, self._sum, self.last, self._tok = 0, 0.0, None, None
+
+    def add(self, x, y):
+        self._number(x)
+        self._number(y)
+        self._record(x=x, v=y)
+        self._points.append((x, y))
+        self.count += 1
+        self._sum += y
+        self.last = (x, y)
+
+    @property
+    def points(self) -> list:
+        return list(self._points)
+
+    @property
+    def mean(self):
+        return self._sum / self.count if self.count else math.nan
+
+    def _start(self):
+        if self.decl.value is not None:
+            self._schedule(self.decl.first)
+
+    def _schedule(self, delay):
+        self._tok = tok = object()
+        self.model.env.timeout(delay).callbacks.append(lambda _: self._tick(tok))
+
+    def _tick(self, tok):
+        from vz.core.agent import _act
+        if tok is not self._tok:
+            return
+        self._schedule(self.decl.every)
+        v = _act(self.owner, f"dataset {self.name}", lambda: call(self.decl.value, 1, self.owner, rng=self.model.rng))
+        self.add(self.model.env.now, v)
+
+    def _stop(self):
+        self._tok = None
+
+
+class output(_Decl):
+    """A callable of the owner, worked out once when the run ends: a number (or None) per
+    replication, read after the run as `.value`. On an agent type, each agent there at the end."""
+    kind = "output"
+
+    def __init__(self, value, name=None):
+        super().__init__(name)
+        if not callable(value):
+            raise TypeError(f"output: value must be a callable of the owner, got {value!r}")
+        self.value = value
+
+    def _new(self, owner, model):
+        return Output(self, owner, model)
+
+
+class Output(_Element):
+    def __init__(self, decl, owner, model):
+        super().__init__(decl, owner, model)
+        self.value = None
+
+    def _finish(self):
+        from vz.core.agent import _act
+        v = _act(self.owner, f"output {self.name}", lambda: call(self.decl.value, 1, self.owner, rng=self.model.rng))
+        if v is not None and not _finite(v):
+            raise SimError(f"{self.where}: the value must be a finite number or None, got {v!r}")
+        self.value = v
+        self._record(v=v)
+
+
+KINDS = {"dataset": dataset, "statistics": statistics, "histogram": histogram_data, "output": output}
