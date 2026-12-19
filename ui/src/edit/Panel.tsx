@@ -148,6 +148,7 @@ const BODY_HINT: Record<string, string> = {
   on_startup: 'Python with self: after the agent is made',
   on_arrival: 'Python with self: when a move_to ends',
   on_destroy: 'Python with self: before the agent is removed',
+  on_message: 'Python with self, msg, and sender: every message, after the statecharts have seen it',
 }
 
 function ElementPanel({ doc, check, catalog, onChange, onSelect, at }: Props & { at: { owner: Owner; list: List; name: string } }) {
@@ -231,7 +232,7 @@ function AgentPanel({ doc, check, onChange, onSelect, name }: Props & { name: st
         <Row label="name" problems={check.problems.filter((p) => p.where === prefix).map((p) => p.message)}><Text mono label="name" value={name} onCommit={setName} /></Row>
       </Section>
       <Section title="Action">
-        {(['on_startup', 'on_arrival', 'on_destroy'] as const).map((key) => (
+        {(['on_startup', 'on_arrival', 'on_destroy', 'on_message'] as const).map((key) => (
           <Row key={key} label={key} problems={problems(key)}>
             <Text mono lines={3} label={key} value={codeText(a[key]) ?? ''} parse={bodyValue} onCommit={(v) => onChange(setAgentType(doc, name, key, v))} placeholder={BODY_HINT[key]} />
           </Row>

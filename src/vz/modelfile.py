@@ -80,12 +80,13 @@ ELEMENTS = {
     "population": {"name": Field("name"), "agent": Field("agent"), "size": _INT, "init": Field("init"), **_XY},
     "agent": {"name": Field("name"), "params": Field("elements", ("param",)), "vars": Field("elements", ("var",)),
               "functions": Field("elements", ("function",)), "events": Field("elements", ("event",)),
-              "on_startup": _BODY, "on_arrival": _BODY, "on_destroy": _BODY, **_XY},
+              "on_startup": _BODY, "on_arrival": _BODY, "on_destroy": _BODY, "on_message": _BODY, **_XY},
 }
 TRIGGER_KEYS = {"once": ("at",), "cyclic": ("every", "first"), "rate": ("rate",), "manual": ()}
 _MAIN_KEYS = {"params": "param", "vars": "var", "functions": "function", "events": "event", "populations": "population"}
 _AGENT_KEYS = {"params": "param", "vars": "var", "functions": "function", "events": "event"}
-_ACTIONS = ("on_startup", "on_arrival", "on_destroy")
+_ACTIONS = ("on_startup", "on_arrival", "on_destroy", "on_message")
+_ACTION_ARGS = {"on_message": "msg, sender"}  # the rest take only self
 
 
 class ModelFileError(SimError):
@@ -1228,7 +1229,7 @@ def _build_elements(doc, model, ns, found):
         for key in _ACTIONS:
             if str(code_text(a.get(key, ""))).strip():
                 where = f"{label}.{key}"
-                got = attempt(where, lambda: _function(a[key], key, "", where, ns))
+                got = attempt(where, lambda: _function(a[key], key, _ACTION_ARGS.get(key, ""), where, ns))
                 ok, attrs[key] = ok and got is not None, got
         for c in a.get("statecharts", []):
             where = f"{label}.statecharts.{c['name']}"
