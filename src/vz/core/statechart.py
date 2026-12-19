@@ -14,23 +14,24 @@ TRIGGERS = ("timeout", "rate", "condition", "message", "arrival")
 
 
 class _State:
-    def __init__(self, kind, name, parent=None, on_enter=None, on_exit=None, initial=None):
+    def __init__(self, kind, name, parent=None, on_enter=None, on_exit=None, initial=None, fill=None):
         self.kind, self.name, self.parent = kind, name, parent
-        self.on_enter, self.on_exit, self.initial = on_enter, on_exit, initial
+        self.on_enter, self.on_exit, self.initial, self.fill = on_enter, on_exit, initial, fill
 
     def __repr__(self):
         return f"{self.kind}({self.name!r})"
 
 
-def state(name, parent=None, on_enter=None, on_exit=None, initial=None):
+def state(name, parent=None, on_enter=None, on_exit=None, initial=None, fill=None):
     """A state. One with children is composite: `initial` names the child entered with it.
-    `on_enter` and `on_exit` are callables of the owner."""
-    return _State("state", name, parent, on_enter, on_exit, initial)
+    `on_enter` and `on_exit` are callables of the owner. `fill`: the colour its agents are drawn
+    in by the replay (a leaf with none takes its nearest ancestor's); it changes no row."""
+    return _State("state", name, parent, on_enter, on_exit, initial, fill)
 
 
-def final(name, parent=None, on_enter=None):
+def final(name, parent=None, on_enter=None, fill=None):
     """Entering it ends the statechart for its owner; no transition leaves it."""
-    return _State("final", name, parent, on_enter)
+    return _State("final", name, parent, on_enter, fill=fill)
 
 
 def branch(name, parent=None):
@@ -108,6 +109,8 @@ class statechart:
                 fail(f"a state name must be a non-empty string, got {s.name!r}")
             if s.name in by:
                 fail(f"two states named {s.name!r}")
+            if s.fill is not None and not isinstance(s.fill, str):
+                fail(f"state {s.name}: fill must be a colour string, got {s.fill!r}")
             by[s.name] = s
         children = {n: [] for n in by}
         for s in self.states:
@@ -188,6 +191,9 @@ class statechart:
                             for k in ("condition", "message", "arrival")} for n in by}
         self.leaves = [s.name for s in self.states if not children[s.name] and s.kind != "branch"]
         self.first_leaf = self.leaf_of(self.initial)
+        # each leaf's fill, or its nearest ancestor's: what the replay draws its agents in
+        fills = {n: next((by[a].fill for a in reversed(anc[n]) if by[a].fill is not None), None) for n in self.leaves}
+        self.fills = {n: f for n, f in fills.items() if f is not None}
 
     def leaf_of(self, name):
         """The leaf entered when `name` is entered: down its initial children."""

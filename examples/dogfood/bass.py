@@ -8,8 +8,8 @@ from vz import Agent, Model, state, statechart, transition
 
 class Person(Agent):
     adoption = statechart(initial="Potential", states=[
-        state("Potential"),
-        state("Adopter", on_enter=lambda self: self.main.count_adopter()),
+        state("Potential", fill="#8ab4f8"),
+        state("Adopter", on_enter=lambda self: self.main.count_adopter(), fill="#f28b82"),
     ], transitions=[
         transition("Potential", "Adopter", rate=lambda self: self.main.p, name="ad"),
         transition("Potential", "Adopter", message="buy", guard=lambda self: self.rng.random() < self.main.f,
