@@ -27,3 +27,7 @@ Baseline: before any change, a digest (header without the version, and every row
 9. Validation and property: a rate event's count is Poisson (mean and variance); random agent models pass the invariants.
 10. Kanjurmarg: `docs/dogfood/kanjurmarg.md` with EXPECTED numbers first; `examples/dogfood/kanjurmarg.py` and `.vz.json` (equal rows); `kanjurmarg_scenarios.vzexp.json` (three scenarios, 30 replications, 60 minutes); Welch two-sample comparison at 99% per number; wall time.
 11. Identity against the baseline digests, full suite, `vz validate` unchanged, UI tests untouched, "Built: stage 1" in the spec, `BUILD-LOG.md`.
+
+## As built
+
+The tasks were committed in this order: 1 (spec and plan); 2 and 3 together (the unit tests use one-time events as their harness, so agents and events came in one commit); 4 and 5 together (agent `move` rows need the agent invariants to pass the suite's check on every run); 6; 7; 8; 9; the EXPECTED numbers; 10; 11. Decisions and deviations are in the spec's "Built: stage 1".
