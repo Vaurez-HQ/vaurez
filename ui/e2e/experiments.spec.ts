@@ -1,10 +1,14 @@
 // Experiments in the editor (Phase 9, stage 2): the Model tree's Experiments group, the experiment
 // page, a run with progress and cancel, and its results, against the files `vz experiment` runs.
-import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
 const dir = process.env.VZ_E2E_DIR!
+const repo = join(import.meta.dirname, '../..')
+const shots = process.env.VZ_SHOTS // a folder for the four screenshots, when asked for
 const dog = (name: string) => join(import.meta.dirname, '../../examples/dogfood', name)
 // Answer the next dialog (a prompt with `text`, or a confirm) yes.
 const answer = (page: Page, text?: string) => page.once('dialog', (d) => void d.accept(text))
@@ -148,4 +152,66 @@ test('Cancel stops a run within a few seconds and keeps the last result', async 
   expect(Date.now() - t).toBeLessThan(5_000)
   expect(readFileSync(join(dir, 'cancel_me.vzexp/results.json')).equals(before)).toBe(true)
   await expect.poll(() => readdirSync(dir).filter((f) => f.startsWith('.vz-experiment-')), { timeout: 10_000 }).toEqual([])
+})
+
+// `vz experiment RECIPE --out` on a recipe file: the command line's own result files.
+function cli(recipe: string): string {
+  const out = join(mkdtempSync(join(tmpdir(), 'vz-cli-')), 'out')
+  execFileSync('uv', ['run', 'vz', 'experiment', recipe, '--out', out], { cwd: repo, stdio: 'pipe' })
+  return out
+}
+// The summary table on the screen, as numbers: per case and metric, its mean.
+async function screenMeans(page: Page) {
+  return page.locator('table[aria-label="summary"] tbody tr').evaluateAll((rows) => rows.map((r) => [
+    r.getAttribute('data-case'), r.getAttribute('data-metric'), r.querySelector('[data-stat="mean"]')!.getAttribute('data-value')]))
+    .then((rows) => rows.map(([c, m, v]) => [c, m, v ? Number(v) : null]))
+}
+// summary.csv's rows as the same triples.
+function csvMeans(out: string) {
+  const [head, ...rows] = readFileSync(join(out, 'summary.csv'), 'utf8').trim().split(/\r?\n/)
+  const cols = head.split(',')
+  return rows.map((line) => {
+    const cells = line.match(/("([^"]|"")*"|[^,]*)(,|$)/g)!.map((c) => c.replace(/,$/, ''))
+    const mean = cells[cols.indexOf('mean')]
+    return [cells[cols.indexOf('case')], cells[cols.indexOf('metric')], mean ? Number(mean) : null] // a number to the last digit: 280.0 and 280 are one
+  })
+}
+
+const REDUCED: Record<string, { from: string; over: Record<string, unknown>; kind: string }> = {
+  small_variation: { from: 'hospital_floor_variation', over: { grid: { night_doctors: [3, 4] } }, kind: 'line' },
+  small_monte_carlo: { from: 'hospital_floor_monte_carlo', over: { replications: 4 }, kind: 'histogram' },
+  small_sensitivity: { from: 'hospital_floor_sensitivity', over: { axes: { night_doctors: [3, 4], beds: [6, 8] } }, kind: 'tornado' },
+}
+
+test('one hospital recipe of each mode runs on screen, reduced, as the command line runs the same copy', async ({ page }) => {
+  test.setTimeout(600_000)
+  page.on('dialog', (d) => void d.accept()) // the trust question: the hospital holds Python
+  copyFileSync(dog('hospital_floor.vz.json'), join(dir, 'hospital_floor.vz.json'))
+  for (const [n, r] of Object.entries(REDUCED)) {
+    const recipe = { ...JSON.parse(readFileSync(dog(`${r.from}.vzexp.json`), 'utf8')), until: 4320, warmup: 1440, replications: 2, ...r.over }
+    writeFileSync(join(dir, `${n}.vzexp.json`), JSON.stringify(recipe, null, 1))
+  }
+  await openModel(page, 'hospital_floor.vz.json')
+  for (const [n, r] of Object.entries(REDUCED)) {
+    await openExp(page, n)
+    const exp = page.getByLabel(`Experiment ${n}`)
+    await exp.getByRole('button', { name: 'Run experiment' }).click()
+    await expect(exp.locator('[data-run="done"]')).toBeVisible({ timeout: 240_000 })
+    await expect(exp.locator('.exp-chart').first()).toHaveAttribute('data-kind', r.kind)
+    await expect(exp.locator('.exp-chart canvas').first()).toBeVisible()
+    const out = cli(join(dir, `${n}.vzexp.json`))
+    for (const f of ['summary.csv', 'replications.csv']) expect(readFileSync(join(dir, `${n}.vzexp`, f)).equals(readFileSync(join(out, f)))).toBe(true)
+    expect(await screenMeans(page)).toEqual(csvMeans(out))
+    if (r.kind === 'tornado') await expect(exp.locator('.exp-chart').first()).toHaveAttribute('data-order', /night_doctors|beds/)
+    if (r.kind === 'histogram') await expect(exp.locator('.exp-chart').first()).toHaveAttribute('data-p95', /\d/)
+    if (shots && r.kind !== 'line') {
+      await exp.locator('.exp-chart').first().scrollIntoViewIfNeeded()
+      await page.screenshot({ path: join(shots, r.kind === 'histogram' ? 'monte-carlo-histogram.png' : 'sensitivity-tornado.png') })
+    }
+    // an edit after the run: the result says the setup changed
+    await exp.getByLabel('seed').fill('9')
+    await expect(exp.locator('[data-stale]')).toContainText('Setup changed since this result', { timeout: 15_000 })
+    await exp.getByLabel('seed').fill(String(JSON.parse(readFileSync(dog(`${r.from}.vzexp.json`), 'utf8')).seed))
+    await expect(exp.locator('[data-stale]')).toHaveCount(0, { timeout: 15_000 })
+  }
 })

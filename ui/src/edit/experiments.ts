@@ -174,3 +174,52 @@ export function progress(s: { cases?: number; case?: number; rep?: number; reps?
   if (s.cases === undefined) return 'starting'
   return `case ${(s.case ?? 0) + 1} of ${s.cases}, replication ${(s.rep ?? 0) + 1} of ${s.reps}`
 }
+
+// What the page draws per metric of a kept result (`/api/experiment/result`).
+type Stat = { mean: number | null; lo: number | null; hi: number | null }
+interface ResultData {
+  settings: { mode: string }
+  cases: { case: number; inputs: Record<string, unknown>; summary: Record<string, Stat> }[]
+  distributions: Record<string, { p05: number | null; p95: number | null; histogram: { lo: number; hi: number; counts: number[] } | null }> | null
+  swings: Record<string, { base: number | null; axes: { axis: string; low: number | null; high: number | null }[] }> | null
+}
+export type View =
+  | { kind: 'line'; input: string; x: number[]; mean: (number | null)[]; lo: (number | null)[]; hi: (number | null)[] }
+  | { kind: 'bars'; labels: string[]; mean: (number | null)[]; lo: (number | null)[]; hi: (number | null)[] }
+  | { kind: 'histogram'; lo: number; hi: number; counts: number[]; mean: number | null; p05: number | null; p95: number | null }
+  | { kind: 'tornado'; base: number | null; bars: { axis: string; low: number; high: number }[] }
+  | { kind: 'none' }
+
+// Variation: the mean and its interval against the one input that varies (a line, when it is a
+// number), or per case (bars). Monte Carlo: the histogram, the mean, the 5 and 95 percent marks.
+// Sensitivity: the tornado, widest swing first (as the server sorts it).
+export function resultViews(r: ResultData): Record<string, View> {
+  const metrics = Object.keys(r.cases[0]?.summary ?? r.swings ?? r.distributions ?? {})
+  const out: Record<string, View> = {}
+  for (const m of metrics) {
+    if (r.settings.mode === 'sensitivity') {
+      const sw = r.swings?.[m]
+      out[m] = { kind: 'tornado', base: sw?.base ?? null,
+        bars: (sw?.axes ?? []).filter((a) => a.low !== null && a.high !== null).map((a) => ({ axis: a.axis, low: a.low!, high: a.high! })) }
+    } else if (r.settings.mode === 'monte_carlo') {
+      const d = r.distributions?.[m]
+      const means = r.cases.map((c) => c.summary[m]?.mean).filter((v): v is number => v !== null && v !== undefined)
+      out[m] = d?.histogram
+        ? { kind: 'histogram', ...d.histogram, mean: means.length ? means.reduce((a, b) => a + b, 0) / means.length : null, p05: d.p05, p95: d.p95 }
+        : { kind: 'none' }
+    } else {
+      const names = Object.keys(r.cases[0]?.inputs ?? {})
+      const varied = names.filter((n) => new Set(r.cases.map((c) => JSON.stringify(c.inputs[n]))).size > 1)
+      const stat = (cs: typeof r.cases, k: keyof Stat) => cs.map((c) => c.summary[m]?.[k] ?? null)
+      if (varied.length === 1 && r.cases.every((c) => typeof c.inputs[varied[0]] === 'number')) {
+        const cs = [...r.cases].sort((a, b) => (a.inputs[varied[0]] as number) - (b.inputs[varied[0]] as number))
+        out[m] = { kind: 'line', input: varied[0], x: cs.map((c) => c.inputs[varied[0]] as number), mean: stat(cs, 'mean'), lo: stat(cs, 'lo'), hi: stat(cs, 'hi') }
+      } else {
+        const shown = varied.length ? varied : names
+        out[m] = { kind: 'bars', labels: r.cases.map((c) => shown.map((n) => `${n}=${JSON.stringify(c.inputs[n])}`).join(' ') || `case ${c.case}`),
+          mean: stat(r.cases, 'mean'), lo: stat(r.cases, 'lo'), hi: stat(r.cases, 'hi') }
+      }
+    }
+  }
+  return out
+}

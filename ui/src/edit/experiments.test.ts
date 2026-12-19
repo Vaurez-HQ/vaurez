@@ -4,7 +4,7 @@ import sensitivity from '../../../examples/dogfood/hospital_floor_sensitivity.vz
 import monteCarlo from '../../../examples/dogfood/hospital_floor_monte_carlo.vzexp.json'
 import sampled from '../../../examples/dogfood/hospital_floor_monte_carlo_sampled.vzexp.json'
 import {
-  addInput, addMetric, bindingLabel, progress, caseCount, choiceFor, metricName, newRecipe, parseList, rangeList, removeInput,
+  addInput, addMetric, bindingLabel, progress, resultViews, caseCount, choiceFor, metricName, newRecipe, parseList, rangeList, removeInput,
   removeMetric, renameInput, renameMetric, setDraws, setMode, setSampler, setSetting, setValues, type Choice, type Recipe,
 } from './experiments'
 
@@ -155,5 +155,42 @@ describe('progress', () => {
     expect(progress({})).toBe('starting')
     expect(progress({ cases: 5, reps: 30, done: 2, case: 2, rep: 11 } as never)).toBe('case 3 of 5, replication 12 of 30')
     expect(progress({ cases: 5, reps: 30 })).toBe('case 1 of 5, replication 1 of 30')
+  })
+})
+
+describe('result views', () => {
+  const s = (mean: number | null, lo: number | null = null, hi: number | null = null) => ({ n: 2, mean, half: null, lo, hi })
+  const base = { recipe_changed: false, model_changed: false, distributions: null, swings: null, summary: [] }
+
+  it('Variation over one numeric input is a line sorted by the input; otherwise bars per case', () => {
+    const r = { ...base, settings: { mode: 'variation' } as never, cases: [
+      { case: 0, seed: '1', inputs: { m: 1.2 }, summary: { x: s(30, 28, 32) } },
+      { case: 1, seed: '1', inputs: { m: 1 }, summary: { x: s(10, 9, 11) } },
+      { case: 2, seed: '1', inputs: { m: 1.1 }, summary: { x: s(20, 19, 21) } },
+    ] }
+    expect(resultViews(r as never).x).toEqual({ kind: 'line', input: 'm', x: [1, 1.1, 1.2], mean: [10, 20, 30], lo: [9, 19, 28], hi: [11, 21, 32] })
+    const two = { ...r, cases: [
+      { case: 0, seed: '1', inputs: { a: 1, b: true }, summary: { x: s(5) } },
+      { case: 1, seed: '1', inputs: { a: 2, b: true }, summary: { x: s(6) } },
+      { case: 2, seed: '1', inputs: { a: 1, b: false }, summary: { x: s(7) } },
+    ] }
+    const v = resultViews(two as never).x
+    expect(v).toEqual({ kind: 'bars', labels: ['a=1 b=true', 'a=2 b=true', 'a=1 b=false'], mean: [5, 6, 7], lo: [null, null, null], hi: [null, null, null] })
+  })
+
+  it('Monte Carlo is a histogram with its mean and 5 and 95 percent marks', () => {
+    const hist = { lo: 0, hi: 10, counts: [1, 3, 1] }
+    const fixed = { ...base, settings: { mode: 'monte_carlo' } as never, cases: [{ case: 0, seed: '1', inputs: {}, summary: { x: s(4.5) } }],
+      distributions: { x: { of: 'replications', n: 5, p05: 1, median: 4, p95: 9, histogram: hist } } }
+    expect(resultViews(fixed as never).x).toEqual({ kind: 'histogram', lo: 0, hi: 10, counts: [1, 3, 1], mean: 4.5, p05: 1, p95: 9 })
+    const sampled = { ...fixed, cases: [{ case: 0, seed: '1', inputs: {}, summary: { x: s(2) } }, { case: 1, seed: '2', inputs: {}, summary: { x: s(4) } },
+      { case: 2, seed: '3', inputs: {}, summary: { x: s(null) } }], distributions: { x: { ...fixed.distributions.x, of: 'case_means' } } }
+    expect((resultViews(sampled as never).x as { mean: number }).mean).toBe(3) // the mean of the case means that have one
+  })
+
+  it('Sensitivity is a tornado, widest swing first', () => {
+    const r = { ...base, settings: { mode: 'sensitivity' } as never, cases: [],
+      swings: { x: { base: 5, axes: [{ axis: 'b', low: 1, high: 9, swing: 8, points: [] }, { axis: 'a', low: 4, high: 6, swing: 2, points: [] }, { axis: 'c', low: null, high: null, swing: null, points: [] }] } } }
+    expect(resultViews(r as never).x).toEqual({ kind: 'tornado', base: 5, bars: [{ axis: 'b', low: 1, high: 9 }, { axis: 'a', low: 4, high: 6 }] })
   })
 })

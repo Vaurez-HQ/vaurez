@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { cancelExperiment, getChoices, getExperimentRun, openExperiment, saveExperiment, startExperiment, type ExpStatus, type OpenedExp } from './api'
 import type { Problem } from './doc'
+import { Results } from './ExperimentResults'
 import {
   addInput, addMetric, bindingLabel, progress, caseCount, choiceFor, MODES, parseList, rangeList, removeInput, removeMetric,
   renameInput, renameMetric, setDraws, setMode, setSampler, setSetting, setValues,
@@ -65,6 +66,7 @@ export function Experiment({ file, name, onProblems, onMode, trusted, onRan }: P
   const [run, setRun] = useState<ExpStatus | null>(null) // the server's experiment run, while it is this page's concern
   const [refused, setRefused] = useState<string | null>(null)
   const [kept, setKept] = useState(0) // bumped when a run keeps a new result
+  const [writes, setWrites] = useState(0) // bumped when a save wrote the file: the result's notice follows
   const mine = useRef(-1) // the id of the run this page started
   const onProblemsRef = useRef(onProblems)
   onProblemsRef.current = onProblems
@@ -101,7 +103,7 @@ export function Experiment({ file, name, onProblems, onMode, trusted, onRan }: P
       sent.current = r
       setSaving('saving')
       return saveExperiment(file, name, r).then(
-        (s) => { setCases(s.cases); onProblemsRef.current(s.problems); if (latest.current === r) setSaving('saved') },
+        (s) => { setCases(s.cases); onProblemsRef.current(s.problems); if (s.written) setWrites((w) => w + 1); if (latest.current === r) setSaving('saved') },
         (e: Error) => setSaving(`not saved: ${e.message}`),
       )
     })
@@ -188,6 +190,10 @@ export function Experiment({ file, name, onProblems, onMode, trusted, onRan }: P
 
       <Section title="Metrics">
         <Metrics recipe={recipe} choices={choices} onChange={edit} />
+      </Section>
+
+      <Section title="Results">
+        <Results file={file} name={name} refresh={`${kept}:${writes}`} />
       </Section>
     </div>
   )
