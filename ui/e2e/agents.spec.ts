@@ -6,13 +6,14 @@ import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { PLAIN_ROWS, withoutData } from './nodata.ts'
+import { addChart, addData, asMeant } from './analysis.ts'
 
 const dir = process.env.VZ_E2E_DIR!
 const repo = join(import.meta.dirname, '../..')
 const path = (file: string) => join(dir, file)
 const read = (file: string) => JSON.parse(readFileSync(path(file), 'utf8'))
 const answer = (page: Page) => page.once('dialog', (d) => void d.accept())
+const unplacedData = (d: Record<string, any>) => Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'x' && k !== 'y'))
 
 const chip = (page: Page, name: string) => page.locator('.dock.left').getByRole('button', { name, exact: true })
 const field = (page: Page, label: string) => page.locator('.panel').getByLabel(label, { exact: true })
@@ -95,7 +96,7 @@ test('a floor model shows its blocks and its floor on one canvas; the floor open
   const floor = page.locator('.react-flow__node[data-id="#floor"]')
   await expect(floor).toBeVisible()
   await expect(page.getByRole('button', { name: 'Logic', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Fit View' }).click() // the first view is the flowchart; the floor is beside it
+  await page.locator('.react-flow__controls-fitview').click() // the first view is the flowchart; the floor is beside it
   await floor.dblclick()
   await expect(page.getByRole('toolbar', { name: 'Floor tools' })).toBeVisible()
   await page.getByRole('button', { name: 'Back to the canvas' }).click()
@@ -109,7 +110,8 @@ test('a floor model shows its blocks and its floor on one canvas; the floor open
 test('Kanjurmarg built from an empty model in the editor gives the shipped model\'s numbers', async ({ page }) => {
   test.setTimeout(600_000) // the run on the screen takes 25 s alone, minutes on a machine busy with other work
   await page.setViewportSize({ width: 1440, height: 900 })
-  const ref = withoutData(JSON.parse(readFileSync(join(repo, 'examples/dogfood/kanjurmarg.vz.json'), 'utf8')), '_hist')
+  const ref = JSON.parse(readFileSync(join(repo, 'examples/dogfood/kanjurmarg.vz.json'), 'utf8'))
+  const shots = process.env.VZ_SHOTS // acceptance 6 of charts and data: screenshots, when it names a folder
   const shot = (name: string) => page.screenshot({ path: join(tmpdir(), `vz-stage3-${name}.png`) })
   const lines = (v: string | string[]) => (Array.isArray(v) ? v.join('\n') : v)
   const value = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
@@ -154,6 +156,12 @@ test('Kanjurmarg built from an empty model in the editor gives the shipped model
       await type(page, key, value(typeof e[key] === 'object' ? e[key].code : e[key]))
     }
     await type(page, 'action', lines(e.action))
+  }
+  // Main's data elements, from the palette's Analysis section (charts and data, stage 3)
+  for (const d of ref.data) await addData(page, d)
+  if (shots) {
+    await page.locator('.dock.left .group.section').filter({ hasText: 'Analysis' }).scrollIntoViewIfNeeded()
+    await page.locator('.dock.left').screenshot({ path: join(shots, 'analysis-palette.png') })
   }
   // a population before its agent type exists: the Problems dock says so
   await chip(page, 'Population').click()
@@ -209,8 +217,14 @@ test('Kanjurmarg built from an empty model in the editor gives the shipped model
   await floorField(page, 'speed \\(units per time unit\\)').fill(String(ref.space.speed))
   await floorField(page, 'speed \\(units per time unit\\)').press('Enter')
   await page.getByRole('button', { name: 'Back to the canvas' }).click()
+  // the two charts, on Main's canvas, each series picked from what the model has
+  for (const c of ref.charts) await addChart(page, c)
+  if (shots) await page.screenshot({ path: join(shots, 'chart-properties.png') })
   await expect(page.getByRole('tabpanel', { name: 'Problems' })).toHaveText('Nothing to fix.')
   await save(page)
+  const built = JSON.parse(readFileSync(path('kanjurmarg_built.vz.json'), 'utf8'))
+  expect(built.data.map(unplacedData)).toEqual(ref.data.map(unplacedData))
+  expect(built.charts.map(asMeant)).toEqual(ref.charts.map(asMeant))
   await page.reload() // the first view a user gets of the saved model
   await expect(page.locator('.react-flow__node[data-id="events.naval_in"]')).toBeVisible()
   await page.waitForTimeout(500)
@@ -223,6 +237,23 @@ test('Kanjurmarg built from an empty model in the editor gives the shipped model
   answer(page)
   await page.getByRole('button', { name: 'Run' }).click()
   await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 480_000 })
+  // both charts drawn on the Results tab's Dashboard, at the end of the run
+  await page.getByRole('button', { name: 'Results', exact: true }).click()
+  const plot = page.locator('.dash-chart[data-chart="utilization"]'), hist = page.locator('.dash-chart[data-chart="utilization_histogram"]')
+  await expect(plot.locator('canvas')).toBeVisible()
+  await expect(plot).toHaveAttribute('data-points', /^\d{2,}$/)
+  await expect(hist.locator('svg')).toHaveAttribute('data-marks', '118') // 59 minutes of each FOB
+  if (shots) await page.screenshot({ path: join(shots, 'results-dashboard.png') })
+  await page.getByRole('button', { name: 'Report', exact: true }).click() // the report, one click away
+  const report = page.frameLocator('iframe[title="Results"]')
+  await expect(report.locator('#charts [data-chart="utilization_histogram"] .plotly-graph-div')).toBeVisible({ timeout: 120_000 })
+  if (shots) await report.locator('#charts').screenshot({ path: join(shots, 'report-charts.png') })
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('.plot-node[data-preview="run"]')).toHaveCount(2) // the canvas draws the last run
+  await page.reload() // the first view: Main's elements, and its charts below them drawing the last run
+  await expect(page.locator('.plot-node[data-preview="run"]')).toHaveCount(2)
+  await page.waitForTimeout(500)
+  if (shots) await page.screenshot({ path: join(shots, 'kanjurmarg-main-canvas.png') })
 
   // the same numbers as the shipped file for the same seed: every trace row, the data read as JSON
   // (the editor writes 78.0 as 78, as JavaScript reads it), and each var's final value
@@ -232,9 +263,11 @@ import json, sys
 from vz.core.trace import rows
 from vz.modelfile import load
 from vz.stats import summarize
-${PLAIN_ROWS}
+from vz.core.trace import meta
 a, b = (load(p).run(until=60, replications=3).trace for p in sys.argv[1:3])
-ra, rb = plain(a), plain(b)
+ra = [(*r[:9], json.loads(r[9]) if r[9] else None) for r in rows(a)]
+rb = [(*r[:9], json.loads(r[9]) if r[9] else None) for r in rows(b)]
+assert meta(a)["graph"]["data"] == meta(b)["graph"]["data"]
 sa, sb = summarize(a), summarize(b)
 finals = {k[1]: (sa[k].mean, sb[k].mean) for k in sa if k[0] == "var" and k[2] == "final"}
 print(json.dumps({"rows": len(ra), "same": ra == rb, "finals": finals}))

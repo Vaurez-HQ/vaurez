@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { PLAIN_ROWS, withoutData } from './nodata.ts'
+import { addChart, addData, asMeant } from './analysis.ts'
 
 const dir = process.env.VZ_E2E_DIR!
 const shots = process.env.VZ_SHOTS // a folder for the two screenshots, when asked for
@@ -91,7 +91,7 @@ async function connect(page: Page, from: string, to: string) {
 test('Bass built from an empty model in the editor gives the shipped file\'s rows', async ({ page }) => {
   test.setTimeout(900_000) // the run on the screen is the shipped one, 30 replications of 5000 people: minutes on a busy machine
   await page.setViewportSize({ width: 1440, height: 900 })
-  const ref = withoutData(JSON.parse(readFileSync(join(repo, 'examples/dogfood/bass.vz.json'), 'utf8')), 'half_at', ['half_at'])
+  const ref = JSON.parse(readFileSync(join(repo, 'examples/dogfood/bass.vz.json'), 'utf8'))
   const value = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
   await page.goto('/?file=bass_built.vz.json') // not there yet: opens empty
   await expect(page.locator('.empty-card')).toBeVisible()
@@ -104,9 +104,16 @@ test('Bass built from an empty model in the editor gives the shipped file\'s row
     await type(page, 'name', p.name)
     await type(page, 'default', value(p.default))
   }
-  await chip(page, 'Variable').click()
-  await type(page, 'name', ref.vars[0].name)
-  await type(page, 'initial', value(ref.vars[0].initial))
+  for (const v of ref.vars) {
+    await chip(page, 'Variable').click()
+    await type(page, 'name', v.name)
+    await type(page, 'initial', value(v.initial))
+    if (v.traced === false) {
+      if (!(await field(page, 'traced').isVisible())) await page.locator('.panel summary', { hasText: 'Advanced' }).click()
+      await field(page, 'traced').uncheck()
+    }
+  }
+  for (const d of ref.data) await addData(page, d) // the half adoption Output (charts and data, stage 3)
   await chip(page, 'Function').click()
   await type(page, 'name', ref.functions[0].name)
   await type(page, 'body', ref.functions[0].body)
@@ -170,9 +177,13 @@ test('Bass built from an empty model in the editor gives the shipped file\'s row
     await floorField(page, k).press('Enter')
   }
   await page.getByRole('button', { name: 'Back to the canvas' }).click()
+  for (const c of ref.charts) await addChart(page, c) // the Time Stack Chart of Potential and Adopter
   await expect(problems(page)).toHaveText('Nothing to fix.')
   await page.keyboard.press('ControlOrMeta+s')
   await expect(page.locator('.state')).toHaveText('saved')
+  const built = JSON.parse(readFileSync(join(dir, 'bass_built.vz.json'), 'utf8'))
+  expect(built.charts.map(asMeant)).toEqual(ref.charts.map(asMeant))
+  expect(built.data.map(({ x: _x, y: _y, ...d }: Record<string, any>) => d)).toEqual(ref.data)
 
   // the screenshots: Person's canvas, a transition's properties, the Model tree
   await page.reload()
@@ -195,9 +206,9 @@ test('Bass built from an empty model in the editor gives the shipped file\'s row
 import json, sys
 from vz.core.trace import rows
 from vz.modelfile import load
-${PLAIN_ROWS}
 a, b = (load(p).run(until=40, replications=2).trace for p in sys.argv[1:3])
-ra, rb = plain(a), plain(b)
+ra = [(*r[:9], json.loads(r[9]) if r[9] else None) for r in rows(a)]
+rb = [(*r[:9], json.loads(r[9]) if r[9] else None) for r in rows(b)]
 print(json.dumps({"rows": len(ra), "same": ra == rb}))
 `, join(dir, 'bass_built.vz.json'), join(repo, 'examples/dogfood/bass.vz.json')], { cwd: repo, encoding: 'utf8' })
   const got = JSON.parse(out.trim().split('\n').pop()!)
