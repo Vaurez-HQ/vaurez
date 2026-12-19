@@ -4,15 +4,18 @@ import App from '../App'
 import { layout } from '../layout'
 import { Icon } from '../look'
 import { pictureUrl, cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
-import { Canvas } from './Canvas'
-import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, hasCode, move, paste, pools, redo, remove, start, target, undo, type Clip, type Doc, type History } from './doc'
-import { FloorEdit } from './FloorEdit'
+import { Canvas, FLOOR } from './Canvas'
+import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { addAgentType, addElement, agentTypes, duplicateElement, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
+import { floorBox, originAt } from './onecanvas'
+import { Tree } from './Tree'
+import { FloorEdit, type Tool } from './FloorEdit'
 import { FloorPanel } from './FloorPanel'
 import { Menu } from './Menu'
 import { Palette, POOL } from './Palette'
 import { Panel } from './Panel'
 import { clearDraft, load as loadPrefs, offer, readDraft, recent, save as savePrefs, writeDraft } from './prefs'
-import { spaceOf, type Sel } from './space'
+import { setSpace, spaceOf, startSpace, type Sel } from './space'
 import { askName, fileUrl, makeNew } from './Start'
 
 // What a new block starts with, so it is valid the moment it lands: the fields its type cannot do without.
@@ -41,6 +44,14 @@ async function placed(doc: Doc, all = false): Promise<Doc> {
   pools(doc).forEach((p, i) => { if (loose(p)) to[p.id] = { x: i * 190, y: floor } })
   return Object.keys(to).length ? move(doc, to) : doc
 }
+
+// What a palette chip of the Agent, Space, and Presentation sections does.
+const ELEMENT_OF: Record<string, List> = { Parameter: 'params', Variable: 'vars', Function: 'functions', Event: 'events', Population: 'populations' }
+const TOOL_OF: Record<string, Tool> = {
+  Point: 'point', Area: 'area', Line: 'line', Spot: 'spot', Path: 'path', Wall: 'wall', Scale: 'scale',
+  Rect: 'rect', Oval: 'oval', Text: 'text', Stroke: 'stroke', Chart: 'chart', Image: 'select',
+}
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const SHORTCUTS = [
   ['Ctrl+S', 'save'],
@@ -127,10 +138,13 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const leaving = useRef(false) // asked already: no second warning from the browser
   const menu = useRef<HTMLDetailsElement>(null)
   // the right-click menu; `paste`: whether there was a copy when it opened
-  const [context, setContext] = useState<{ x: number; y: number; node?: string; edge?: number; paste?: boolean } | null>(null)
+  const [context, setContext] = useState<{ x: number; y: number; node?: string; edge?: number; paste?: boolean; tree?: { key: string; owner: Owner } } | null>(null)
   const closeContext = useCallback(() => setContext(null), [])
   const [help, setHelp] = useState(false) // the shortcut list
-  const [floor, setFloor] = useState(false) // the Edit tab shows the floor, not the flowchart
+  const [floor, setFloor] = useState(false) // the floor editor is open in place of the canvas
+  const [floorTool, setFloorTool] = useState<{ tool: Tool; n: number }>({ tool: 'select', n: 0 }) // the tool it opens with
+  const [owner, setOwner] = useState<Owner>(null) // whose canvas shows: Main (null) or an agent type
+  const [dock, setDock] = useState<'model' | 'palette'>('palette') // the left dock's tab
   const [floorSel, setFloorSel] = useState<Sel[]>([]) // what is picked on the floor
 
   const load = useCallback((o: Opened, text?: string) => {
@@ -343,12 +357,37 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const failed = run.state === 'failed' && hidden !== run.id
   const stale = tab !== 'edit' && ranDoc !== null && ranDoc !== doc
 
+  const openFloor = (tool: Tool = 'select') => {
+    setOwner(null)
+    setFloorTool((f) => ({ tool, n: f.n + 1 }))
+    setFloor(true)
+  }
   const add = (type: string, x: number, y: number) => {
+    if (type in ELEMENT_OF) {
+      if (owner !== null && type === 'Population') return // a population belongs to Main
+      const l = ELEMENT_OF[type]
+      const r = addElement(doc, owner, l, x, y)
+      change(r.doc)
+      setSelected(elementKey(owner, l, r.name))
+      return
+    }
+    if (type === 'Agent type') {
+      const r = addAgentType(doc)
+      change(r.doc)
+      setFloor(false)
+      setOwner(r.name)
+      setSelected(`agents.${r.name}`)
+      return
+    }
+    if (type in TOOL_OF) return openFloor(TOOL_OF[type])
+    if (owner !== null) return // blocks and pools live on Main's canvas
     const next = type === POOL ? addPool(doc, x, y) : addBlock(doc, type, x, y, STARTS[type])
     change(next)
     setSelected((type === POOL ? pools(next) : blocks(next)).at(-1)!.id)
   }
   const addAtMiddle = (type: string) => {
+    if (type in TOOL_OF) return openFloor(TOOL_OF[type])
+    if (floor) setFloor(false) // the canvas must be there to put it on
     const box = canvas.current!.getBoundingClientRect()
     const at = flow.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
     const n = blocks(doc).length + pools(doc).length // a small step each time, so clicks do not stack
@@ -360,15 +399,81 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     const sp = spaceOf(doc)
     if (id && sp?.places.some((p) => p.id === id)) { setFloor(true); return setFloorSel([{ place: id }]) }
     if (id && sp?.paths?.some((p) => p.id === id)) { setFloor(true); return setFloorSel([{ path: id }]) }
-    if (where.startsWith('space')) return setFloor(true)
+    if (where.startsWith('space')) return openFloor()
     setFloor(false)
+    const el = parseKey(where)
+    if (el) {
+      if ('agent' in el) { setOwner(el.agent); return setSelected(`agents.${el.agent}`) }
+      setOwner(el.owner)
+      return setSelected(elementKey(el.owner, el.list, el.name))
+    }
+    setOwner(null)
     const t = target(doc, where)
     const c = t.edge !== undefined ? conns(doc)[t.edge] : undefined
     setSelected(t.node ?? (typeof c?.from === 'string' ? c.from : null))
   }
 
+  const fromTree = (key: string, to: Owner) => {
+    if (key === 'space') return openFloor()
+    setFloor(false)
+    setOwner(to)
+    setSelected(key === 'main' ? null : key)
+  }
+  // Rename, duplicate, and delete from the tree, for a block or pool, an element, or an agent type.
+  const treeItems = ({ key, owner: o }: { key: string; owner: Owner }): [string, (() => void) | null][] => {
+    const el = parseKey(key)
+    const ask = (old: string) => {
+      const to = prompt(`Rename ${old} to`, old)?.trim()
+      if (!to || to === old) return null
+      if (!NAME.test(to)) { alert(`${to}: letters, digits, and _ only, not starting with a digit`); return null }
+      return to
+    }
+    if (el && 'agent' in el) {
+      return [
+        ['Rename', () => { const to = ask(el.agent); if (to) { change(renameAgentType(doc, el.agent, to)); setOwner(to); setSelected(`agents.${to}`) } }],
+        ['Delete', () => { change(removeAgentType(doc, el.agent)); setOwner(null); setSelected(null) }],
+      ]
+    }
+    if (el) {
+      return [
+        ['Rename', () => { const to = ask(el.name); if (to) { change(renameElement(doc, el.owner, el.list, el.name, to)); setSelected(elementKey(el.owner, el.list, to)) } }],
+        ['Duplicate', () => { const r = duplicateElement(doc, el.owner, el.list, el.name); change(r.doc); setSelected(elementKey(el.owner, el.list, r.name)) }],
+        ['Delete', () => { change(removeElement(doc, el.owner, el.list, el.name)); setSelected(null) }],
+      ]
+    }
+    if (o === null && find(doc, key)) {
+      return [
+        ['Rename', () => { const to = ask(key); if (to && !find(doc, to)) { change(renameItem(doc, key, to)); setSelected(to) } }],
+        ['Duplicate', () => { copy([key]); pasteClip() }],
+        ['Delete', () => { change(remove(doc, [key])); setSelected(null) }],
+      ]
+    }
+    return [['Edit the floor', key === 'space' ? () => openFloor() : null]]
+  }
+  // What the canvas's moves and deletes do: blocks and pools, elements, and the floor apart.
+  const moveOnCanvas = (to: Record<string, { x: number; y: number }>) => {
+    let next = doc
+    const items = Object.fromEntries(Object.entries(to).filter(([k]) => find(doc, k)))
+    if (Object.keys(items).length) next = move(next, items)
+    next = moveElements(next, owner, to)
+    const box = floorBox(doc)
+    if (to[FLOOR] && box) next = setSpace(next, { origin: originAt(box, to[FLOOR]) })
+    change(next)
+  }
+  const removeOnCanvas = (nodes: string[], edges: number[]) => {
+    let next = disconnect(doc, edges)
+    for (const k of nodes) {
+      const el = parseKey(k)
+      if (el && 'list' in el) next = removeElement(next, el.owner, el.list, el.name)
+    }
+    change(remove(next, nodes.filter((k) => find(doc, k))))
+  }
+
   const contextItems = (c: NonNullable<typeof context>): [string, (() => void) | null][] => {
+    if (c.tree) return treeItems(c.tree)
     if (c.edge !== undefined) return [['Delete', () => change(disconnect(doc, [c.edge!]))]]
+    if (c.node === FLOOR) return [['Edit the floor', () => openFloor()]]
+    if (c.node !== undefined && parseKey(c.node)) return treeItems({ key: c.node, owner })
     if (c.node !== undefined) {
       const ids = picked.includes(c.node) ? picked : [c.node]
       return [
@@ -464,19 +569,32 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
         </div>
       )}
       <div className="main" style={{ display: tab === 'edit' ? undefined : 'none' }}>
-        <Palette types={Object.keys(opened.catalog.types)} about={opened.catalog.about} onAdd={addAtMiddle} />
-        <div className="chart" ref={canvas}>
-          <div className="tabs view-switch">
-            <button className={floor ? '' : 'on'} onClick={() => setFloor(false)}>Logic</button>
-            <button className={floor ? 'on' : ''} onClick={() => setFloor(true)}>Floor</button>
+        <aside className="dock left">
+          <div className="tabs dock-tabs" role="tablist" aria-label="Left dock">
+            <button role="tab" aria-selected={dock === 'model'} className={dock === 'model' ? 'on' : ''} onClick={() => setDock('model')}>Model</button>
+            <button role="tab" aria-selected={dock === 'palette'} className={dock === 'palette' ? 'on' : ''} onClick={() => setDock('palette')}>Palette</button>
           </div>
-          {floor ? <FloorEdit doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={change} onNotice={(text) => setNotice({ text })} /> : <Canvas
-            doc={doc} check={check} picked={picked} onPick={pick} onAdd={add}
-            onMove={(to) => change(move(doc, to))}
-            onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
-            onRemove={(nodes, edges) => change(remove(disconnect(doc, edges), nodes))}
-            onMenu={onMenu}
-          />}
+          {dock === 'model'
+            ? <Tree doc={doc} selected={floor ? 'space' : selected ?? (owner === null ? 'main' : `agents.${owner}`)} onSelect={fromTree} onMenu={(m) => setContext({ x: m.x, y: m.y, tree: { key: m.key, owner: m.owner } })} />
+            : <Palette types={Object.keys(opened.catalog.types)} about={opened.catalog.about} onAdd={addAtMiddle} agentTab={owner !== null} />}
+        </aside>
+        <div className="centre">
+          <div className="tabs type-tabs" role="tablist" aria-label="Agent types">
+            <button role="tab" aria-selected={owner === null && !floor} className={owner === null ? 'on' : ''} onClick={() => { setFloor(false); setOwner(null); setSelected(null) }}>Main</button>
+            {agentTypes(doc).map((a) => (
+              <button key={a.name} role="tab" aria-selected={owner === a.name} className={owner === a.name ? 'on' : ''} onClick={() => { setFloor(false); setOwner(a.name); setSelected(null) }}>{a.name}</button>
+            ))}
+            {floor && <span className="crumb">Main / Floor<button onClick={() => setFloor(false)}>Back to the canvas</button></span>}
+          </div>
+          <div className="chart" ref={canvas}>
+            {floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
+              key={owner ?? ''} doc={doc} check={check} owner={owner} onOpenFloor={() => openFloor()} picked={picked} onPick={pick} onAdd={add}
+              onMove={moveOnCanvas}
+              onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
+              onRemove={removeOnCanvas}
+              onMenu={onMenu}
+            />}
+          </div>
         </div>
         {floor
           ? <FloorPanel doc={doc} check={check} sel={floorSel} onChange={change} onSel={setFloorSel} />

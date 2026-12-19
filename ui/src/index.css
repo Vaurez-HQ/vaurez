@@ -149,9 +149,38 @@ textarea { resize: vertical; line-height: 1.5; }
 .f-batch { --tile-ink: #6f4fc0; --tile-bg: #eee9fa; }
 .f-control { --tile-ink: #b9486a; --tile-bg: #fbe8ee; }
 .f-other { --tile-ink: #4f5a69; --tile-bg: #e9ecf1; }
+.f-agent { --tile-ink: #0e7a62; --tile-bg: #e2f3ee; }
+.f-space { --tile-ink: #3d6f8c; --tile-bg: #e3eef4; }
+.f-present { --tile-ink: #8a5a2b; --tile-bg: #f5ece2; }
 
 /* Palette */
 .palette { width: 236px; flex: none; background: var(--surface); border-right: 1px solid var(--line); padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+/* Agent layer, stage 3: the left dock (Model tree, Palette), the agent type tabs, the bottom dock. */
+.dock.left { width: 252px; flex: none; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.dock-tabs { padding: 8px 10px 0; }
+.palette-body { padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; }
+.subgroup { margin: 6px 4px 2px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-4); }
+.chip.off { opacity: 0.45; cursor: not-allowed; }
+.chip.off:hover { background: none; border-color: transparent; box-shadow: none; }
+.tree { padding: 8px 6px; overflow-y: auto; flex: 1; min-height: 0; font-size: 12.5px; }
+.tree-row { display: flex; align-items: center; gap: 6px; height: 26px; padding-right: 6px; border-radius: 6px; cursor: default; white-space: nowrap; overflow: hidden; }
+.tree-row:hover { background: var(--canvas); }
+.tree-row.on { background: #e2f3ee; color: var(--ink); }
+.tree-row .tile { width: 18px; height: 18px; flex: none; }
+.tree-row .tile svg { width: 12px; height: 12px; }
+.tree-row span { overflow: hidden; text-overflow: ellipsis; }
+.tree-row.group-row { color: var(--ink-3); font-size: 11.5px; font-weight: 600; }
+.tree-row .count { margin-left: auto; color: var(--ink-4); font-weight: 500; }
+.tree-row .fold { height: 20px; width: 20px; padding: 0; border: 0; box-shadow: none; background: none; }
+.centre { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.centre > .chart { flex: 1; min-height: 0; }
+.type-tabs { padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface); flex: none; }
+.type-tabs .crumb { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 12px; }
+.bottom-dock { flex: none; height: 168px; border-top: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
+.bottom-dock .dock-tabs { padding: 4px 10px 0; }
+.bottom-dock .dock-body { flex: 1; overflow-y: auto; padding: 6px 12px; font-size: 12.5px; }
+.bottom-dock .dock-body > div { padding: 3px 0; cursor: default; }
+.console-line.bad { color: var(--danger, #c93a3a); }
 .search { position: relative; margin-bottom: 2px; }
 .search svg { position: absolute; left: 9px; top: 7px; color: var(--ink-4); pointer-events: none; }
 .search input { padding-left: 30px; background: var(--sunken); border-color: transparent; }
@@ -195,6 +224,13 @@ textarea { resize: vertical; line-height: 1.5; }
 .port.out { right: 10px; }
 .node.pool { border-style: dashed; border-color: #d9b56b; background: #fffdf8; height: 56px; }
 .node.pool.selected { border-style: solid; }
+.node.element { height: 44px; border-radius: 22px; border-color: #b9dccf; background: #fbfefd; }
+.node.element .node-head { gap: 7px; }
+.node.element .node-id { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.node.floor-node { padding: 0; overflow: hidden; background: #fff; }
+.floor-head { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-bottom: 1px solid var(--line); font-size: 11.5px; font-weight: 600; }
+.floor-head .tile { width: 18px; height: 18px; }
+.floor-head .muted { margin-left: auto; font-weight: 400; }
 .node.replay { width: 160px; height: 76px; padding: 8px 10px; display: flex; flex-direction: column; justify-content: center; gap: 4px; overflow: hidden; }
 .node.replay .node-head { padding: 0; height: auto; }
 .node-counts { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

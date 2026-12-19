@@ -23,7 +23,37 @@ export function filter(all: Chip[], query: string): [string, Chip[]][] {
   return [...out]
 }
 
-export function Palette({ types, about, onAdd }: { types: string[]; about: About; onAdd: (type: string) => void }) {
+// The palette's sections after Process (AnyLogic's Agent, Space Markup, and Presentation palettes).
+export const AGENT_CHIPS: Chip[] = [
+  { type: 'Parameter', group: 'Agent', text: 'A value fixed for a run; an experiment can vary it.' },
+  { type: 'Variable', group: 'Agent', text: 'A value that changes; traced ones are charted.' },
+  { type: 'Function', group: 'Agent', text: 'Python with self, called by name.' },
+  { type: 'Event', group: 'Agent', text: 'An action at a time, every so often, at a rate, or when restarted.' },
+  { type: 'Population', group: 'Agent', text: 'Agents of one type, made and removed during a run.' },
+  { type: 'Agent type', group: 'Agent', text: 'A new kind of agent, with its own canvas.' },
+]
+export const SPACE_CHIPS: Chip[] = [
+  { type: 'Point', group: 'Space', text: 'A place that is one point on the floor.' },
+  { type: 'Area', group: 'Space', text: 'A place that is a room or a zone.' },
+  { type: 'Line', group: 'Space', text: 'A place where entities stand in a line.' },
+  { type: 'Spot', group: 'Space', text: 'An exact standing point inside an area.' },
+  { type: 'Path', group: 'Space', text: 'A way between two places that walks follow.' },
+  { type: 'Wall', group: 'Space', text: 'A wall, drawn only.' },
+  { type: 'Scale', group: 'Space', text: 'Sets the floor\'s unit from a known distance on its picture.' },
+]
+export const PRESENT_CHIPS: Chip[] = [
+  { type: 'Rect', group: 'Presentation', text: 'A rectangle on the floor.' },
+  { type: 'Oval', group: 'Presentation', text: 'An oval on the floor.' },
+  { type: 'Text', group: 'Presentation', text: 'A label on the floor.' },
+  { type: 'Stroke', group: 'Presentation', text: 'A drawn line on the floor.' },
+  { type: 'Chart', group: 'Presentation', text: 'A small live chart on the floor.' },
+  { type: 'Image', group: 'Presentation', text: 'The floor\'s background picture.' },
+]
+// What an agent type's canvas takes; everything else belongs on Main's.
+export const ON_AGENT = new Set(['Parameter', 'Variable', 'Function', 'Event', 'Agent type'])
+
+// `agentTab`: an agent type's canvas is showing, so only its kinds of element can be placed.
+export function Palette({ types, about, onAdd, agentTab }: { types: string[]; about: About; onAdd: (type: string) => void; agentTab: boolean }) {
   const [query, setQuery] = useState('')
   const [closed, setClosed] = useState(() => load().closed)
   const fold = (g: string) => {
@@ -31,33 +61,49 @@ export function Palette({ types, about, onAdd }: { types: string[]; about: About
     save({ ...load(), closed: next })
     setClosed(next)
   }
-  const groups = filter(chips(types, about), query)
+  const searching = query.trim() !== ''
+  const sections: [string, [string, Chip[]][]][] = [
+    ['Process', filter(chips(types, about), query)],
+    ...([['Agent', AGENT_CHIPS], ['Space', SPACE_CHIPS], ['Presentation', PRESENT_CHIPS]] as const)
+      .map(([name, cs]): [string, [string, Chip[]][]] => [name, filter(cs, query)]),
+  ].filter(([, groups]) => groups.length > 0) as [string, [string, Chip[]][]][]
+  const chip = (c: Chip) => {
+    const off = agentTab && !ON_AGENT.has(c.type)
+    return (
+      <div key={c.type} role="button" tabIndex={0} aria-label={c.type} aria-disabled={off || undefined} className={`chip${c.type === POOL ? ' pool' : ''}${off ? ' off' : ''}`}
+        draggable={!off} title={off ? `${c.type}: on Main's canvas only` : `${c.text} Drag onto the canvas, or click.`}
+        onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, c.type); e.dataTransfer.effectAllowed = 'copy' }} onClick={() => { if (!off) onAdd(c.type) }}
+        onKeyDown={(e) => { if (!off && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onAdd(c.type) } }}>
+        <TypeIcon type={c.type} />
+        <div>
+          <div className="chip-name">{c.type}</div>
+          <div className="chip-text">{c.text}</div>
+        </div>
+      </div>
+    )
+  }
   return (
-    <aside className="palette">
+    <div className="palette-body">
       <div className="search">
         <Icon name="search" />
-        <input type="search" placeholder="Search blocks" aria-label="Search blocks" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input type="search" placeholder="Search" aria-label="Search blocks" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
-      {groups.length === 0 && <div className="palette-none">No block matches "{query.trim()}".</div>}
-      {groups.map(([group, cs]) => {
-        const open = query.trim() !== '' || !closed.includes(group) // a search shows every match
+      {sections.length === 0 && <div className="palette-none">Nothing matches "{query.trim()}".</div>}
+      {sections.map(([section, groups]) => {
+        const open = searching || !closed.includes(section) // a search shows every match
+        const n = groups.reduce((s, [, cs]) => s + cs.length, 0)
         return (
-          <div key={group} className="group">
-            <button className="group-name" aria-expanded={open} onClick={() => fold(group)}><Icon name={open ? 'down' : 'right'} />{group}<span className="count">{cs.length}</span></button>
-            {open && cs.map((c) => (
-              <div key={c.type} role="button" tabIndex={0} aria-label={c.type} className={`chip${c.type === POOL ? ' pool' : ''}`} draggable title={`${c.text} Drag onto the canvas, or click.`}
-                onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, c.type); e.dataTransfer.effectAllowed = 'copy' }} onClick={() => onAdd(c.type)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onAdd(c.type) } }}>
-                <TypeIcon type={c.type} />
-                <div>
-                  <div className="chip-name">{c.type}</div>
-                  <div className="chip-text">{c.text}</div>
-                </div>
+          <div key={section} className="group section">
+            <button className="group-name" aria-expanded={open} onClick={() => fold(section)}><Icon name={open ? 'down' : 'right'} />{section}<span className="count">{n}</span></button>
+            {open && groups.map(([group, cs]) => (
+              <div key={group}>
+                {section === 'Process' && <div className="subgroup">{group}</div>}
+                {cs.map(chip)}
               </div>
             ))}
           </div>
         )
       })}
-    </aside>
+    </div>
   )
 }
