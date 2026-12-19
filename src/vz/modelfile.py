@@ -16,6 +16,7 @@ from vz.blocks.move import VIA
 from vz.blocks.queue import DISCIPLINES
 from vz.blocks.resource_blocks import PREEMPTED, RELEASE
 from vz.blocks.routing import POLICIES
+from vz.core.agent import _ENGINE, MAIN_NAMES, TRIGGERS, Agent, event as Event, param as Param, var as AgentVar
 from vz.core.block import ON_FULL
 from vz.core.entity import Entity, traced
 from vz.core.errors import SimError
@@ -62,6 +63,28 @@ CATALOG = {
 }
 
 
+_XY = {"x": _NUMBER, "y": _NUMBER}  # a position on its agent type's canvas: the editor's, never the engine's
+_BODY = Field("body")
+# Main's and an agent type's elements, and each one's fields with their kinds. The checker and the
+# editor go by this table. `name` is a Python identifier; `value` any JSON or {"code": ...};
+# `delay` a number >= 0 or code; `interval` a number above 0 or code; `body` Python with `self`.
+ELEMENTS = {
+    "param": {"name": Field("name"), "default": Field("value"), **_XY},
+    "var": {"name": Field("name"), "initial": Field("value"), "traced": _FLAG, **_XY},
+    "function": {"name": Field("name"), "args": Field("args"), "body": _BODY, **_XY},
+    "event": {"name": Field("name"), "trigger": Field("choice", TRIGGERS), "at": Field("delay"),
+              "first": Field("delay"), "every": Field("interval"), "rate": Field("interval"), "action": _BODY, **_XY},
+    "population": {"name": Field("name"), "agent": Field("agent"), "size": _INT, "init": Field("init"), **_XY},
+    "agent": {"name": Field("name"), "params": Field("elements", ("param",)), "vars": Field("elements", ("var",)),
+              "functions": Field("elements", ("function",)), "events": Field("elements", ("event",)),
+              "on_startup": _BODY, "on_arrival": _BODY, "on_destroy": _BODY, **_XY},
+}
+TRIGGER_KEYS = {"once": ("at",), "cyclic": ("every", "first"), "rate": ("rate",), "manual": ()}
+_MAIN_KEYS = {"params": "param", "vars": "var", "functions": "function", "events": "event", "populations": "population"}
+_AGENT_KEYS = {"params": "param", "vars": "var", "functions": "function", "events": "event"}
+_ACTIONS = ("on_startup", "on_arrival", "on_destroy")
+
+
 class ModelFileError(SimError):
     """A model document that cannot be built. `problems` holds every {"where", "message"}."""
 
@@ -82,7 +105,8 @@ def _defaults(cls) -> dict:
 
 _CLASSES = {**{name: getattr(blocks, name) for name in blocks.__all__}, "ResourcePool": ResourcePool}
 _DEFAULTS = {name: _defaults(cls) for name, cls in _CLASSES.items()}
-_TOP = ("vz_model", "name", "notes", "seed", "run", "entities", "vars", "code", "space", "pools", "blocks", "connections")
+_TOP = ("vz_model", "name", "notes", "seed", "run", "entities", "params", "vars", "functions", "events", "populations",
+        "agents", "code", "space", "pools", "blocks", "connections")
 _RUN = ("until", "warmup", "replications")
 # Names the engine sets or reads on an entity, which a traced attr would shadow: the class's own,
 # plus what Entity.__init__, Model.new_entity, and Batch set on instances.
@@ -221,7 +245,7 @@ _CHECKS = {
 }
 
 _IMAGES = ("png", "jpg", "jpeg", "webp", "svg")
-_SPACE = ("unit", "speed", "width", "height", "image", "places", "paths", "walls", "shapes", "looks")
+_SPACE = ("unit", "speed", "width", "height", "image", "origin", "scale", "places", "paths", "walls", "shapes", "looks")
 _PLACE_KEYS = {"point": ("x", "y"), "area": ("x", "y", "w", "h", "spots"), "line": ("points", "spacing")}
 
 
@@ -262,9 +286,11 @@ def _space_problems(space, add):
             add(f"space.{key}", f"unknown key; allowed: {', '.join(_SPACE)}")
     if "unit" in space and not isinstance(space["unit"], str):
         add("space.unit", "must be a string")
-    for key in ("speed", "width", "height"):
+    for key in ("speed", "width", "height", "scale"):
         if space.get(key) is not None:
             above0(f"space.{key}", space[key])
+    if "origin" in space and not _point(space["origin"]):  # the editor's: where the floor's (0, 0) is on Main's canvas
+        add("space.origin", "must be a point: two numbers")
     image = space.get("image")
     if image is not None and not isinstance(image, dict):
         add("space.image", "must be an object")
@@ -531,9 +557,7 @@ def problems(doc) -> list:
             add(f"{where}.attrs", f"{', '.join(taken_names)}: the engine uses these names on an entity")
         elif not all(_plain(d) or isinstance(d, list) and all(map(_plain, d)) for d in attrs.values()):
             add(f"{where}.attrs", "a default must be a number, string, true, false, null, or a list of those")
-    for where, item in named("vars", ("name", "initial"), bool):
-        if "initial" in item and not _num(item["initial"]):
-            add(f"{where}.initial", "must be a number")
+    agent_names = _agents_problems(doc, entity_names, add)
 
     place_ids, touched = _space_problems(doc["space"], add) if "space" in doc else (None, set())
     taken = set()
@@ -566,7 +590,147 @@ def problems(doc) -> list:
             elif key in ("from", "to") and value not in block_ids:
                 add(f"connections[{i}].{key}", f"no block {value!r}")
     _move_problems(doc, block_items, place_ids or set(), touched, add)
+    _main_problems(doc, agent_names, entity_names, taken, add)
     return out
+
+
+def _is_code(v) -> bool:
+    return isinstance(v, dict) and set(v) == {"code"}
+
+
+def _is_name(v) -> bool:
+    return isinstance(v, str) and v.isidentifier() and not keyword.iskeyword(v) and not v.startswith("_")
+
+
+def _json_value(v) -> bool:
+    if _plain(v):
+        return True
+    if isinstance(v, list):
+        return all(map(_json_value, v))
+    return isinstance(v, dict) and all(isinstance(k, str) and _json_value(x) for k, x in v.items())
+
+
+def _element_problems(where, item, kind, add, agents=None, main=False):
+    """The problems of one element against ELEMENTS[kind]. `where` names it."""
+    fields = ELEMENTS[kind]
+    for key, value in item.items():
+        if key not in fields:
+            add(f"{where}.{key}", f"unknown key for a {kind}; allowed: {', '.join(fields)}")
+            continue
+        f, at = fields[key].kind, f"{where}.{key}"
+        if _is_code(value) and f in ("value", "delay", "interval"):
+            if not isinstance(value["code"], str):
+                add(at, "code must be a string of Python")
+        elif f == "value" and not _json_value(value):
+            add(at, "must be a JSON value")
+        elif f == "delay" and not (_num(value) and value >= 0):
+            add(at, 'must be a number >= 0 or {"code": "<python expression>"}')
+        elif f == "interval" and not (_num(value) and value > 0):
+            add(at, 'must be a number above 0 or {"code": "<python expression>"}')
+        elif f == "body" and not _lines(value):
+            add(at, "must be Python: a string, or a list of lines")
+        elif f == "args" and not (isinstance(value, str) and all(
+                _is_name(a.strip()) for a in value.split(",") if a.strip())):
+            add(at, "must be argument names separated by commas")
+        elif f in ("number", "int", "flag", "choice") and key != "name":
+            message = _CHECKS[f](value, _Ctx(key, fields[key].options, (), (), ()))
+            if message:
+                add(at, message)
+    if kind == "var" and item.get("traced", True) and main and "initial" in item and not _num(item["initial"]):
+        add(f"{where}.initial", "must be a number (a var that is not traced may hold any value)")
+    if kind == "event":
+        trigger = item.get("trigger", "manual")
+        if trigger in TRIGGER_KEYS:
+            for key in ("at", "first", "every", "rate"):
+                if key in item and key not in TRIGGER_KEYS[trigger]:
+                    add(f"{where}.{key}", f"a {trigger} event takes {', '.join(TRIGGER_KEYS[trigger]) or 'no time'}")
+            for key in TRIGGER_KEYS[trigger][:1]:
+                if key not in item:
+                    add(f"{where}.{key}", f"a {trigger} event needs {key}")
+        if not str(code_text(item.get("action", "")) if _lines(item.get("action", "")) else "x").strip():
+            add(f"{where}.action", "an event needs an action")
+    if kind == "population":
+        size = item.get("size", 0)
+        if _int(size) and size < 0:
+            add(f"{where}.size", "must be an int >= 0")
+        agent = item.get("agent")
+        if agents is not None and agent not in agents:
+            add(f"{where}.agent", f"{agent!r} is an entity type; a population holds an agent type" if agent in agents.get(
+                None, ()) else f"no agent type {agent!r}")
+        init = item.get("init", {})
+        if not isinstance(init, dict):
+            add(f"{where}.init", "must be an object of param or var name: value")
+        elif agent in (agents or {}):
+            for k, v in init.items():
+                if k != "at" and k not in agents[agent]:
+                    add(f"{where}.init.{k}", f"{agent} has no param or var {k!r}")
+                elif not (_is_code(v) or _json_value(v)):
+                    add(f"{where}.init.{k}", "must be a JSON value or code")
+
+
+def _elements(doc, key, where, add):
+    """The (label, item) of each element in `doc[key]`, a list of objects with a name."""
+    items = doc.get(key, [])
+    if not isinstance(items, list):
+        add(where, "must be a list")
+        return []
+    out = []
+    for i, item in enumerate(items):
+        if not isinstance(item, dict):
+            add(f"{where}[{i}]", "must be an object")
+        elif not _is_name(item.get("name")):
+            add(f"{where}[{i}].name", f"needs a name that is a Python identifier, got {item.get('name')!r}")
+        else:
+            out.append((f"{where}.{item['name']}", item))
+    return out
+
+
+def _agents_problems(doc, entity_names, add) -> dict:
+    """Check `agents`. Returns {type name: its param and var names, None: the entity types}."""
+    out = {None: set(entity_names)}
+    taken_types = set(entity_names)
+    for label, item in _elements(doc, "agents", "agents", add):
+        name = item["name"]
+        if name in taken_types:
+            add(label, f"duplicate name {name!r}; agent and entity types share their names")
+            continue
+        taken_types.add(name)
+        if name in _PROVIDED or name == "model":
+            add(f"{label}.name", f"{name!r} is a name the code already has")
+        for key in item:
+            if key not in ELEMENTS["agent"]:
+                add(f"{label}.{key}", f"unknown key for an agent type; allowed: {', '.join(ELEMENTS['agent'])}")
+        for key in _ACTIONS:
+            if key in item and not _lines(item[key]):
+                add(f"{label}.{key}", "must be Python: a string, or a list of lines")
+        seen, fields = set(), set()
+        for key, kind in _AGENT_KEYS.items():
+            for where, el in _elements(item, key, f"{label}.{key}", add):
+                n = el["name"]
+                if n in seen:
+                    add(where, f"duplicate name {n!r} in agent type {name}")
+                elif n in _ENGINE or n in vars(Agent):
+                    add(f"{where}.name", f"the engine uses the name {n!r} on an agent")
+                seen.add(n)
+                if key in ("params", "vars"):
+                    fields.add(n)
+                _element_problems(where, el, kind, add)
+        out[name] = fields
+    return out
+
+
+def _main_problems(doc, agents, entity_names, block_ids, add):
+    """Check Main's elements: params, vars, functions, events, populations."""
+    seen = set()
+    for key, kind in _MAIN_KEYS.items():
+        for where, item in _elements(doc, key, key, add):
+            n = item["name"]
+            if n in seen or n in block_ids:
+                add(where, f"duplicate name {n!r}; names are unique across main's elements, blocks, and pools")
+            elif n in MAIN_NAMES:
+                add(f"{where}.name", f"{n!r} is a name main already has")
+            seen.add(n)
+            _element_problems(where, item, kind, add, agents=agents if kind == "population" else None, main=True)
 
 
 # ponytail: catches every Exception and SystemExit; a document's own BaseException subclass would
@@ -655,10 +819,11 @@ def build(doc: dict) -> Model:
     model = Model(seed=doc.get("seed", 0))
     model.run_defaults = dict(doc.get("run", {}))
     for v in doc.get("vars", []):
-        try:
-            model.var(v["name"], v.get("initial", 0))
-        except _BUILD_ERRORS as ex:
-            fail(f"vars.{v['name']}", ex)
+        if v.get("traced", True):
+            try:
+                model.var(v["name"], v.get("initial", 0))
+            except _BUILD_ERRORS as ex:
+                fail(f"vars.{v['name']}", ex)
     if "space" in doc:
         try:
             model.space = Space.from_json(doc["space"])
@@ -685,6 +850,9 @@ def build(doc: dict) -> Model:
                   for n, cls in declared.items() if ns.get(n) is not cls]
         if found:
             raise ModelFileError(found)  # every field may depend on the code block: stop here
+    _build_elements(doc, model, ns, found)
+    if found:
+        raise ModelFileError(found)  # blocks may call main's functions or make agents: stop here
 
     reroutes = []  # (block id, "block.port") for on_full ports, wired once every block exists
 
@@ -750,6 +918,120 @@ def build(doc: dict) -> Model:
     if found:
         raise ModelFileError(found)
     return model
+
+
+def _function(body, name, args, where, ns, label=None):
+    """`def name(self, args): body` made in the code namespace; its code is named `label` if given,
+    so a failure names the element. Raises ValueError with the line within the body."""
+    text = code_text(body)
+    lines = text.split("\n") if text.strip() else ["pass"]
+    head = f"def {name}(self{', ' + args if args.strip() else ''}):"
+    local = {}
+    try:
+        exec(compile(head + "\n" + "\n".join("    " + line for line in lines), f"<{where}>", "exec"), ns, local)
+    except SyntaxError as ex:
+        line = f" (line {ex.lineno - 1})" if ex.lineno and ex.lineno > 1 else ""
+        raise ValueError(f"SyntaxError: {ex.msg}{line}") from None
+    fn = local[name]
+    if label:
+        fn.__code__ = fn.__code__.replace(co_name=label)
+    return fn
+
+
+def _number(v, where, ns):
+    """An event's number: as it is, or code as a function of `self` worked out when scheduled."""
+    if not _is_code(v):
+        return v
+    try:
+        fn = eval(compile(f"lambda self: ({v['code']})", f"<{where}>", "eval"), ns)
+    except SyntaxError as ex:
+        raise ValueError(f"SyntaxError: {ex.msg}") from None
+    fn.vz_source = v["code"]
+    return fn
+
+
+def _value(v, where, ns):
+    return _code_value(v["code"], where, ns) if _is_code(v) else copy.deepcopy(v)
+
+
+def _event(item, where, ns):
+    trigger = item.get("trigger", "manual")
+    action = _function(item["action"], "action", "", f"{where}.action", ns, label=f"event {item['name']}")
+    times = {k: _number(item[k], f"{where}.{k}", ns) for k in ("at", "first", "every", "rate") if k in item}
+    if trigger == "cyclic" and "first" not in times:
+        times["first"] = 0.0
+    return action, times
+
+
+def _build_elements(doc, model, ns, found):
+    """Agent types, then main's params, untraced vars, functions, events, and populations."""
+    def attempt(where, make):
+        try:
+            return make()
+        except _BUILD_ERRORS as ex:
+            message = str(ex).removeprefix(f"{where}: ")
+            found.append({"where": where, "message": message if isinstance(ex, (ValueError, TypeError, SimError))
+                          else f"{type(ex).__name__}: {message}"})
+
+    for a in doc.get("agents", []):
+        name, label = a["name"], f"agents.{a['name']}"
+        if name in ns:
+            found.append({"where": label, "message": f"the code block defines {name!r}, which is an agent type"})
+            continue
+        attrs, ok = {"__module__": ns["__name__"], "__qualname__": name}, True
+        for p in a.get("params", []):
+            where = f"{label}.params.{p['name']}"
+            got = attempt(where, lambda: Param(_value(p.get("default"), where, ns)))
+            ok, attrs[p["name"]] = ok and got is not None, got
+        for v in a.get("vars", []):
+            where = f"{label}.vars.{v['name']}"
+            got = attempt(where, lambda: AgentVar(_value(v.get("initial"), where, ns), traced=v.get("traced", True)))
+            ok, attrs[v["name"]] = ok and got is not None, got
+        for f in a.get("functions", []):
+            where = f"{label}.functions.{f['name']}"
+            got = attempt(where, lambda: _function(f.get("body", ""), f["name"], f.get("args", ""), where, ns))
+            ok, attrs[f["name"]] = ok and got is not None, got
+        for e in a.get("events", []):
+            where = f"{label}.events.{e['name']}"
+            got = attempt(where, lambda: _event(e, where, ns))
+            if got is None:
+                ok = False
+                continue
+            attrs[e["name"]] = attempt(where, lambda: Event(got[0], name=e["name"], **got[1]))
+            ok = ok and attrs[e["name"]] is not None
+        for key in _ACTIONS:
+            if str(code_text(a.get(key, ""))).strip():
+                where = f"{label}.{key}"
+                got = attempt(where, lambda: _function(a[key], key, "", where, ns))
+                ok, attrs[key] = ok and got is not None, got
+        if ok:
+            cls = attempt(label, lambda: type(name, (Agent,), attrs))
+            if cls is not None:
+                ns[name] = cls
+    if found:
+        return
+    for p in doc.get("params", []):
+        where = f"params.{p['name']}"
+        attempt(where, lambda: model.param(p["name"], _value(p.get("default"), where, ns)))
+    for v in doc.get("vars", []):
+        if not v.get("traced", True):
+            where = f"vars.{v['name']}"
+            attempt(where, lambda: model.var(v["name"], _value(v.get("initial"), where, ns), traced=False))
+    for f in doc.get("functions", []):
+        where = f"functions.{f['name']}"
+        fn = attempt(where, lambda: _function(f.get("body", ""), f["name"], f.get("args", ""), where, ns))
+        if fn is not None:
+            attempt(where, lambda: model.function(fn, f["name"]))
+    for e in doc.get("events", []):
+        where = f"events.{e['name']}"
+        got = attempt(where, lambda: _event(e, where, ns))
+        if got is not None:
+            attempt(where, lambda: model.event(e["name"], got[0], **got[1]))
+    for p in doc.get("populations", []):
+        where = f"populations.{p['name']}"
+        init = {k: attempt(f"{where}.init.{k}", lambda: _value(v, f"{where}.init.{k}", ns))
+                for k, v in p.get("init", {}).items()}
+        attempt(where, lambda: model.population(p["name"], ns[p["agent"]], p.get("size", 0), init))
 
 
 def _unique(pairs):
@@ -858,4 +1140,7 @@ def describe() -> dict:
                           for key, field in fields.items()), key=lambda f: f["shared"])
             for name, fields in CATALOG.items()},
         "dists": {name: list(inspect.signature(getattr(dist, name)).parameters) for name in DISTS},
+        "elements": {kind: [{"name": key, "kind": f.kind, "options": list(f.options)} for key, f in fields.items()]
+                     for kind, fields in ELEMENTS.items()},
+        "triggers": {t: list(keys) for t, keys in TRIGGER_KEYS.items()},
     }

@@ -414,7 +414,7 @@ class Population:
             raise ValueError(f"population {name}: size must be an int >= 0, got {size!r}")
         init = dict(init or {})
         for k in init:
-            if k not in agent._vz.params and k not in agent._vz.vars:
+            if k != "at" and k not in agent._vz.params and k not in agent._vz.vars:
                 raise ValueError(f"population {name}: {agent.__name__} has no param or var {k!r}")
         self.model, self.name, self.agent, self.size, self.init = model, name, agent, size, init
         self._agents = {}
