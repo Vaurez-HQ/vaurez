@@ -1,6 +1,6 @@
 // Experiments in the editor (Phase 9, stage 2): the Model tree's Experiments group, the experiment
 // page, a run with progress and cancel, and its results, against the files `vz experiment` runs.
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -92,6 +92,39 @@ test('Kanjurmarg scenarios built from nothing on the page is the shipped recipe'
   const file = JSON.parse(readFileSync(join(dir, 'kanjurmarg_scenarios.vzexp.json'), 'utf8'))
   expect(file).toEqual(JSON.parse(readFileSync(dog('kanjurmarg_scenarios.vzexp.json'), 'utf8')))
   await expect(page.locator('.problem-line[data-experiment]')).toHaveCount(0)
+  if (shots) await page.screenshot({ path: join(shots, 'kanjurmarg-setup.png') })
+
+  // run on the screen: every summary number is the command line's on the shipped recipe, to the last digit
+  test.setTimeout(900_000)
+  page.on('dialog', (d) => void d.accept()) // the trust question, if the model holds Python
+  await exp.getByRole('button', { name: 'Run experiment' }).click()
+  await expect(exp.locator('[data-run="running"]')).toHaveText(/^(starting|case \d of 3, replication \d+ of 30)$/, { timeout: 60_000 })
+  await expect(exp.locator('[data-run="done"]')).toBeVisible({ timeout: 600_000 })
+  const out = cli(dog('kanjurmarg_scenarios.vzexp.json'))
+  expect(await screenStats(page)).toEqual(csvStats(out))
+  const chart = exp.locator('.exp-chart[data-chart="fob2_crossings"]')
+  await expect(chart).toHaveAttribute('data-kind', 'line')
+  await expect(chart).toHaveAttribute('data-x', '1,1.1,1.2')
+  if (shots) {
+    await exp.locator('.exp-downloads').evaluate((e) => e.scrollIntoView({ block: 'start' }))
+    await page.screenshot({ path: join(shots, 'variation-result.png') })
+  }
+})
+
+test('a shipped recipe opened with no edit is not written', async ({ page }) => {
+  copyFileSync(dog('kanjurmarg.vz.json'), join(dir, 'kanjurmarg.vz.json'))
+  copyFileSync(dog('kanjurmarg_scenarios.vzexp.json'), join(dir, 'shipped_scenarios.vzexp.json'))
+  const before = statSync(join(dir, 'shipped_scenarios.vzexp.json')).mtimeMs
+  await openModel(page, 'kanjurmarg.vz.json')
+  await openExp(page, 'shipped_scenarios')
+  const exp = page.getByLabel('Experiment shipped_scenarios')
+  await expect(exp.locator('tr[data-input="multiplier"]')).toContainText('param multiplier')
+  await expect(exp.getByLabel('values of multiplier')).toHaveValue('1, 1.1, 1.2')
+  await expect(exp.locator('tr[data-metric]')).toHaveCount(5)
+  await page.waitForTimeout(1500) // longer than the save's wait after an edit
+  await saved(page)
+  expect(statSync(join(dir, 'shipped_scenarios.vzexp.json')).mtimeMs).toBe(before)
+  expect(readFileSync(join(dir, 'shipped_scenarios.vzexp.json'), 'utf8')).toBe(readFileSync(dog('kanjurmarg_scenarios.vzexp.json'), 'utf8'))
 })
 
 const HOSPITAL = ['hospital_floor_variation', 'hospital_floor_monte_carlo', 'hospital_floor_monte_carlo_sampled', 'hospital_floor_sensitivity']
@@ -160,22 +193,26 @@ function cli(recipe: string): string {
   execFileSync('uv', ['run', 'vz', 'experiment', recipe, '--out', out], { cwd: repo, stdio: 'pipe' })
   return out
 }
-// The summary table on the screen, as numbers: per case and metric, its mean.
-async function screenMeans(page: Page) {
-  return page.locator('table[aria-label="summary"] tbody tr').evaluateAll((rows) => rows.map((r) => [
-    r.getAttribute('data-case'), r.getAttribute('data-metric'), r.querySelector('[data-stat="mean"]')!.getAttribute('data-value')]))
-    .then((rows) => rows.map(([c, m, v]) => [c, m, v ? Number(v) : null]))
+const STATS = ['mean', 'half', 'lo', 'hi'] as const
+const num = (v: string | null | undefined) => (v ? Number(v) : null) // a number to the last digit: 280.0 and 280 are one
+// The summary table on the screen, as numbers: per case and metric, its mean (or every stat).
+async function screenStats(page: Page, stats: readonly string[] = STATS) {
+  const rows = await page.locator('table[aria-label="summary"] tbody tr').evaluateAll((trs, ks) => trs.map((r) => [
+    r.getAttribute('data-case'), r.getAttribute('data-metric'),
+    ...ks.map((k) => r.querySelector(`[data-stat="${k}"]`)!.getAttribute('data-value'))]), stats as string[])
+  return rows.map(([c, m, ...v]) => [c, m, ...v.map(num)])
 }
-// summary.csv's rows as the same triples.
-function csvMeans(out: string) {
+const screenMeans = (page: Page) => screenStats(page, ['mean'])
+// summary.csv's rows as the same lists.
+function csvStats(out: string, stats: readonly string[] = STATS) {
   const [head, ...rows] = readFileSync(join(out, 'summary.csv'), 'utf8').trim().split(/\r?\n/)
   const cols = head.split(',')
   return rows.map((line) => {
     const cells = line.match(/("([^"]|"")*"|[^,]*)(,|$)/g)!.map((c) => c.replace(/,$/, ''))
-    const mean = cells[cols.indexOf('mean')]
-    return [cells[cols.indexOf('case')], cells[cols.indexOf('metric')], mean ? Number(mean) : null] // a number to the last digit: 280.0 and 280 are one
+    return [cells[cols.indexOf('case')], cells[cols.indexOf('metric')], ...stats.map((k) => num(cells[cols.indexOf(k)]))]
   })
 }
+const csvMeans = (out: string) => csvStats(out, ['mean'])
 
 const REDUCED: Record<string, { from: string; over: Record<string, unknown>; kind: string }> = {
   small_variation: { from: 'hospital_floor_variation', over: { grid: { night_doctors: [3, 4] } }, kind: 'line' },
