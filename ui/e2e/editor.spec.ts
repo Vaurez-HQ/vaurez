@@ -416,3 +416,27 @@ test('a background picture is copied beside the model, kept in the file, and sho
   await expect(page.locator('.tab .floor canvas')).toBeVisible()
   await expect(page.locator('.floor-note')).toHaveCount(0) // the picture is to hand
 })
+
+test('an agent model replays on its floor with no Flow switch, passengers walk, and a click opens the agent', async ({ page }) => {
+  const doc = JSON.parse(readFileSync(join(import.meta.dirname, '../../examples/dogfood/kanjurmarg.vz.json'), 'utf8'))
+  doc.run = { until: 10, replications: 1 } // the replay needs one short run
+  writeFileSync(path('kanjurmarg.vz.json'), JSON.stringify(doc))
+  await page.goto('/?file=kanjurmarg.vz.json')
+  answer(page) // the trust question: this model holds Python
+  await page.getByRole('button', { name: 'Run' }).click()
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 120_000 })
+  await expect(page.getByRole('button', { name: 'Flow', exact: true })).toHaveCount(0)
+  const floor = page.locator('.floor canvas')
+  await expect(floor).toBeVisible()
+  await expect(page.locator('.plot[data-chart="passengers"]')).toBeVisible()
+  await page.getByRole('combobox').first().selectOption('0.25')
+  await page.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect.poll(async () => Number(await floor.getAttribute('data-walking')), { timeout: 30_000 }).toBeGreaterThan(3)
+  await page.getByRole('button', { name: 'Pause', exact: true }).click()
+  const at = await floor.evaluate((c: HTMLCanvasElement) => JSON.parse(c.dataset.first ?? 'null'))
+  const box = (await floor.boundingBox())!
+  await page.mouse.click(box.x + at[0], box.y + at[1])
+  await expect(page.getByRole('heading', { name: /^Passenger \d+$/ })).toBeVisible()
+  await expect(page.locator('.drawer')).toContainText('passengers, made at')
+  await expect(page.locator('.drawer')).toContainText('route')
+})

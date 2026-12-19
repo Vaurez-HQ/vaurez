@@ -6,7 +6,7 @@ export const NODE_H = 76
 
 export interface Block { id: string; type: string; options?: Record<string, number>[]; [k: string]: any }
 export interface Conn { from: string; out: string; to: string; in: string }
-export interface Graph { blocks: Block[]; connections: Conn[]; pools?: any[]; space?: any }
+export interface Graph { blocks: Block[]; connections: Conn[]; pools?: any[]; space?: any; populations?: { name: string; agent: string }[] }
 export interface Pt { x: number; y: number }
 export interface LayoutNode { id: string; x: number; y: number; w: number; h: number }
 export interface LayoutEdge extends Conn { points: Pt[] }

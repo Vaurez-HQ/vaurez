@@ -1,28 +1,59 @@
 import { useEffect, useState } from 'react'
-import { getJourney } from './api'
+import { getEntity, type AgentHistory } from './api'
 
 const f = (x: number | null | undefined) => (x == null ? '' : +x.toFixed(2)) // two decimals so the table fits the side panel
+const v = (x: any) => (typeof x === 'number' ? +x.toFixed(4) : JSON.stringify(x))
 
 interface Step { block: string; in: number; out: number | null; waited: number; outcome: string }
 
-export function EntityPanel({ rep, eid, onClose }: { rep: number; eid: number; onClose: () => void }) {
+// An agent: its type and population, its values when made (params and traced vars), and each
+// change of a var up to the playhead.
+function Agent({ a, t }: { a: AgentHistory; t: number }) {
+  const now = { ...a.attrs }
+  for (const [ct, name, value] of a.changes) if (ct <= t) now[name] = value
+  const changes = a.changes.filter(([ct]) => ct <= t)
+  return (
+    <>
+      <p className="agent-meta">
+        {a.population}, made at {f(a.created)}{a.removed != null ? `, removed at ${f(a.removed)}` : ''}; {a.walks} walk{a.walks === 1 ? '' : 's'}
+      </p>
+      <table>
+        <thead><tr><th>name</th><th>at start</th><th>now</th></tr></thead>
+        <tbody>
+          {Object.keys(now).sort().map((k) => <tr key={k}><td>{k}</td><td>{v(a.attrs[k])}</td><td>{v(now[k])}</td></tr>)}
+        </tbody>
+      </table>
+      {changes.length > 0 && (
+        <table>
+          <thead><tr><th>t</th><th>var</th><th>value</th></tr></thead>
+          <tbody>{changes.map(([ct, name, value], i) => <tr key={i}><td>{f(ct)}</td><td>{name}</td><td>{v(value)}</td></tr>)}</tbody>
+        </table>
+      )}
+    </>
+  )
+}
+
+export function EntityPanel({ rep, eid, t = Infinity, onClose }: { rep: number; eid: number; t?: number; onClose: () => void }) {
   const [rows, setRows] = useState<Step[] | null>(null)
+  const [agent, setAgent] = useState<AgentHistory | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     let live = true
     setRows(null)
+    setAgent(null)
     setErr(null)
-    getJourney(rep, eid).then((j) => live && setRows(j), (e: Error) => live && setErr(e.message))
+    getEntity(rep, eid).then((r) => { if (live) { setRows(r.journey); setAgent(r.agent) } }, (e: Error) => live && setErr(e.message))
     return () => { live = false }
   }, [rep, eid])
   return (
     <div className="drawer">
       <div className="drawer-head">
-        <h3>Entity {eid}</h3>
+        <h3>{agent ? `${agent.type} ${eid}` : `Entity ${eid}`}</h3>
         <button onClick={onClose}>Close</button>
       </div>
       {err && <div className="err">{err}</div>}
-      {rows && (
+      {agent && <Agent a={agent} t={t} />}
+      {rows && !agent && (
         <table>
           <thead><tr><th>block</th><th>in</th><th>out</th><th>waited</th><th>outcome</th></tr></thead>
           <tbody>

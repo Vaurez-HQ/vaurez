@@ -13,6 +13,13 @@ export const getSeries = (rep: number, t0: number, t1: number, points: number) =
   get<any>(`/api/series?rep=${rep}&t0=${t0}&t1=${t1}&points=${points}`)
 export const getJourney = (rep: number, eid: number) =>
   get<{ journey: any }>(`/api/entity/${eid}?rep=${rep}`).then((r) => r.journey)
+// An agent's history: type, population, values at creation, each var change [t, name, value], walks, created, removed.
+export interface AgentHistory {
+  type: string; population: string; created: number; removed: number | null
+  attrs: Record<string, any>; changes: [number, string, any][]; walks: number
+}
+export const getEntity = (rep: number, eid: number) =>
+  get<{ journey: any; agent: AgentHistory | null }>(`/api/entity/${eid}?rep=${rep}`)
 
 type Pull = { rows: Row[]; done: boolean }
 

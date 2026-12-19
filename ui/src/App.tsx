@@ -110,6 +110,8 @@ export default function App({ at, trustKey, onSelect, picture }: { at?: Record<s
 
   if (loadErr) return <div className="err">{loadErr}</div>
   if (!meta) return <div className="loading">Loading the run</div>
+  // A model of agents and no blocks has no flowchart: it opens on the floor, with no Flow switch.
+  const agentsOnly = !meta.graph.blocks.length && (meta.graph.populations?.length ?? 0) > 0
   return (
     <div className="app">
       <Controls
@@ -119,14 +121,15 @@ export default function App({ at, trustKey, onSelect, picture }: { at?: Record<s
       {p?.error && <div className="err">{p.error.message}<button onClick={retry}>Retry</button></div>}
       <div className="main">
         <div className="chart">
-          {meta.graph.space && (
+          {meta.graph.space && !agentsOnly && (
             <div className="tabs view-switch">
               <button className={flow ? '' : 'on'} onClick={() => setFlow(false)}>Floor</button>
               <button className={flow ? 'on' : ''} onClick={() => setFlow(true)}>Flow</button>
             </div>
           )}
-          {view.state && meta.graph.space && !flow && <Floor graph={meta.graph} state={view.state} t={view.t} rep={rep} end={meta.end} trusted={trusted} api={api} picture={picture} onClickEntity={onEntity} />}
-          {view.state && (!meta.graph.space || flow) && (
+          {view.state && meta.graph.space && (!flow || agentsOnly) && <Floor graph={meta.graph} state={view.state} t={view.t} rep={rep} end={meta.end} trusted={trusted} api={api} picture={picture} onClickEntity={onEntity} />}
+          {view.state && !meta.graph.space && agentsOnly && <div className="empty">This model's agents have no space to stand in.</div>}
+          {view.state && (!meta.graph.space || flow) && !agentsOnly && (
             <Flowchart graph={meta.graph} at={at} state={view.state} onReady={setLay}>
               {lay && <Dots positions={lay} state={view.state} glides={view.glides} onClickEntity={onEntity} />}
             </Flowchart>
@@ -134,7 +137,7 @@ export default function App({ at, trustKey, onSelect, picture }: { at?: Record<s
         </div>
         <div className="side">
           <Charts rep={rep} end={meta.end} t={view.t} state={view.state} />
-          {eid !== null && <EntityPanel rep={rep} eid={eid} onClose={() => setEid(null)} />}
+          {eid !== null && <EntityPanel rep={rep} eid={eid} t={view.t} onClose={() => setEid(null)} />}
         </div>
       </div>
     </div>

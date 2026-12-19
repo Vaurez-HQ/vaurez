@@ -24,9 +24,10 @@ export interface Sampled {
   capacity?: Record<string, number[]>
   out?: Record<string, number[]>
   vars?: Record<string, number[]>
+  populations?: Record<string, number[]>
 }
 
-export type Kind = 'pool' | 'contents' | 'out' | 'var'
+export type Kind = 'pool' | 'contents' | 'out' | 'var' | 'population'
 // One small chart: a pool (busy against capacity), a block's contents, an exit's count, a variable.
 export interface Chart { kind: Kind; name: string; labels: string[]; series: Series }
 
@@ -35,6 +36,7 @@ export interface Chart { kind: Kind; name: string; labels: string[]; series: Ser
 export function charts(s: Sampled): Chart[] {
   const out: Chart[] = []
   const add = (kind: Kind, name: string, labels: string[], y: number[][]) => out.push({ kind, name, labels, series: { t: s.t, y } })
+  for (const [name, y] of Object.entries(s.populations ?? {})) add('population', name, [name], [y])
   for (const [name, busy] of Object.entries(s.busy ?? {})) add('pool', name, ['busy', 'capacity'], [busy, s.capacity?.[name] ?? busy.map(() => 0)])
   for (const [name, y] of Object.entries(s.contents ?? {})) if (y.some((v) => v > 0)) add('contents', name, ['contents'], [y])
   for (const [name, y] of Object.entries(s.out ?? {})) add('out', name, ['out'], [y])
@@ -50,6 +52,7 @@ export function liveValues(c: Pick<Chart, 'kind' | 'name'>, st: State): number[]
   }
   if (c.kind === 'out') return [st.out[c.name] ?? 0]
   if (c.kind === 'var') return [Number(st.vars[c.name] ?? 0)]
+  if (c.kind === 'population') return [Object.values(st.agents ?? {}).filter((p) => p === c.name).length]
   let n = 0
   for (const w of Object.values(st.where)) if (w === c.name) n++
   return [n]
@@ -63,5 +66,5 @@ export function caption(c: Pick<Chart, 'kind' | 'name'>, st: State | null): stri
     const failed = st.pools[c.name]?.failed.length ?? 0
     return `${c.name}: ${v[0]} of ${v[1]} busy${failed ? `, ${failed} failed` : ''}`
   }
-  return `${c.name}: ${+v[0].toFixed(2)}${c.kind === 'contents' ? ' inside' : c.kind === 'out' ? ' out' : ''}`
+  return `${c.name}: ${+v[0].toFixed(2)}${c.kind === 'contents' ? ' inside' : c.kind === 'out' ? ' out' : c.kind === 'population' ? ' agents' : ''}`
 }
