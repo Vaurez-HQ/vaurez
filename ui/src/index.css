@@ -461,3 +461,9 @@ input.bad { border-color: var(--danger); }
 .series-block { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 0 0 8px; }
 .series-head { display: flex; align-items: center; gap: 4px; font-size: 12px; margin-bottom: 4px; }
 .series-head .grow { flex: 1; }
+/* The Results tab: the Dashboard of the last run, or the report */
+.tab.results { display: flex; flex-direction: column; }
+.results-bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.results-body { flex: 1; min-height: 0; border: 0; width: 100%; position: relative; }
+.results-dash .dash-sheet { margin-top: 16px; }
+.results-bar select { width: auto; flex: none; }

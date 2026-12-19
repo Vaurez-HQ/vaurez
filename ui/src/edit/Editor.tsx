@@ -20,6 +20,7 @@ import { FloorPanel } from './FloorPanel'
 import { Menu } from './Menu'
 import { Palette, POOL } from './Palette'
 import { Panel } from './Panel'
+import { Results } from './Results'
 import { clearDraft, load as loadPrefs, offer, readDraft, recent, save as savePrefs, writeDraft } from './prefs'
 import { setSpace, spaceOf, startSpace, type Sel } from './space'
 import { askName, fileUrl, makeNew } from './Start'
@@ -860,7 +861,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       {/* Keyed by the run, so a new run starts the replay and the report afresh. The replay gets its
           own React Flow store: inside the editor's it would share nodes with the canvas. */}
       {tab === 'replay' && shown !== null && <div className="tab"><ReactFlowProvider><App key={shown} at={ranAt} picture={(name) => pictureUrl(opened.file, name)} trustKey={`vz-trust:${opened.path}`} onSelect={(id) => { setTab('edit'); setSelected(id) }} /></ReactFlowProvider></div>}
-      {tab === 'results' && shown !== null && <iframe className="tab" key={shown} src={`/api/run/report?run=${shown}`} title="Results" />}
+      {tab === 'results' && shown !== null && <Results key={shown} run={shown} />}
       {context && <Menu x={context.x} y={context.y} items={contextItems(context)} onClose={closeContext} />}
       {help && (
         <div className="help" onClick={() => setHelp(false)}>
