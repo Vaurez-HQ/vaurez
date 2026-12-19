@@ -1,0 +1,108 @@
+{
+ "vz_model": 1,
+ "name": "bass",
+ "seed": 1,
+ "notes": "Bass diffusion as a statechart; numbers from the AnyLogic lab model (N 5000, p 0.1, c 1, f 0.1). Time in days. EXPECTED and results: docs/dogfood/bass.md.",
+ "run": {
+  "until": 40,
+  "replications": 30
+ },
+ "params": [
+  {
+   "name": "p",
+   "default": 0.1
+  },
+  {
+   "name": "c",
+   "default": 1.0
+  },
+  {
+   "name": "f",
+   "default": 0.1
+  }
+ ],
+ "vars": [
+  {
+   "name": "adopters",
+   "initial": 0
+  }
+ ],
+ "functions": [
+  {
+   "name": "count_adopter",
+   "args": "",
+   "body": "self.adopters += 1"
+  }
+ ],
+ "populations": [
+  {
+   "name": "people",
+   "agent": "Person",
+   "size": 5000
+  }
+ ],
+ "agents": [
+  {
+   "name": "Person",
+   "statecharts": [
+    {
+     "name": "adoption",
+     "initial": "Potential",
+     "x": 40,
+     "y": 20,
+     "states": [
+      {
+       "name": "Potential",
+       "x": 40,
+       "y": 60,
+       "w": 140,
+       "h": 50,
+       "fill": "#8ab4f8"
+      },
+      {
+       "name": "Adopter",
+       "on_enter": "self.main.count_adopter()",
+       "x": 40,
+       "y": 200,
+       "w": 140,
+       "h": 50,
+       "fill": "#f28b82"
+      }
+     ],
+     "transitions": [
+      {
+       "name": "ad",
+       "from": "Potential",
+       "to": "Adopter",
+       "trigger": "rate",
+       "rate": {
+        "code": "self.main.p"
+       }
+      },
+      {
+       "name": "word_of_mouth",
+       "from": "Potential",
+       "to": "Adopter",
+       "trigger": "message",
+       "message": "buy",
+       "guard": {
+        "code": "self.rng.random() < self.main.f"
+       }
+      },
+      {
+       "name": "contact",
+       "from": "Adopter",
+       "to": "Adopter",
+       "trigger": "rate",
+       "rate": {
+        "code": "self.main.c"
+       },
+       "internal": true,
+       "action": "self.send('buy', self.population.random())"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -46,4 +46,50 @@ The file and the Python model give the same rows on the same seed (`tests/modelf
 
 ## Got
 
-Not run yet.
+Run on 2026-12-19 with `uv run python bench/bass.py` (seed 1, 30 replications of 40 days each case), the first run of the Bass model:
+
+Case A (the lab model's numbers: N 5000, p 0.1, q 0.1):
+
+| t | N F(t) | Vaurez mean | gap | within 2% of N |
+|---|---|---|---|---|
+| 4 | 1899.7 | 1896.2 | -3.5 | yes |
+| 8 | 3320.2 | 3319.8 | -0.4 | yes |
+| 12 | 4168.3 | 4171.4 | +3.1 | yes |
+| 16 | 4608.3 | 4606.6 | -1.7 | yes |
+| 20 | 4820.1 | 4819.2 | -0.9 | yes |
+| 24 | 4918.4 | 4916.7 | -1.6 | yes |
+| 28 | 4963.2 | 4963.0 | -0.2 | yes |
+| 32 | 4983.4 | 4983.0 | -0.4 | yes |
+| 36 | 4992.5 | 4992.5 | -0.0 | yes |
+| 40 | 4996.6 | 4996.3 | -0.4 | yes |
+
+Largest gap 3.5 adopters of the 100 allowed. Wall time 34.2 s for the 30 replications (449,806 trace rows).
+
+Case B (the spec's numbers: N 10,000, p 0.01, q 0.4):
+
+| t | N F(t) | Vaurez mean | gap | within 2% of N |
+|---|---|---|---|---|
+| 4 | 920.2 | 920.0 | -0.2 | yes |
+| 8 | 3841.6 | 3854.5 | +12.9 | yes |
+| 12 | 7683.7 | 7706.8 | +23.1 | yes |
+| 16 | 9450.6 | 9462.4 | +11.8 | yes |
+| 20 | 9888.6 | 9891.1 | +2.5 | yes |
+| 24 | 9978.2 | 9978.7 | +0.5 | yes |
+| 28 | 9995.8 | 9995.4 | -0.4 | yes |
+| 32 | 9999.2 | 9999.2 | +0.1 | yes |
+| 36 | 9999.8 | 9999.7 | -0.1 | yes |
+| 40 | 10000.0 | 10000.0 | -0.0 | yes |
+
+Largest gap 23.1 adopters of the 200 allowed. Wall time 70.6 s for the 30 replications (900,028 trace rows).
+
+Verdicts:
+
+| Item | Check | Result |
+|---|---|---|
+| 1 | advertising only, Binomial mean at t 2, 5, 10, 99%, 400 replications | agrees on seeds 1, 2, 3 (first run) |
+| 2 | two state chain, time share b / (a + b), 99%, 50 replications | agrees on seeds 1, 2, 3 (first run) |
+| 3 | full Bass within 2% of N at ten times | case A agrees (largest gap 0.07% of N); case B agrees (0.23% of N) |
+| 4 | every trigger with a hand-computed trace | passes (unit and golden tests) |
+| 6 | wall time, 30 replications | 34.2 s (case A), 70.6 s (case B) on this machine |
+
+Where I was wrong: I expected case B to lag the mean field in its steep middle; it ran slightly ahead (+23 at t = 12). The gap is a tenth of the tolerance, so it is reported and not chased. No result was suspect, so no second seed was needed for item 3.
