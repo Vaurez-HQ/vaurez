@@ -27,7 +27,7 @@ VERSION = 1
 MODES = ("variation", "monte_carlo", "sensitivity")
 _COMMON = ("vz_experiment", "mode", "until", "warmup", "seed", "replications", "inputs", "metrics", "baseline")
 _OWN = {"variation": "grid", "monte_carlo": "sampling", "sensitivity": "axes"}  # the key only that mode takes
-# The built-in numeric metrics of `stats.per_rep`, by scope. var, custom, and grouped metrics are not in v1.
+# The built-in numeric metrics of `stats.per_rep`, by scope. custom and grouped metrics are not in v1.
 FAMILIES = {
     "system": ("created", "destroyed", "dropped", "loss_fraction", "mean_time_in_system", "throughput",
                "mean_in_system", "clones_created", "batches_created", "mean_in_batches", "mean_distance"),
@@ -35,6 +35,8 @@ FAMILIES = {
               "fraction_open", "mean_distance", "mean_speed", "mean_wait", "preemptions",
               *(f"share_{s}" for s in stats.STATES)),
     "pool": ("mean_busy", "mean_capacity", "utilization", "mean_failed", "seizes", "failures"),
+    "var": ("mean", "min", "max", "final"),  # a traced var of Main
+    "population": ("created", "removed", "mean_size", "max_size", "final_size", "mean_time_alive"),
 }
 # Block metrics only some block types have, as `stats.per_rep` makes them; the rest every block has.
 ONLY_AT = {"mean_wait": ("Service", "Seize"), "preemptions": ("Service",),
@@ -125,7 +127,9 @@ def _file_model(path, declared):
         found = modelfile.problems(applied({name: value}))
         return "; ".join(f"{p['where']}: {p['message']}" for p in found) or None
 
-    ids = {"block": {x["id"]: x["type"] for x in doc.get("blocks", [])}, "pool": {x["id"] for x in doc.get("pools", [])}}
+    ids = {"block": {x["id"]: x["type"] for x in doc.get("blocks", [])}, "pool": {x["id"] for x in doc.get("pools", [])},
+           "var": {x["name"] for x in doc.get("vars", []) if x.get("traced", True)},
+           "population": {x["name"] for x in doc.get("populations", [])}}
     return ({"path": str(path), "sha256": digest}, defaults, ids, check,
             lambda inputs, seed: modelfile.build(applied(inputs, seed)))
 
@@ -133,8 +137,18 @@ def _file_model(path, declared):
 def _bind(doc, name, decl):
     """The steps from the document to the one scalar setting an input names, and its value there."""
     where = f"inputs.{name}"
+    if isinstance(decl, dict) and decl.get("kind") == "param":
+        if set(decl) != {"kind", "id"}:
+            _fail(where, 'a param input is {"kind": "param", "id": the param\'s name}')
+        at = [i for i, x in enumerate(doc.get("params", [])) if x["name"] == decl["id"]]
+        if not at:
+            _fail(where, f"no param {decl['id']!r} in the model")
+        value = doc["params"][at[0]].get("default")
+        if not _scalar(value):
+            _fail(where, f"binds {json.dumps(value)[:60]}: an input is one number or flag, not a name, a list, or an object")
+        return ("params", at[0], "default"), value
     if not isinstance(decl, dict) or not {"kind", "path"} <= set(decl) or set(decl) - {"kind", "id", "path"}:
-        _fail(where, 'a model file input is {"kind": "block", "pool", or "space", "id": ..., "path": [...]}')
+        _fail(where, 'a model file input is {"kind": "block", "pool", or "space", "id": ..., "path": [...]} or {"kind": "param", "id": ...}')
     kind, path = decl["kind"], decl["path"]
     if not isinstance(path, list) or not path or not all(isinstance(p, str) or _int(p) for p in path):
         _fail(where, "path must be a non-empty list of field names and array offsets")
@@ -154,7 +168,7 @@ def _bind(doc, name, decl):
             _fail(where, f"{path[0]!r} is not a setting of {kind} {decl['id']!r}")
         steps = [f"{kind}s", at[0], *path]
     else:
-        _fail(where, f"kind must be block, pool, or space; got {kind!r}")
+        _fail(where, f"kind must be block, pool, space, or param; got {kind!r}")
     node = doc
     for step in steps[:-len(path)]:
         node = node[step]  # the block, the pool, or the space itself
@@ -474,7 +488,8 @@ def run_experiment(model, spec, out=None, keep_traces=False, progress=None, star
             try:
                 m = make(case["inputs"], case["seed"])
                 # the type name the trace header carries, which is what `stats` goes by
-                _known(metrics, {"block": {id: type(b).__name__ for id, b in m.blocks.items()}, "pool": m.pools})
+                _known(metrics, {"block": {id: type(b).__name__ for id, b in m.blocks.items()}, "pool": m.pools,
+                                 "var": m.vars, "population": m.populations})
                 result = m.run(until=until, replications=reps, warmup=warmup)
             except ExperimentError:
                 raise
