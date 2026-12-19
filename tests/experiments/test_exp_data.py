@@ -51,3 +51,24 @@ def test_choices_offer_each_data_element_by_its_kind():
                                                "pts": ["count", "mean", "last"], "worth": ["value"]}
     assert choices({"vz_model": 1})["metrics"]["data"] == {}
     assert choices({"vz_model": 1, "data": "x", "agents": [{"name": "A", "data": [3]}]})["metrics"]["data"] == {}
+
+
+def test_a_recipe_on_kanjurmarg_reads_its_histogram_data_as_the_stats_do(tmp_path):
+    """Acceptance item 5: a recipe's data metric is the number summarize gives (the report's Data
+    table prints summarize's estimate), on the shipped Kanjurmarg file."""
+    from pathlib import Path
+    from vz.modelfile import load
+    model = Path(__file__).parents[2] / "examples/dogfood/kanjurmarg.vz.json"
+    spec = {"vz_experiment": 1, "mode": "variation", "until": 60, "seed": 1001, "replications": 3,
+            "inputs": {"multiplier": {"kind": "param", "id": "multiplier"}},
+            "metrics": {"fob2": ["data", "fob2_util_hist", "mean"], "fob3": ["data", "fob3_util_hist", "mean"],
+                        "minutes": ["data", "fob2_util_hist", "count"]},
+            "grid": {"multiplier": [1.0]}}
+    res = run_experiment(model, spec, out=tmp_path / "out")
+    want = summarize(load(model).run(until=60, replications=3).trace)
+    got = {r["metric"]: r for r in res.summary}
+    for name, key in (("fob2", "fob2_util_hist"), ("fob3", "fob3_util_hist")):
+        assert got[name]["mean"] == want[("data", key, "mean")].mean
+        assert got[name]["half"] == want[("data", key, "mean")].half
+    assert got["minutes"]["mean"] == 59
+    assert "fob2" in (tmp_path / "out" / "summary.csv").read_text()
