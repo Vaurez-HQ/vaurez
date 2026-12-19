@@ -15,7 +15,7 @@ export interface Recipe {
 export interface Choice { name: string; binding: Binding; value: Scalar; field: string }
 export interface Choices {
   inputs: Choice[]
-  metrics: { system: string[]; block: Record<string, string[]>; pool: Record<string, string[]>; var: Record<string, string[]>; population: Record<string, string[]> }
+  metrics: { system: string[]; block: Record<string, string[]>; pool: Record<string, string[]>; var: Record<string, string[]>; population: Record<string, string[]>; data?: Record<string, string[]> }
 }
 
 export const MODES: Record<Mode, string> = { variation: 'Parameter Variation', monte_carlo: 'Monte Carlo', sensitivity: 'Sensitivity Analysis' }

@@ -37,6 +37,7 @@ FAMILIES = {
     "pool": ("mean_busy", "mean_capacity", "utilization", "mean_failed", "seizes", "failures"),
     "var": ("mean", "min", "max", "final"),  # a traced var of Main
     "population": ("created", "removed", "mean_size", "max_size", "final_size", "mean_time_alive"),
+    "data": tuple(dict.fromkeys(m for ms in stats.DATA_METRICS.values() for m in ms)),  # by kind: stats.DATA_METRICS
 }
 # Block metrics only some block types have, as `stats.per_rep` makes them; the rest every block has.
 ONLY_AT = {"mean_wait": ("Service", "Seize"), "preemptions": ("Service",),
@@ -129,7 +130,7 @@ def _file_model(path, declared):
 
     ids = {"block": {x["id"]: x["type"] for x in doc.get("blocks", [])}, "pool": {x["id"] for x in doc.get("pools", [])},
            "var": {x["name"] for x in doc.get("vars", []) if x.get("traced", True)},
-           "population": {x["name"] for x in doc.get("populations", [])}}
+           "population": {x["name"] for x in doc.get("populations", [])}, "data": _doc_data(doc)}
     return ({"path": str(path), "sha256": digest}, defaults, ids, check,
             lambda inputs, seed: modelfile.build(applied(inputs, seed)))
 
@@ -275,6 +276,9 @@ def _known(metrics, ids):
             if chart[1] not in leaves:
                 raise ExperimentError(f"metrics.{name}: {agent.__name__} has no leaf state {chart[1]!r} in "
                                       f"statechart {chart[0]}; its leaf states are {', '.join(leaves)}")
+        if scope == "data" and metric not in stats.DATA_METRICS[ids["data"][id]]:
+            raise ExperimentError(f"metrics.{name}: data element {id!r} is {'an' if ids['data'][id] == 'output' else 'a'} "
+                                  f"{ids['data'][id]}; it has {', '.join(stats.DATA_METRICS[ids['data'][id]])}")
         if scope == "block" and ids["block"][id] not in ONLY_AT.get(metric, (ids["block"][id],)):
             raise ExperimentError(f"metrics.{name}: block {id!r} is a {ids['block'][id]}; {metric} is only "
                                   f"measured at {' and '.join(ONLY_AT[metric])}")
@@ -527,7 +531,8 @@ def run_experiment(model, spec, out=None, keep_traces=False, progress=None, star
                 m = make(case["inputs"], case["seed"])
                 # the type name the trace header carries, which is what `stats` goes by
                 _known(metrics, {"block": {id: type(b).__name__ for id, b in m.blocks.items()}, "pool": m.pools,
-                                 "var": m.vars, "population": m.populations})
+                                 "var": m.vars, "population": m.populations,
+                                 "data": {d.name: d.kind for d, _ in m.data_elements()}})
                 result = m.run(until=until, replications=reps, warmup=warmup, on_rep=None if on_rep is None else
                                lambda rep, at=case["case"]: on_rep(at, rep))
             except ExperimentError:
@@ -656,14 +661,28 @@ def _leaves(value, path):
             yield from _leaves(v, [*path, i])
 
 
+def _doc_data(doc) -> dict:
+    """{name: kind} of a model document's data elements: Main's, then those of each agent type a
+    population holds (the ones a run has). Never raises."""
+    def items(x, key):
+        v = x.get(key) if isinstance(x, dict) else None
+        return [y for y in v if isinstance(y, dict)] if isinstance(v, list) else []
+
+    used = {p.get("agent") for p in items(doc, "populations")}
+    owners = [doc, *(a for a in items(doc, "agents") if a.get("name") in used)]
+    return {d["name"]: d["kind"] for o in owners for d in items(o, "data")
+            if isinstance(d.get("name"), str) and d["name"] and d.get("kind") in stats.DATA_METRICS}
+
+
 def choices(doc) -> dict:
     """What a model document offers an experiment, read without running it. `inputs`: one
     {"name", "binding", "value", "field"} per setting `_bind` accepts (Main params; each number or
     flag under a pool's, a block's, or the space's catalog fields), with its value in the document.
     `metrics`: the `per_rep` names by scope: {"system": [...], "block": {id: [...]}, "pool": ...,
-    "var": ..., "population": ...}, a block's only those its type measures. Never raises."""
+    "var": ..., "population": ..., "data": ...}, a block's only those its type measures, a data
+    element's those of its kind. Never raises."""
     inputs, used = [], set()
-    metrics = {"system": list(FAMILIES["system"]), "block": {}, "pool": {}, "var": {}, "population": {}}
+    metrics = {"system": list(FAMILIES["system"]), "block": {}, "pool": {}, "var": {}, "population": {}, "data": {}}
     if not isinstance(doc, dict):
         return {"inputs": inputs, "metrics": metrics}
 
@@ -722,6 +741,7 @@ def choices(doc) -> dict:
                 if (state := named(s)) and state not in parents and s.get("kind", "state") != "branch":
                     more += [f"{chart['name']}.{state}.mean", f"{chart['name']}.{state}.final"]
         metrics["population"][name] = [*FAMILIES["population"], *more]
+    metrics["data"] = {name: list(stats.DATA_METRICS[kind]) for name, kind in _doc_data(doc).items()}
     return {"inputs": inputs, "metrics": metrics}
 
 

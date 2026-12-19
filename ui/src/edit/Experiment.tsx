@@ -299,7 +299,7 @@ function SamplerCell({ name, sampler, onSet }: { name: string; sampler: Sampler 
   )
 }
 
-const SCOPES = ['system', 'block', 'pool', 'var', 'population'] as const
+const SCOPES = ['system', 'block', 'pool', 'var', 'population', 'data'] as const
 
 function Metrics({ recipe, choices, onChange }: { recipe: Recipe; choices: Choices | null; onChange: (r: Recipe) => void }) {
   const [scope, setScope] = useState<(typeof SCOPES)[number]>('system')
@@ -307,8 +307,8 @@ function Metrics({ recipe, choices, onChange }: { recipe: Recipe; choices: Choic
   const [metric, setMetric] = useState('')
   const [label, setLabel] = useState('')
   const m = choices?.metrics
-  const items = scope === 'system' || !m ? [] : Object.keys(m[scope])
-  const offered = !m ? [] : scope === 'system' ? m.system : m[scope][item] ?? []
+  const items = scope === 'system' || !m ? [] : Object.keys(m[scope] ?? {})
+  const offered = !m ? [] : scope === 'system' ? m.system : m[scope]?.[item] ?? []
   const add = () => {
     if (!metric || (scope !== 'system' && !item)) return
     onChange(addMetric(recipe, scope, item, metric, label.trim() || undefined).recipe)
