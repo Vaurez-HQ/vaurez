@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { tree } from './Tree'
+import { EXPERIMENTS_ROW, expKey, expName, tree } from './Tree'
 
 test('Main first with its non-empty groups, then each agent type with its own', () => {
   const doc = {
@@ -44,4 +44,19 @@ test('each owner lists its statecharts, each with its states and transitions und
     ['agents.Person.statecharts.adoption.transitions.ad', 'ad', 'Transition', 3],
     ['agents.Person.statecharts.adoption.transitions[1]', 'Y to F', 'Transition', 3],
   ])
+})
+
+test('Main ends with its experiments: always there when they are known, one row per experiment with its mode', () => {
+  const t = tree({ blocks: [] }, [{ name: 'scenarios', mode: 'variation', result: true }, { name: 'odd', mode: null, result: false }])
+  const g = t[0].groups.at(-1)!
+  expect(g.title).toBe('Experiments')
+  expect(g.menu).toBe(EXPERIMENTS_ROW)
+  expect(g.rows).toEqual([
+    { key: expKey('scenarios'), label: 'scenarios', type: 'Parameter Variation' },
+    { key: expKey('odd'), label: 'odd', type: 'Experiment' },
+  ])
+  expect(tree({ blocks: [] }, [])[0].groups.map((x) => x.title)).toEqual(['Experiments']) // empty, so New has a place
+  expect(tree({ blocks: [] })[0].groups).toEqual([]) // not known yet: no group
+  expect(expName(expKey('a b'))).toBe('a b')
+  expect(expName('blocks')).toBeNull()
 })

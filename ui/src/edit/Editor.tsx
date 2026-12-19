@@ -3,13 +3,15 @@ import { ReactFlowProvider, useReactFlow } from '@xyflow/react'
 import App from '../App'
 import { layout } from '../layout'
 import { Icon } from '../look'
-import { pictureUrl, cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
+import { pictureUrl, cancelRun, checkModel, deleteExperiment, getRun, getStamp, listExperiments, openExperiment, openModel, renameExperiment, renameModel, saveExperiment, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
+import { Experiment } from './Experiment'
+import { MODES, newRecipe, type Mode } from './experiments'
 import { Canvas, FLOOR } from './Canvas'
-import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History, type Problem } from './doc'
 import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
 import { addChart, addState, addTransition, box as stateBox, chartKey, charts, moveStates, states, parseChartKey, removeChart, removeStates, removeTransitions, resizeState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
-import { MAIN_ROW, SPACE_ROW, Tree } from './Tree'
+import { EXPERIMENTS_ROW, expKey, expName, MAIN_ROW, SPACE_ROW, Tree, type ExpRow } from './Tree'
 import { FloorEdit, type Tool } from './FloorEdit'
 import { FloorPanel } from './FloorPanel'
 import { Menu } from './Menu'
@@ -164,6 +166,16 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const [dock, setDock] = useState<'model' | 'palette'>('palette') // the left dock's tab
   const [bottom, setBottom] = useState<'problems' | 'console'>('problems') // the bottom dock's tab
   const [floorSel, setFloorSel] = useState<Sel[]>([]) // what is picked on the floor
+  const [exps, setExps] = useState<ExpRow[] | undefined>(undefined) // the model's experiments, once listed
+  const [expTabs, setExpTabs] = useState<string[]>([]) // the experiment pages open as centre tabs
+  const [exp, setExp] = useState<string | null>(null) // the one showing, in place of the canvas
+  const [expProblems, setExpProblems] = useState<Problem[]>([]) // its recipe's, listed in the bottom dock
+  const expFlush = useRef<(() => Promise<unknown>) | null>(null) // the open page's pending edit, sent now
+  const flushExp = (name: string) => (exp === name && expFlush.current ? expFlush.current() : Promise.resolve())
+  const refreshExps = useCallback(() => listExperiments(opened.file).then((r) => setExps(r.experiments), () => {}), [opened.file])
+  useEffect(() => { refreshExps() }, [refreshExps])
+  const openExp = (name: string) => { setExpTabs((t) => (t.includes(name) ? t : [...t, name])); setExp(name); setFloor(false) }
+  const closeExp = (name: string) => { setExpTabs((t) => t.filter((x) => x !== name)); setExp((cur) => (cur === name ? null : cur)) }
 
   const load = useCallback((o: Opened, text?: string) => {
     placed(o.doc).catch(() => o.doc).then((doc) => {
@@ -372,14 +384,19 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     setSelected(k)
   }
   const problemCount = check.problems.filter((p) => !p.warning).length // warnings are listed, but do not stop a run
+  const shownExpProblems = exp !== null ? expProblems : [] // the open experiment's recipe: listed, not counted against Run
 
-  const go = () => {
-    // Running a model runs its Python. Asked once per file in this tab.
-    const trusted = `vz-trust:${opened.path}`
-    if (hasCode(doc) && sessionStorage.getItem(trusted) !== 'yes') {
-      if (!confirm('This model holds Python code. Running the model runs that code on this computer.\n\nRun it?')) return
-      sessionStorage.setItem(trusted, 'yes')
+  // Running a model runs its Python, and so does an experiment of it. Asked once per file in this tab.
+  const trusted = () => {
+    const key = `vz-trust:${opened.path}`
+    if (hasCode(doc) && sessionStorage.getItem(key) !== 'yes') {
+      if (!confirm('This model holds Python code. Running the model runs that code on this computer.\n\nRun it?')) return false
+      sessionStorage.setItem(key, 'yes')
     }
+    return true
+  }
+  const go = () => {
+    if (!trusted()) return
     startRun(doc, opened.file).then((status) => { started.current = doc; setRun(status) }, (e: Error) => setNotice({ text: `Could not run: ${e.message}` }))
   }
   const failed = run.state === 'failed' && hidden !== run.id
@@ -492,7 +509,52 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     setSelected(t.node ?? (typeof c?.from === 'string' ? c.from : null))
   }
 
+  // Experiments live in their own files beside the model: these act on disk at once, not through undo.
+  const expTaken = (n: string) => (exps ?? []).some((x) => x.name === n)
+  const freeName = (base: string) => { let n = base, i = 1; while (expTaken(n)) n = `${base}_${++i}`; return n }
+  const askExp = (title: string, start: string) => {
+    const to = prompt(title, start)?.trim()
+    if (!to) return null
+    if (/[/\\]/.test(to) || to.startsWith('.')) { alert(`${to}: no slash, and not starting with a dot`); return null }
+    if (expTaken(to)) { alert(`${to} is taken`); return null }
+    return to
+  }
+  const expFailed = (what: string) => (e: Error) => setNotice({ text: `${what}: ${e.message}` })
+  const newExp = async (mode: Mode) => {
+    const name = askExp(`New ${MODES[mode]}: name`, freeName(mode))
+    if (!name) return
+    const run = (doc?.run ?? {}) as { until?: number; replications?: number }
+    const recipe = newRecipe(mode, opened.name, { until: run.until, replications: run.replications, seed: typeof doc?.seed === 'number' ? doc.seed : undefined })
+    await saveExperiment(opened.file, name, recipe, true).then(() => refreshExps().then(() => openExp(name)), expFailed('Not made'))
+  }
+  const renameExp = async (from: string) => {
+    const to = askExp(`Rename ${from} to`, from)
+    if (!to || to === from) return
+    await flushExp(from) // its last edit goes into the file before the file moves
+    await renameExperiment(opened.file, from, to).then(() => {
+      setExpTabs((t) => t.map((x) => (x === from ? to : x)))
+      setExp((cur) => (cur === from ? to : cur))
+      return refreshExps()
+    }, expFailed('Not renamed'))
+  }
+  const duplicateExp = async (from: string) => {
+    const to = freeName(`${from}_copy`)
+    await flushExp(from)
+    await openExperiment(opened.file, from).then((o) => {
+      if (!o.recipe) throw new Error(`${from} does not read: ${o.problems[0]?.message ?? ''}`)
+      return saveExperiment(opened.file, to, o.recipe, true)
+    }).then(() => refreshExps().then(() => openExp(to)), expFailed('Not duplicated'))
+  }
+  const deleteExp = async (name: string) => {
+    if (!confirm(`Delete experiment ${name}? This removes the file ${name}.vzexp.json and its kept result.`)) return
+    await flushExp(name) // so no save after the delete makes the file again
+    await deleteExperiment(opened.file, name).then(() => { closeExp(name); return refreshExps() }, expFailed('Not deleted'))
+  }
   const fromTree = (key: string, to: Owner) => {
+    const e = expName(key)
+    if (e !== null) return openExp(e)
+    if (key === EXPERIMENTS_ROW) return
+    setExp(null)
     if (key === SPACE_ROW) return openFloor()
     setFloor(false)
     setOwner(to)
@@ -500,6 +562,9 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   }
   // Rename, duplicate, and delete from the tree, for a block or pool, an element, or an agent type.
   const treeItems = ({ key, owner: o }: { key: string; owner: Owner }): [string, (() => void) | null][] => {
+    if (key === EXPERIMENTS_ROW) return (Object.keys(MODES) as Mode[]).map((m) => [`New ${MODES[m]}`, () => void newExp(m)])
+    const e = expName(key)
+    if (e !== null) return [['Rename', () => void renameExp(e)], ['Duplicate', () => void duplicateExp(e)], ['Delete', () => void deleteExp(e)]]
     if (parseChartKey(key)) return [['Delete', () => { change(removeChartKeys(doc, [key])); setSelected(null) }]] // renamed in its panel
     const el = parseKey(key)
     // `taken`: whether a name is already used where this one lives; a rename to it is refused
@@ -692,19 +757,25 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             <button role="tab" aria-selected={dock === 'palette'} className={dock === 'palette' ? 'on' : ''} onClick={() => setDock('palette')}>Palette</button>
           </div>
           {dock === 'model'
-            ? <Tree doc={doc} selected={floor ? SPACE_ROW : selected ?? (owner === null ? MAIN_ROW : `agents.${owner}`)} onSelect={fromTree} onMenu={(m) => setContext({ x: m.x, y: m.y, tree: { key: m.key, owner: m.owner } })} />
+            ? <Tree doc={doc} exps={exps} selected={exp !== null ? expKey(exp) : floor ? SPACE_ROW : selected ?? (owner === null ? MAIN_ROW : `agents.${owner}`)} onSelect={fromTree} onMenu={(m) => setContext({ x: m.x, y: m.y, tree: { key: m.key, owner: m.owner } })} />
             : <Palette types={Object.keys(opened.catalog.types)} about={opened.catalog.about} onAdd={addAtMiddle} agentTab={owner !== null} />}
         </aside>
         <div className="centre">
           <div className="tabs type-tabs" role="tablist" aria-label="Agent types">
-            <button role="tab" aria-selected={owner === null && !floor} className={owner === null ? 'on' : ''} onClick={() => { setFloor(false); setOwner(null); setSelected(null) }}>Main</button>
+            <button role="tab" aria-selected={owner === null && !floor && exp === null} className={owner === null && exp === null ? 'on' : ''} onClick={() => { setExp(null); setFloor(false); setOwner(null); setSelected(null) }}>Main</button>
             {agentTypes(doc).map((a) => (
-              <button key={a.name} role="tab" aria-selected={owner === a.name} className={owner === a.name ? 'on' : ''} onClick={() => { setFloor(false); setOwner(a.name); setSelected(null) }}>{a.name}</button>
+              <button key={a.name} role="tab" aria-selected={owner === a.name && exp === null} className={owner === a.name && exp === null ? 'on' : ''} onClick={() => { setExp(null); setFloor(false); setOwner(a.name); setSelected(null) }}>{a.name}</button>
+            ))}
+            {expTabs.map((n) => (
+              <span key={`exp:${n}`} className={`exp-tab${exp === n ? ' on' : ''}`}>
+                <button role="tab" aria-selected={exp === n} className={exp === n ? 'on' : ''} onClick={() => openExp(n)}>{n}</button>
+                <button className="ghost close" aria-label={`close ${n}`} title="close" onClick={() => closeExp(n)}>x</button>
+              </span>
             ))}
             {floor && <span className="crumb">Main / Floor<button onClick={() => setFloor(false)}>Back to the canvas</button></span>}
           </div>
           <div className="chart" ref={canvas}>
-            {floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
+            {exp !== null ? <Experiment key={exp} file={opened.file} name={exp} onProblems={setExpProblems} onMode={refreshExps} trusted={trusted} onRan={refreshExps} flush={expFlush} /> : floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
               key={owner ?? ''} doc={doc} check={check} owner={owner} onOpenFloor={() => openFloor()} picked={picked} onPick={pick} onAdd={add}
               onMove={moveOnCanvas}
               onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
@@ -716,19 +787,22 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
           </div>
           <div className="bottom-dock">
             <div className="tabs dock-tabs" role="tablist" aria-label="Bottom dock">
-              <button role="tab" aria-selected={bottom === 'problems'} className={bottom === 'problems' ? 'on' : ''} onClick={() => setBottom('problems')}>Problems{problemCount ? ` (${problemCount})` : ''}</button>
+              <button role="tab" aria-selected={bottom === 'problems'} className={bottom === 'problems' ? 'on' : ''} onClick={() => setBottom('problems')}>Problems{problemCount + shownExpProblems.length ? ` (${problemCount + shownExpProblems.length})` : ''}</button>
               <button role="tab" aria-selected={bottom === 'console'} className={bottom === 'console' ? 'on' : ''} onClick={() => setBottom('console')}>Console</button>
             </div>
             <div className="dock-body" role="tabpanel" aria-label={bottom === 'problems' ? 'Problems' : 'Console'}>
               {bottom === 'problems'
-                ? (check.problems.length
-                  ? check.problems.map((p, i) => <div key={i} className={`problem-line${p.warning ? ' warning' : ''}`} onClick={() => goTo(p.where)}>{p.warning && <span className="tag">warning</span>}<b>{p.where}</b> {p.message}</div>)
+                ? (check.problems.length || shownExpProblems.length
+                  ? <>
+                    {check.problems.map((p, i) => <div key={i} className={`problem-line${p.warning ? ' warning' : ''}`} onClick={() => goTo(p.where)}>{p.warning && <span className="tag">warning</span>}<b>{p.where}</b> {p.message}</div>)}
+                    {shownExpProblems.map((p, i) => <div key={`e${i}`} className="problem-line" data-experiment={exp}><span className="tag">{exp}</span><b>{p.where}</b> {p.message}</div>)}
+                  </>
                   : <div className="muted">Nothing to fix.</div>)
                 : <Console run={run} onShow={(node) => { setSelected(node) }} />}
             </div>
           </div>
         </div>
-        {floor
+        {exp !== null ? null : floor
           ? <FloorPanel doc={doc} check={check} sel={floorSel} onChange={change} onSel={setFloorSel} />
           : <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} owner={owner} onChange={change} onSelect={selectKey} />}
       </div>

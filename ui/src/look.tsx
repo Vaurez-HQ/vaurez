@@ -9,6 +9,7 @@ const FAMILY: Record<string, string> = {
   Batch: 'batch', Unbatch: 'batch', Split: 'batch', Combine: 'batch',
   Hold: 'control', Wait: 'control',
   Parameter: 'agent', Variable: 'agent', Function: 'agent', Event: 'agent', Population: 'agent', 'Agent type': 'agent',
+  'Parameter Variation': 'other', 'Monte Carlo': 'other', 'Sensitivity Analysis': 'other', Experiment: 'other',
   Statechart: 'agent', State: 'agent', Transition: 'agent', Branch: 'agent', 'Final state': 'agent',
   Point: 'space', Area: 'space', Line: 'space', Spot: 'space', Path: 'space', Wall: 'space', Scale: 'space', Floor: 'space',
   Rect: 'present', Oval: 'present', Text: 'present', Stroke: 'present', Chart: 'present', Image: 'present',
@@ -61,6 +62,13 @@ Object.assign(GLYPH, {
   Stroke: <path d="M2.5 11c2-5 4 1 6-3s3-3 5-4" />,
   Chart: <path d="M2.5 13.5h11M4 11l3-4 2.5 2.5L13 4.5" />,
   Image: <><rect x="2.5" y="3" width="11" height="10" rx="1" /><path d="m2.5 11 3.5-3.5 3 3 1.5-1.5 3 3" /><circle cx="10.5" cy="6" r="1" /></>,
+})
+// Experiments, one glyph per mode (Phase 9).
+Object.assign(GLYPH, {
+  'Parameter Variation': <path d="M2.5 13.5h11M4 11V8M7 11V5.5M10 11V7M13 11V3.5" />,
+  'Monte Carlo': <path d="M2.5 13.5h11M3.5 13.5v-3h2v-5h2v-3h2v5h2v3h2v3" />,
+  'Sensitivity Analysis': <path d="M8 2.5v11M4 4h8M5.5 7h5M3 10h10M6.5 13h3" />,
+  Experiment: <path d="M6 2.5h4M7 2.5v4L3.5 12.5a1 1 0 0 0 .9 1.5h7.2a1 1 0 0 0 .9-1.5L9 6.5v-4" />,
 })
 GLYPH.ResourcePool = GLYPH.Pool
 const UNKNOWN = <rect x="3" y="3" width="10" height="10" rx="2" />
