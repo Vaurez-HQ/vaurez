@@ -70,11 +70,11 @@ export function xy(space: SpaceDoc, at: Loc): Pt {
 
 // The polyline a move row's walk follows ([] paths: straight). Mirrors space.py's `reached`:
 // each path's direction is read backward from where the walk ends.
-export function routePoints(space: SpaceDoc, start: Loc, paths: string[], to: string): Pt[] {
+export function routePoints(space: SpaceDoc, start: Loc, paths: string[], to: Loc): Pt[] {
   const m = maps(space)
-  if (!paths.length) return [xy(space, start), anchor(m.places.get(to)!)]
+  if (!paths.length) return [xy(space, start), xy(space, to)] // `to` a place, or (an agent's) a point
   const legs: Pt[][] = []
-  let node = to
+  let node = to as string // a walk over paths ends at a place
   for (let i = paths.length - 1; i >= 0; i--) {
     const p = m.paths.get(paths[i])!
     const forward = p.b === node

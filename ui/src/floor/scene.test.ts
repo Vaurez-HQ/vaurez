@@ -107,3 +107,32 @@ test('the hospital floor: every entity that is somewhere is drawn once, at every
   expect(stepOf(fx.meta.graph.space as any)).toBe(0.8)
   expect(scene({ graph: { blocks: [], connections: [] } }, newState({ graph: { blocks: [] } }), 0).figures).toEqual([])
 })
+
+// Agents (agent layer, stage 2): no block; a place's slot, a point, or a walk with no block.
+const agentMeta = { graph: { ...meta.graph, populations: [{ name: 'bots', agent: 'Bot' }] } }
+function playAgents(rows: Short[]): State {
+  const s = newState(agentMeta)
+  rows.forEach(([t, kind, e, b, data], i) => applyRow(s, [i, t, kind, e, b, null, null, null, data ?? null] as Row))
+  return s
+}
+const bot = (e: number, at: any): Short => [0, 'create', e, null, { type: 'Bot', attrs: {}, population: 'bots', at }]
+const afig = (s: State, t: number, e: number) => scene(agentMeta, s, t).figures.find((f) => f.eid === e)
+
+test('an agent stands at a point, or on a slot of its place, and carries its type', () => {
+  const s = playAgents([bot(0, { x: 7, y: 8 }), bot(1, 'door')])
+  expect(afig(s, 0, 0)).toMatchObject({ x: 7, y: 8, walking: false, type: 'Bot' })
+  expect(afig(s, 0, 1)).toMatchObject({ x: 0, y: 0, walking: false })
+})
+
+test('an agent walks to a point and then stands there; to a place and stands on its slot', () => {
+  const s = playAgents([bot(0, { x: 0, y: 0 }), [0, 'move', 0, null, { from: { x: 0, y: 0 }, to: { x: 10, y: 0 }, paths: [], length: 10, time: 5 }],
+    bot(1, { x: 20, y: 3 }), [0, 'move', 1, null, { from: { x: 20, y: 3 }, to: 'door', paths: [], length: 20.2, time: 2 }]])
+  expect(afig(s, 2.5, 0)).toMatchObject({ x: 5, y: 0, walking: true })
+  expect(afig(s, 9, 0)).toMatchObject({ x: 10, y: 0, walking: false })
+  expect(afig(s, 9, 1)).toMatchObject({ x: 0, y: 0, walking: false })
+})
+
+test('a removed agent is drawn no more', () => {
+  const s = playAgents([bot(0, { x: 1, y: 1 }), [1, 'destroy', 0, null]])
+  expect(afig(s, 2, 0)).toBeUndefined()
+})

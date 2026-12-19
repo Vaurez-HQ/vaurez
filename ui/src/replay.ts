@@ -14,12 +14,13 @@ export interface State {
   vars: Record<string, any>
   gates: Record<string, boolean>
   floor?: Floor
+  agents?: Record<string, string> // agent -> its population; only when the header lists populations
 }
 // A location in a move row: a place id, a point along a path, or a point off every path.
 export type Loc = string | { path: string; at: number } | { x: number; y: number }
 // [t0, time, from, to, paths, block, cut, had]; cut: null, or the t the walk was cut short;
-// had: the slot it stood on at `from`, or null
-export type Walk = [number, number, Loc, string, string[], string, number | null, number | null]
+// had: the slot it stood on at `from`, or null. An agent's walk has no block and may end at a point.
+export type Walk = [number, number, Loc, Loc, string[], string | null, number | null, number | null]
 export interface Floor {
   of: Record<string, string>
   lines: string[]
@@ -28,7 +29,9 @@ export interface Floor {
   slot: Record<string, number>
   used: Record<string, Record<string, string>>
   walk: Record<string, Walk>
-  ent: Record<string, [string | null, Record<string, any>, number, number]> // type, attrs, created, since (in its block)
+  // type, attrs, created, since (in its block), and an agent's population
+  ent: Record<string, [string | null, Record<string, any>, number, number] | [string | null, Record<string, any>, number, number, string]>
+  pos?: Record<string, Loc> // an agent standing where no place is; only when the header lists populations
 }
 
 export function newState(meta: any): State {
@@ -42,6 +45,10 @@ export function newState(meta: any): State {
     for (const b of g.blocks) if (b.place) f.of[b.id] = b.place
     for (const p of g.space.places ?? []) if (p.kind === 'line') f.lines.push(p.id)
     s.floor = f
+  }
+  if (g.populations?.length) {
+    s.agents = {}
+    if (s.floor) s.floor.pos = {}
   }
   return s
 }
@@ -76,6 +83,25 @@ function copy(f: Floor, k: string, src: string, t: number): void {
 function floorRow(f: Floor, r: Row): void {
   const [, t, kind, e, b, , , , data] = r
   const k = String(e)
+  if (kind === 'create' && b === null && 'population' in data!) { // an agent: no block, maybe a place or a point
+    f.ent[k] = [data!.type ?? null, { ...(data!.attrs ?? {}) }, t, t, data!.population]
+    const at = data!.at
+    if (typeof at === 'string') arrive(f, k, at, t)
+    else if (at != null) f.pos![k] = at
+    return
+  }
+  if (kind === 'move' && b === null) { // an agent's walk: no block, to a place or a point
+    const had = f.at[k] === data!.from ? (f.slot[k] ?? null) : null
+    f.walk[k] = [t, data!.time, data!.from, data!.to, data!.paths, null, null, had]
+    if (typeof data!.to === 'string') {
+      delete f.pos![k]
+      arrive(f, k, data!.to, t + data!.time)
+    } else {
+      leave(f, k)
+      f.pos![k] = data!.to
+    }
+    return
+  }
   switch (kind) {
     case 'create':
       f.ent[k] = [data!.type ?? null, { ...(data!.attrs ?? {}) }, t, t]
@@ -95,7 +121,7 @@ function floorRow(f: Floor, r: Row): void {
       break
     }
     case 'move':
-      f.walk[k] = [t, data!.time, data!.from, data!.to, data!.paths, b!, null, f.at[k] === data!.from ? (f.slot[k] ?? null) : null]
+      f.walk[k] = [t, data!.time, data!.from, data!.to, data!.paths, b, null, f.at[k] === data!.from ? (f.slot[k] ?? null) : null]
       arrive(f, k, data!.to, t + data!.time)
       break
     case 'exit': {
@@ -124,6 +150,7 @@ function floorRow(f: Floor, r: Row): void {
       leave(f, k)
       delete f.walk[k]
       delete f.ent[k]
+      if (f.pos) delete f.pos[k]
       break
   }
 }
@@ -133,6 +160,9 @@ export function applyRow(s: State, r: Row): void {
   const k = String(e)
   switch (kind) {
     case 'create':
+      if (b !== null) s.where[k] = b
+      else s.agents![k] = data!.population // an agent: in a population, not in a block
+      break
     case 'enter':
       s.where[k] = b
       break
@@ -149,6 +179,7 @@ export function applyRow(s: State, r: Row): void {
     case 'destroy':
     case 'drop':
       delete s.where[k]
+      if (b === null && s.agents) delete s.agents[k]
       if (b !== null) s.out[b] = (s.out[b] ?? 0) + 1
       delete s.blocked[k]
       break
