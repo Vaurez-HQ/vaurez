@@ -8,6 +8,7 @@ import { Canvas, FLOOR } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
+import { addChart, addState, addTransition, box as stateBox, chartKey, charts, moveStates, states, parseChartKey, removeChart, removeStates, removeTransitions, resizeState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
 import { MAIN_ROW, SPACE_ROW, Tree } from './Tree'
 import { FloorEdit, type Tool } from './FloorEdit'
 import { FloorPanel } from './FloorPanel'
@@ -47,6 +48,7 @@ async function placed(doc: Doc, all = false): Promise<Doc> {
 
 // What a palette chip of the Agent, Space, and Presentation sections does.
 const ELEMENT_OF: Record<string, List> = { Parameter: 'params', Variable: 'vars', Function: 'functions', Event: 'events', Population: 'populations' }
+const SC_KIND: Record<string, 'state' | 'branch' | 'final'> = { State: 'state', Branch: 'branch', 'Final state': 'final' }
 const TOOL_OF: Record<string, Tool> = {
   Point: 'point', Area: 'area', Line: 'line', Spot: 'spot', Path: 'path', Wall: 'wall', Scale: 'scale',
   Rect: 'rect', Oval: 'oval', Text: 'text', Stroke: 'stroke', Chart: 'chart', Image: 'select',
@@ -363,11 +365,13 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   if (owner !== null && !agentTypes(doc).some((a) => a.name === owner)) setTimeout(() => setOwner(null))
   // A pick made outside the canvas (the panel, after a rename) also shows the tab it is on.
   const selectKey = (k: string | null) => {
-    const el = k ? parseKey(k) : null
+    const sc = k ? parseChartKey(k) : null
+    const el = k && !sc ? parseKey(k) : null
+    if (sc) setOwner(sc.owner)
     if (el) setOwner('agent' in el ? el.agent : el.owner)
     setSelected(k)
   }
-  const problemCount = check.problems.length
+  const problemCount = check.problems.filter((p) => !p.warning).length // warnings are listed, but do not stop a run
 
   const go = () => {
     // Running a model runs its Python. Asked once per file in this tab.
@@ -404,16 +408,53 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       return
     }
     if (type in TOOL_OF) return openFloor(TOOL_OF[type])
+    if (type in SC_KIND || type === 'Statechart' || type === 'Transition') return addToChart(type, x, y)
     if (owner !== null) return // blocks and pools live on Main's canvas
     const next = type === POOL ? addPool(doc, x, y) : addBlock(doc, type, x, y, STARTS[type])
     change(next)
     setSelected((type === POOL ? pools(next) : blocks(next)).at(-1)!.id)
+  }
+  // The Statechart section: a new chart at the drop; a state, branch, or final state in the chart of
+  // what is picked (else the first chart; with none, a new chart first); a transition on a picked
+  // state is a loop inside it (between two states, it is drawn from one to the other).
+  const pickedChart = () => {
+    const ref = selected ? parseChartKey(selected) : null
+    return ref && ref.owner === owner && charts(doc, owner).some((c) => c.name === ref.chart) ? ref.chart : charts(doc, owner)[0]?.name
+  }
+  const addToChart = (type: string, x: number, y: number) => {
+    if (type === 'Statechart') {
+      const r = addChart(doc, owner, x, y)
+      change(r.doc)
+      return setSelected(chartKey(owner, r.name))
+    }
+    if (type === 'Transition') {
+      const ref = selected ? parseChartKey(selected) : null
+      if (!ref?.state) return setNotice({ text: 'Pick a state for a loop inside it, or drag from one state\'s edge to another to join them.' })
+      const r = addTransition(doc, ref.owner, ref.chart, ref.state, ref.state)
+      change(r.doc)
+      return setSelected(transitionKey(ref.owner, ref.chart, { name: r.name }, 0))
+    }
+    let d = doc, chart = pickedChart()
+    if (!chart) {
+      const r = addChart(d, owner, x, y - 60)
+      d = r.doc
+      chart = r.name
+      if (type === 'State') { change(d); return setSelected(stateKey(owner, chart, 'state')) }
+    }
+    const r = addState(d, owner, chart, SC_KIND[type], x, y)
+    change(r.doc)
+    setSelected(stateKey(owner, chart, r.name))
   }
   const addAtMiddle = (type: string) => {
     if (type in TOOL_OF) return openFloor(TOOL_OF[type])
     if (floor) setFloor(false) // the canvas must be there to put it on
     const box = canvas.current!.getBoundingClientRect()
     const at = flow.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    const chart = type in SC_KIND ? charts(doc, owner).find((c) => c.name === pickedChart()) : undefined
+    if (chart && states(chart).length) { // a click puts a state clear of the others, under the lowest: only a drop puts one inside another
+      const bs = states(chart).map(stateBox)
+      return add(type, Math.min(...bs.map((b) => b.x)), Math.max(...bs.map((b) => b.y + b.h)) + 80)
+    }
     if (type in ELEMENT_OF) { // elements go in rows of six round the middle of the view, so clicks do not stack
       const n = (owner === null ? MAIN_LISTS : AGENT_LISTS).reduce((sum, l) => sum + list(doc, owner, l).length, 0)
       return add(type, at.x - 500 + (n % 6) * 170, at.y - 120 + Math.floor(n / 6) * 56)
@@ -432,6 +473,13 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (id && sp?.paths?.some((p) => p.id === id)) { setFloor(true); return setFloorSel([{ path: id }]) }
     if (where.startsWith('space')) return openFloor()
     setFloor(false)
+    const sc = parseChartKey(where) // a statechart's problem: select its state, transition, or chart
+    if (sc) {
+      setOwner(sc.owner)
+      const c = charts(doc, sc.owner).find((x) => x.name === sc.chart)
+      const i = c && sc.transition ? transitionIndex(c, sc.transition) : -1
+      return setSelected(c && i >= 0 ? transitionKey(sc.owner, sc.chart, transitions(c)[i], i) : sc.state ? stateKey(sc.owner, sc.chart, sc.state) : chartKey(sc.owner, sc.chart))
+    }
     const el = parseKey(where)
     if (el) {
       if ('agent' in el) { setOwner(el.agent); return setSelected(`agents.${el.agent}`) }
@@ -452,6 +500,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   }
   // Rename, duplicate, and delete from the tree, for a block or pool, an element, or an agent type.
   const treeItems = ({ key, owner: o }: { key: string; owner: Owner }): [string, (() => void) | null][] => {
+    if (parseChartKey(key)) return [['Delete', () => { change(removeChartKeys(doc, [key])); setSelected(null) }]] // renamed in its panel
     const el = parseKey(key)
     // `taken`: whether a name is already used where this one lives; a rename to it is refused
     const ask = (old: string, taken: (name: string) => boolean) => {
@@ -489,24 +538,59 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     const items = Object.fromEntries(Object.entries(to).filter(([k]) => find(doc, k)))
     if (Object.keys(items).length) next = move(next, items)
     next = moveElements(next, owner, to)
+    next = moveStates(next, owner, to)
     const box = floorBox(doc)
     if (to[FLOOR] && box) next = setSpace(next, { origin: originAt(box, to[FLOOR]) })
     change(next)
   }
-  const removeOnCanvas = (nodes: string[], edges: number[]) => {
+  const removeOnCanvas = (nodes: string[], edges: number[], trans: string[] = []) => {
     let next = disconnect(doc, edges)
     for (const k of nodes) {
       const el = parseKey(k)
       if (el && 'list' in el) next = removeElement(next, el.owner, el.list, el.name)
     }
+    next = removeChartKeys(next, [...trans, ...nodes])
     change(remove(next, nodes.filter((k) => find(doc, k))))
+  }
+  // Statechart keys: transitions first (by index, highest first), then states, then whole charts.
+  const removeChartKeys = (d: Doc, keys: string[]): Doc => {
+    const refs = keys.map(parseChartKey).filter((r): r is NonNullable<typeof r> => r !== null)
+    const byChart = new Map<string, { owner: Owner; chart: string; ts: number[]; ss: string[]; all: boolean }>()
+    for (const r of refs) {
+      const k = `${r.owner}|${r.chart}`
+      const e = byChart.get(k) ?? { owner: r.owner, chart: r.chart, ts: [], ss: [], all: false }
+      const c = charts(d, r.owner).find((x) => x.name === r.chart)
+      if (r.transition && c) { const i = transitionIndex(c, r.transition); if (i >= 0) e.ts.push(i) }
+      else if (r.state) e.ss.push(r.state)
+      else e.all = true
+      byChart.set(k, e)
+    }
+    for (const e of byChart.values()) {
+      if (e.all) { d = removeChart(d, e.owner, e.chart); continue }
+      if (e.ts.length) d = removeTransitions(d, e.owner, e.chart, e.ts)
+      if (e.ss.length) d = removeStates(d, e.owner, e.chart, e.ss)
+    }
+    return d
+  }
+  // A transition drawn from one state to another (or to itself: a loop inside it).
+  const transitionOnCanvas = (from: string, to: string) => {
+    const a = parseChartKey(from), b = parseChartKey(to)
+    if (!a?.state || !b?.state || a.owner !== b.owner || a.chart !== b.chart) return setNotice({ text: 'A transition joins two states of one statechart.' })
+    const r = addTransition(doc, a.owner, a.chart, a.state, b.state)
+    change(r.doc)
+    setSelected(transitionKey(a.owner, a.chart, { name: r.name }, 0))
+  }
+  const resizeOnCanvas = (key: string, b: { x: number; y: number; w: number; h: number }) => {
+    const r = parseChartKey(key)
+    if (!r?.state) return
+    change(resizeState(doc, r.owner, r.chart, r.state, b))
   }
 
   const contextItems = (c: NonNullable<typeof context>): [string, (() => void) | null][] => {
     if (c.tree) return treeItems(c.tree)
     if (c.edge !== undefined) return [['Delete', () => change(disconnect(doc, [c.edge!]))]]
     if (c.node === FLOOR) return [['Edit the floor', () => openFloor()]]
-    if (c.node !== undefined && parseKey(c.node)) return treeItems({ key: c.node, owner })
+    if (c.node !== undefined && (parseKey(c.node) || parseChartKey(c.node))) return treeItems({ key: c.node, owner })
     if (c.node !== undefined) {
       const ids = picked.includes(c.node) ? picked : [c.node]
       return [
@@ -624,6 +708,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
               key={owner ?? ''} doc={doc} check={check} owner={owner} onOpenFloor={() => openFloor()} picked={picked} onPick={pick} onAdd={add}
               onMove={moveOnCanvas}
               onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
+              onTransition={transitionOnCanvas}
+              onResize={resizeOnCanvas}
               onRemove={removeOnCanvas}
               onMenu={onMenu}
             />}
@@ -635,8 +721,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             </div>
             <div className="dock-body" role="tabpanel" aria-label={bottom === 'problems' ? 'Problems' : 'Console'}>
               {bottom === 'problems'
-                ? (problemCount
-                  ? check.problems.map((p, i) => <div key={i} className="problem-line" onClick={() => goTo(p.where)}><b>{p.where}</b> {p.message}</div>)
+                ? (check.problems.length
+                  ? check.problems.map((p, i) => <div key={i} className={`problem-line${p.warning ? ' warning' : ''}`} onClick={() => goTo(p.where)}>{p.warning && <span className="tag">warning</span>}<b>{p.where}</b> {p.message}</div>)
                   : <div className="muted">Nothing to fix.</div>)
                 : <Console run={run} onShow={(node) => { setSelected(node) }} />}
             </div>

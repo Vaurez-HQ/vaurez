@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import fx from '../__fixtures__/floor.json'
 import { applyRow, newState, type Row, type State } from '../replay'
-import { scene, stateFill, stepOf } from './scene'
+import { scene, stateFill, stateLegend, stepOf } from './scene'
 
 const space = {
   places: [
@@ -137,10 +137,24 @@ test('a removed agent is drawn no more', () => {
   expect(afig(s, 2, 0)).toBeUndefined()
 })
 
-test('stateFill: a figure of a type with state fills takes its state\'s fill, else none', () => {
-  const graph = { statechart_fills: { Person: { chart: 'adoption', fills: { Potential: '#8ab4f8', Adopter: '#f28b82' } } } }
-  expect(stateFill(graph, 'Person', { adoption: 'Adopter' })).toBe('#f28b82')
+test('stateFill: a figure of a type with state fills takes its first chart\'s state fill, else none', () => {
+  const graph = { statechart_fills: { Person: [{ chart: 'adoption', fills: { Potential: '#8ab4f8', Adopter: '#f28b82' } }, { chart: 'mood', fills: { Calm: '#000000' } }] } }
+  expect(stateFill(graph, 'Person', { adoption: 'Adopter', mood: 'Calm' })).toBe('#f28b82')
   expect(stateFill(graph, 'Person', { adoption: 'Gone' })).toBeNull()
   expect(stateFill(graph, 'Other', { adoption: 'Adopter' })).toBeNull()
   expect(stateFill({}, 'Person', { adoption: 'Adopter' })).toBeNull()
+})
+
+test('stateLegend keys each state by its agent type, so a shared state name is two entries', () => {
+  const graph = { statechart_fills: { A: [{ chart: 'c', fills: { On: '#111111' } }], B: [{ chart: 'c', fills: { On: '#222222' } }] } }
+  const got = stateLegend(graph)
+  expect(got.map((g) => g.key)).toEqual(['state:A:On', 'state:B:On'])
+  expect(got.map((g) => g.label)).toEqual(['A On', 'B On'])
+  expect(stateLegend({ statechart_fills: { A: [{ chart: 'c', fills: { On: '#111111' } }] } })[0].label).toBe('On')
+})
+
+test('a stage 2 trace\'s fills (one object per type) are read as a list of one', () => {
+  const graph = { statechart_fills: { Person: { chart: 'adoption', fills: { Adopter: '#f28b82' } } } }
+  expect(stateFill(graph, 'Person', { adoption: 'Adopter' })).toBe('#f28b82')
+  expect(stateLegend(graph)).toEqual([{ key: 'state:Person:Adopter', label: 'Adopter', color: '#f28b82' }])
 })

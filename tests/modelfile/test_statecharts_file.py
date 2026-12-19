@@ -210,3 +210,18 @@ def test_problems_never_raises_on_any_json_value(spot, value):
     spot(d, value)
     found = problems(json.loads(json.dumps(d)))
     assert all(set(p) <= {"where", "message", "warning"} for p in found)
+
+
+def test_on_message_in_the_file_takes_msg_and_sender():
+    from vz.modelfile import ELEMENTS
+    doc = {"vz_model": 1, "seed": 1,
+           "events": [{"name": "hi", "trigger": "once", "at": 1, "action": "self.send('hi', self.people)"}],
+           "populations": [{"name": "people", "agent": "P", "size": 2}],
+           "agents": [{"name": "P", "vars": [{"name": "heard", "initial": ""}],
+                       "on_message": "self.heard = f'{msg} from {sender!r}'"}]}
+    assert problems(doc) == [] and "on_message" in ELEMENTS["agent"]
+    rows = build(doc).run(until=2).trace.to_pylist()
+    assert [r["data"] for r in rows if r["kind"] == "attr"] == ['{"heard": "hi from main"}'] * 2
+    bad = copy.deepcopy(doc)
+    bad["agents"][0]["on_message"] = 3
+    assert {"where": "agents.P.on_message", "message": "must be Python: a string, or a list of lines"} in problems(bad)

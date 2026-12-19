@@ -93,3 +93,7 @@ Verdicts:
 | 6 | wall time, 30 replications | 34.2 s (case A), 70.6 s (case B) on this machine |
 
 Where I was wrong: I expected case B to lag the mean field in its steep middle; it ran slightly ahead (+23 at t = 12). The gap is a tenth of the tolerance, so it is reported and not chased. No result was suspect, so no second seed was needed for item 3.
+
+## Rerun with a floor (statecharts stage 3, 2026-12-19)
+
+Both twins now stand the people on a grid floor (100 wide, one metre apart, by index), so the replay shows them changing colour. The positions take no random number, so every adoption is drawn from the same numbers: with the `at` of each `create` row removed, the rows hash exactly as before the floor. `uv run python bench/bass.py` on seed 1 gives tables identical to the two above, row for row (largest gaps 3.5 and 23.1 adopters), so items 1 to 4 and 6 hold as written. Wall time this run: 42.2 s (case A) and 86.1 s (case B), the machine also running other work.

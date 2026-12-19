@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useRef, type DragEvent } from 'react'
-import { Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, useNodesInitialized, useNodesState, useReactFlow, type Connection, type Edge, type Node } from '@xyflow/react'
+import { useCallback, useEffect, useMemo, useRef, type DragEvent } from 'react'
+import { Background, BackgroundVariant, ConnectionMode, Controls, MarkerType, MiniMap, ReactFlow, useEdgesState, useNodesInitialized, useNodesState, useReactFlow, type Connection, type Edge, type Node } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { Check } from './api'
 import { blocks, conns, pools, target, type Doc } from './doc'
 import { parseKey, type Owner } from './elements'
 import { BlockNode, ElementNode, FloorNode, PoolNode } from './Nodes'
 import { elementNodes, floorBox } from './onecanvas'
+import { BranchNode, EntryNode, FinalNode, StateNode, TransitionEdge } from './ChartNodes'
+import { chartView, charts, parseChartKey, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
 
-const nodeTypes = { block: BlockNode, pool: PoolNode, element: ElementNode, floor: FloorNode }
+const nodeTypes = { block: BlockNode, pool: PoolNode, element: ElementNode, floor: FloorNode, state: StateNode, branch: BranchNode, final: FinalNode, entry: EntryNode }
+const edgeTypes = { transition: TransitionEdge }
+const SC_EDGE = '#5b6472' // a transition's colour on the canvas
 export const FLOOR = '#floor' // the floor's node id: no block id holds a #
 const FIRST_MIN = 0.8 // the first view's least zoom: element labels stay readable
 export const DRAG_TYPE = 'application/vz-block'
@@ -20,26 +24,41 @@ function poolSummary(p: Record<string, any>): string {
 function bad(doc: Doc, check: Check) {
   const nodes = new Set<string>()
   const edges = new Set<number>()
-  for (const p of check.problems) {
+  const keys = new Set<string>() // transitions with a problem
+  for (const p of check.problems.filter((x) => !x.warning)) { // a warning marks nothing red
     const t = target(doc, p.where)
     const el = parseKey(p.where)
     if (el && 'list' in el) nodes.add(el.owner === null ? `${el.list}.${el.name}` : `agents.${el.owner}.${el.list}.${el.name}`)
     if (t.node) nodes.add(t.node)
     if (t.edge !== undefined) edges.add(t.edge)
+    const sc = parseChartKey(p.where) // a statechart's state or transition: by its key
+    const c = sc && charts(doc, sc.owner).find((x) => x.name === sc.chart)
+    if (sc && c && sc.state) nodes.add(stateKey(sc.owner, sc.chart, sc.state))
+    if (sc && c && sc.transition) {
+      const i = transitionIndex(c, sc.transition)
+      if (i >= 0) keys.add(transitionKey(sc.owner, sc.chart, transitions(c)[i], i))
+    }
   }
-  return { nodes, edges }
+  return { nodes, edges, keys }
 }
 
 // One agent type's canvas as React Flow nodes: Main's holds the blocks, pools, its elements, and
 // the floor; another type's holds its elements. What React Flow keeps on a node (its measured
 // size, whether it is selected) is carried over from `prev`.
-function toNodes(doc: Doc, check: Check, owner: Owner, prev: Node[]): Node[] {
+export interface ChartActs { onPick: (key: string) => void; onResize: (key: string, b: { x: number; y: number; w: number; h: number }) => void }
+
+function toNodes(doc: Doc, check: Check, owner: Owner, prev: Node[], acts: ChartActs): Node[] {
   const old = new Map(prev.map((n) => [n.id, n]))
   const wrong = bad(doc, check).nodes
   const node = (item: Record<string, any>, type: string, data: Record<string, unknown>): Node => ({
     ...old.get(item.id), id: item.id, type, position: { x: item.x ?? 0, y: item.y ?? 0 }, data,
   })
-  const els = elementNodes(doc, owner).map((e) => node({ id: e.key, x: e.x, y: e.y }, 'element', { kind: e.kind, label: e.name, summary: e.summary, bad: wrong.has(e.key) }))
+  // statecharts: a child over its parent (zIndex by depth), a state with its own size
+  const sc = chartView(doc, owner).nodes.map((n) => ({
+    ...node({ id: n.id, x: n.x, y: n.y }, n.kind, { ...n, bad: wrong.has(n.id), onPick: acts.onPick, onResize: (b: { x: number; y: number; w: number; h: number }) => acts.onResize(n.id, b) }),
+    zIndex: n.depth, ...(n.kind === 'state' ? { width: n.w, height: n.h } : {}),
+  }))
+  const els = [...elementNodes(doc, owner).map((e) => node({ id: e.key, x: e.x, y: e.y }, 'element', { kind: e.kind, label: e.name, summary: e.summary, bad: wrong.has(e.key) })), ...sc]
   if (owner !== null) return els
   const f = floorBox(doc)
   return [
@@ -50,11 +69,23 @@ function toNodes(doc: Doc, check: Check, owner: Owner, prev: Node[]): Node[] {
   ]
 }
 
-function toEdges(doc: Doc, check: Check, prev: Edge[]): Edge[] {
+function toEdges(doc: Doc, check: Check, owner: Owner, prev: Edge[]): Edge[] {
   const old = new Map(prev.map((e) => [e.id, e]))
-  const wrong = bad(doc, check).edges
+  const { edges: wrong, keys } = bad(doc, check)
   const seen = new Set<string>()
-  return conns(doc).map((c, i) => {
+  // statecharts' transitions, over the states (zIndex), and the entry and initial arrows
+  const sc: Edge[] = chartView(doc, owner).edges.map((e) => {
+    const color = keys.has(e.id) ? '#c93a3a' : e.kind === 'transition' ? SC_EDGE : '#3b4350'
+    const own = e.kind === 'transition'
+    return {
+      ...old.get(e.id), id: e.id, source: e.source, target: e.target, type: 'transition', zIndex: 1000,
+      selectable: own, deletable: own, focusable: own,
+      data: { kind: e.kind, trigger: e.trigger, label: e.label, offset: e.offset, transition: e.index, bad: keys.has(e.id) },
+      markerEnd: { type: MarkerType.ArrowClosed, color }, style: { stroke: color, strokeWidth: 1.5 },
+    }
+  })
+  if (owner !== null) return sc
+  return [...sc, ...conns(doc).map((c, i) => {
     let id = `${c.from}.${c.out}`
     if (seen.has(id)) id += `#${i}` // an output connected twice is a problem, but both lines still show
     seen.add(id)
@@ -63,7 +94,7 @@ function toEdges(doc: Doc, check: Check, prev: Edge[]): Edge[] {
       ...old.get(id), id, source: c.from, sourceHandle: c.out, target: c.to, targetHandle: c.in, data: { index: i },
       markerEnd: { type: MarkerType.ArrowClosed, color }, style: { stroke: color, strokeWidth: 1.5 },
     }
-  })
+  })]
 }
 
 interface Props {
@@ -76,29 +107,37 @@ interface Props {
   onAdd: (type: string, x: number, y: number) => void
   onMove: (to: Record<string, { x: number; y: number }>) => void
   onConnect: (from: string, out: string, to: string, inp: string) => void
-  onRemove: (nodes: string[], edges: number[]) => void
+  onTransition: (from: string, to: string) => void // a drag from one state to another: their keys
+  onResize: (key: string, b: { x: number; y: number; w: number; h: number }) => void
+  // nodes by id, connections by index, and transitions by key
+  onRemove: (nodes: string[], edges: number[], transitions: string[]) => void
   // a right click: on a node, on a connection (its index), or on the empty canvas (neither)
   onMenu: (at: { x: number; y: number; node?: string; edge?: number }) => void
 }
 
-export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, onMove, onConnect, onRemove, onMenu }: Props) {
+export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, onMove, onConnect, onTransition, onResize, onRemove, onMenu }: Props) {
   const flow = useReactFlow()
   // Nodes and edges live in React Flow's state (it keeps measured sizes and selection there);
   // the document is the truth and is copied in on every change.
   // filled at mount, so the first view fits the model
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(toNodes(doc, check, owner, []))
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(doc, check, []))
+  const acts = useRef<ChartActs>({ onPick: () => {}, onResize: () => {} })
+  acts.current = { onPick: (k) => onPick([k]), onResize }
+  const stable: ChartActs = useMemo(() => ({ onPick: (k) => acts.current.onPick(k), onResize: (k, b) => acts.current.onResize(k, b) }), [])
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(toNodes(doc, check, owner, [], stable))
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(doc, check, owner, []))
 
   useEffect(() => {
-    setNodes((prev) => toNodes(doc, check, owner, prev))
-    setEdges((prev) => (owner === null ? toEdges(doc, check, prev) : []))
-  }, [doc, check, owner, setNodes, setEdges])
+    setNodes((prev) => toNodes(doc, check, owner, prev, stable))
+    setEdges((prev) => toEdges(doc, check, owner, prev))
+  }, [doc, check, owner, setNodes, setEdges, stable])
 
   // The editor holds which nodes are picked: the canvas reports its selection there, and a pick
   // made outside the canvas (a new block, a paste, a click in the problems list) is applied here.
   useEffect(() => {
-    setNodes((ns) => ns.map((n) => (!!n.selected === picked.includes(n.id) ? n : { ...n, selected: picked.includes(n.id) })))
-  }, [picked, setNodes])
+    // the same arrays when nothing changes: a new one each time makes React Flow report the selection again
+    setNodes((ns) => (ns.some((n) => !!n.selected !== picked.includes(n.id)) ? ns.map((n) => (!!n.selected === picked.includes(n.id) ? n : { ...n, selected: picked.includes(n.id) })) : ns))
+    setEdges((es) => (es.some((e) => e.type === 'transition' && !!e.selected !== picked.includes(e.id)) ? es.map((e) => (e.type !== 'transition' || !!e.selected === picked.includes(e.id) ? e : { ...e, selected: picked.includes(e.id) })) : es))
+  }, [picked, setNodes, setEdges])
 
   // Fit the model into view once, when its nodes have been measured. An empty model has nothing
   // to fit, and the first block dropped on it must not move the view.
@@ -114,8 +153,18 @@ export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, 
     void flow.fitView({ nodes: mine.length ? mine : undefined, maxZoom: 1, minZoom: FIRST_MIN, padding: '8%' })
   }, [measured, flow])
 
-  // stable, or React Flow reports the selection again on every render
-  const selectionChanged = useCallback(({ nodes: ns }: { nodes: Node[] }) => onPick(ns.map((n) => n.id)), [onPick])
+  // A pick that is on no node or edge (an internal transition: a loop drawn in its state) is not
+  // undone by the canvas reporting that nothing of its own is selected.
+  const pickedNow = useRef(picked)
+  pickedNow.current = picked
+  const shown = useRef(new Set<string>())
+  shown.current = new Set([...nodes.map((n) => n.id), ...edges.map((e) => e.id)])
+  // stable (no flow or state in its deps), or React Flow reports the selection again on every render
+  const selectionChanged = useCallback(({ nodes: ns, edges: es }: { nodes: Node[]; edges: Edge[] }) => {
+    const ids = [...ns.map((n) => n.id), ...es.filter((e) => e.type === 'transition').map((e) => e.id)]
+    if (!ids.length && pickedNow.current.length && pickedNow.current.every((k) => !shown.current.has(k))) return
+    onPick(ids)
+  }, [onPick])
 
   const drop = (e: DragEvent) => {
     const type = e.dataTransfer.getData(DRAG_TYPE)
@@ -134,17 +183,21 @@ export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, 
   return (
     <div className="canvas" onDrop={drop} onDragOver={(e) => { if (e.dataTransfer.types.includes(DRAG_TYPE)) e.preventDefault() }}>
       <ReactFlow
-        nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+        nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} connectionMode={ConnectionMode.Loose}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeDragStop={(_, __, dragged) => onMove(Object.fromEntries(dragged.map((n) => [n.id, n.position])))}
-        onConnect={(c: Connection) => { if (c.sourceHandle && c.targetHandle) onConnect(c.source, c.sourceHandle, c.target, c.targetHandle) }}
-        onDelete={({ nodes: ns, edges: es }) => onRemove(ns.map((n) => n.id), es.map((e) => (e.data as { index: number }).index))}
+        onConnect={(c: Connection) => {
+          if (parseChartKey(c.source)?.state && parseChartKey(c.target)?.state) onTransition(c.source, c.target)
+          else if (c.sourceHandle && c.targetHandle) onConnect(c.source, c.sourceHandle, c.target, c.targetHandle)
+        }}
+        onDelete={({ nodes: ns, edges: es }) => onRemove(ns.map((n) => n.id),
+          es.filter((e) => e.type !== 'transition').map((e) => (e.data as { index: number }).index), es.filter((e) => e.type === 'transition').map((e) => e.id))}
         onSelectionChange={selectionChanged}
         onNodeDoubleClick={(_, n) => { if (n.id === FLOOR) onOpenFloor() }}
         onNodeContextMenu={(e, n) => menu(e, { node: n.id })}
         onSelectionContextMenu={(e, ns) => menu(e, { node: ns[0]?.id })}
-        onEdgeContextMenu={(e, edge) => menu(e, { edge: (edge.data as { index: number }).index })}
+        onEdgeContextMenu={(e, edge) => menu(e, edge.type === 'transition' ? { node: edge.id } : { edge: (edge.data as { index: number }).index })}
         onPaneContextMenu={(e) => menu(e)}
         deleteKeyCode={['Backspace', 'Delete']} minZoom={0.1}
       >
@@ -169,6 +222,7 @@ export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, 
                 <h3>Agent type {owner}</h3>
                 <ol>
                   <li>Drag a parameter, variable, function, or event from the Agent section onto the canvas.</li>
+                  <li>Drag a Statechart from its section to give the agent states; draw a transition from one state's edge to another.</li>
                   <li>Pick nothing to set what the agent does on startup, on arrival, and on destroy.</li>
                 </ol>
               </>

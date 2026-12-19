@@ -4,7 +4,7 @@
 export interface Item { id: string; type?: string; x?: number; y?: number; [key: string]: any }
 export interface Conn { from: string; out: string; to: string; in: string }
 export interface Doc { blocks?: Item[]; pools?: Item[]; connections?: Conn[]; [key: string]: any }
-export interface Problem { where: string; message: string }
+export interface Problem { where: string; message: string; warning?: boolean } // a warning (an unreachable state) does not stop a run
 
 const isObject = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v)
 export const isCode = (v: unknown): v is { code: string } => isObject(v) && Object.keys(v).length === 1 && typeof v.code === 'string'

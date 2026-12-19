@@ -4,6 +4,9 @@ adopter told "buy" adopts with probability f (so q = c f). Time is in days.
 The numbers are the AnyLogic lab model's (N 5000, p 0.1, c 1, f 0.1); EXPECTED and results are in
 docs/dogfood/bass.md, the acceptance run in bench/bass.py."""
 from vz import Agent, Model, state, statechart, transition
+from vz.space import Space
+
+COLS = 100  # people stand on a grid this many wide, one metre apart, so the replay shows them
 
 
 class Person(Agent):
@@ -30,7 +33,9 @@ def make(n=5000, p=0.1, c=1.0, f=0.1, seed=1):
     m.param("f", f)  # the chance a contact adopts
     m.var("adopters", 0)
     m.function(count_adopter)
-    m.population("people", Person, size=n)
+    m.space = Space(width=COLS, height=-(-n // COLS))
+    # by index, not drawn: the replication's random numbers all go to adoption, as without a floor
+    m.population("people", Person, size=n, init={"at": lambda i: (i % COLS + 0.5, i // COLS + 0.5)})
     m.run_defaults = {"until": 40, "replications": 30}
     return m
 

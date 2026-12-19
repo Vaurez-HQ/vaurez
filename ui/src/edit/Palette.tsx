@@ -49,8 +49,16 @@ export const PRESENT_CHIPS: Chip[] = [
   { type: 'Chart', group: 'Presentation', text: 'A small live chart on the floor.' },
   { type: 'Image', group: 'Presentation', text: 'The floor\'s background picture.' },
 ]
+// AnyLogic's Statechart palette: a chart starts at its entry point; a transition is drawn between states.
+export const STATECHART_CHIPS: Chip[] = [
+  { type: 'Statechart', group: 'Statechart', text: 'A new statechart: its entry point and a first state.' },
+  { type: 'State', group: 'Statechart', text: 'A state; dropped inside another, it is a child of it.' },
+  { type: 'Transition', group: 'Statechart', text: 'Drag from one state\'s edge to another; on a picked state, a loop inside it.' },
+  { type: 'Branch', group: 'Statechart', text: 'A decision that takes no time: conditions, then a default.' },
+  { type: 'Final state', group: 'Statechart', text: 'Entering it ends the statechart.' },
+]
 // What an agent type's canvas takes; everything else belongs on Main's.
-export const ON_AGENT = new Set(['Parameter', 'Variable', 'Function', 'Event', 'Agent type'])
+export const ON_AGENT = new Set(['Parameter', 'Variable', 'Function', 'Event', 'Agent type', ...STATECHART_CHIPS.map((c) => c.type)])
 
 // `agentTab`: an agent type's canvas is showing, so only its kinds of element can be placed.
 export function Palette({ types, about, onAdd, agentTab }: { types: string[]; about: About; onAdd: (type: string) => void; agentTab: boolean }) {
@@ -64,7 +72,7 @@ export function Palette({ types, about, onAdd, agentTab }: { types: string[]; ab
   const searching = query.trim() !== ''
   const sections: [string, [string, Chip[]][]][] = [
     ['Process', filter(chips(types, about), query)],
-    ...([['Agent', AGENT_CHIPS], ['Space', SPACE_CHIPS], ['Presentation', PRESENT_CHIPS]] as const)
+    ...([['Agent', AGENT_CHIPS], ['Statechart', STATECHART_CHIPS], ['Space', SPACE_CHIPS], ['Presentation', PRESENT_CHIPS]] as const)
       .map(([name, cs]): [string, [string, Chip[]][]] => [name, filter(cs, query)]),
   ].filter(([, groups]) => groups.length > 0) as [string, [string, Chip[]][]][]
   const chip = (c: Chip) => {

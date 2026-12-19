@@ -26,3 +26,22 @@ test('a block named space or main keeps its own row key, apart from the floor ro
   expect(keys).toEqual(['space', 'main', '#space'])
   expect(t[0].key).toBe('#main')
 })
+
+test('each owner lists its statecharts, each with its states and transitions under it', () => {
+  const doc = {
+    statecharts: [{ name: 'phase', initial: 'Day', states: [{ name: 'Day' }], transitions: [] }],
+    agents: [{ name: 'Person', statecharts: [{ name: 'adoption', initial: 'P', states: [{ name: 'P' }, { name: 'Y', kind: 'branch' }, { name: 'F', kind: 'final' }],
+      transitions: [{ name: 'ad', from: 'P', to: 'Y', trigger: 'rate', rate: 1 }, { from: 'Y', to: 'F', default: true }] }] }],
+  }
+  const t = tree(doc)
+  expect(t[0].groups.map((g) => g.title)).toEqual(['Statecharts'])
+  const rows = t[1].groups.find((g) => g.title === 'Statecharts')!.rows
+  expect(rows.map((r) => [r.key, r.label, r.type, r.depth ?? 2])).toEqual([
+    ['agents.Person.statecharts.adoption', 'adoption', 'Statechart', 2],
+    ['agents.Person.statecharts.adoption.states.P', 'P', 'State', 3],
+    ['agents.Person.statecharts.adoption.states.Y', 'Y', 'Branch', 3],
+    ['agents.Person.statecharts.adoption.states.F', 'F', 'Final state', 3],
+    ['agents.Person.statecharts.adoption.transitions.ad', 'ad', 'Transition', 3],
+    ['agents.Person.statecharts.adoption.transitions[1]', 'Y to F', 'Transition', 3],
+  ])
+})

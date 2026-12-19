@@ -9,6 +9,7 @@ import { Field } from './Fields'
 import { LIST_TYPE } from './Tree'
 import { asEntities, codeLines, codeText } from './values'
 import { asNumber, Entities, Json, Text } from './Widgets'
+import { chartNameTaken, charts, parseChartKey, renameChart, renameState, setChart, setState, setTransition, setTransitionTrigger, states, stateKey, transitionIndex, transitionKey, transitions, TRIGGERS, type ChartRef } from './statecharts'
 
 const ID = /^[A-Za-z_][A-Za-z0-9_]*$/
 const SECTIONS = 'vz-panel-sections' // which sections are folded, by title, in this browser
@@ -17,9 +18,12 @@ interface Props { doc: Doc; check: Check; catalog: Catalog & { elements?: Record
 
 export function Panel(props: Props) {
   const { doc, selected, owner } = props
-  const el = selected ? parseKey(selected) : null
+  const sc = selected ? parseChartKey(selected) : null
+  const el = selected && !sc ? parseKey(selected) : null
+  const chart = sc ? charts(doc, sc.owner).find((c) => c.name === sc.chart) : undefined
   let body: ReactNode = <ModelPanel {...props} />
-  if (selected && find(doc, selected)) body = <ItemPanel {...props} id={selected} />
+  if (sc && chart) body = <ChartPanel {...props} at={sc} />
+  else if (selected && find(doc, selected)) body = <ItemPanel {...props} id={selected} />
   else if (el && 'list' in el && list(doc, el.owner, el.list).some((e) => e.name === el.name)) body = <ElementPanel {...props} at={el} />
   else if (el && 'agent' in el && agentTypes(doc).some((a) => a.name === el.agent)) body = <AgentPanel {...props} name={el.agent} />
   else if (!selected && owner !== null && agentTypes(doc).some((a) => a.name === owner)) body = <AgentPanel {...props} name={owner} />
@@ -148,6 +152,7 @@ const BODY_HINT: Record<string, string> = {
   on_startup: 'Python with self: after the agent is made',
   on_arrival: 'Python with self: when a move_to ends',
   on_destroy: 'Python with self: before the agent is removed',
+  on_message: 'Python with self, msg, and sender: every message, after the statecharts have seen it',
 }
 
 function ElementPanel({ doc, check, catalog, onChange, onSelect, at }: Props & { at: { owner: Owner; list: List; name: string } }) {
@@ -231,7 +236,7 @@ function AgentPanel({ doc, check, onChange, onSelect, name }: Props & { name: st
         <Row label="name" problems={check.problems.filter((p) => p.where === prefix).map((p) => p.message)}><Text mono label="name" value={name} onCommit={setName} /></Row>
       </Section>
       <Section title="Action">
-        {(['on_startup', 'on_arrival', 'on_destroy'] as const).map((key) => (
+        {(['on_startup', 'on_arrival', 'on_destroy', 'on_message'] as const).map((key) => (
           <Row key={key} label={key} problems={problems(key)}>
             <Text mono lines={3} label={key} value={codeText(a[key]) ?? ''} parse={bodyValue} onCommit={(v) => onChange(setAgentType(doc, name, key, v))} placeholder={BODY_HINT[key]} />
           </Row>
@@ -284,6 +289,128 @@ function ModelPanel({ doc, check, onChange }: Props) {
           <Text lines={3} label="notes" value={typeof doc.notes === 'string' ? doc.notes : ''} parse={(s) => (s.trim() === '' ? undefined : s)} onCommit={(v) => onChange(setTop(doc, 'notes', v))} placeholder="what this model is for, what to expect from it" />
           {problems('notes')}
         </div>
+      </Section>
+    </>
+  )
+}
+
+// A statechart's own panel (its entry point picked), a state's (State, Branch, Final state), or a
+// transition's, in folding sections with the `name - Kind` header (statecharts, stage 3).
+const KIND_NAME: Record<string, string> = { state: 'State', branch: 'Branch', final: 'Final state' }
+const exprShow = (v: unknown) => (isCode(v) ? v.code : '')
+const exprValue = (t: string) => (t.trim() === '' ? undefined : { code: t })
+
+function ChartPanel({ doc, check, onChange, onSelect, at }: Props & { at: ChartRef }) {
+  const { owner, chart } = at
+  const c = charts(doc, owner).find((x) => x.name === chart)!
+  const ck = owner === null ? `statecharts.${chart}` : `agents.${owner}.statecharts.${chart}`
+  const of = (prefix: string) => (key: string) => check.problems.filter((p) => p.where === `${prefix}.${key}`).map((p) => p.message)
+  const own = (prefix: string) => check.problems.filter((p) => p.where === prefix).map((p) => p.message)
+  const named = (text: string, taken: (n: string) => boolean) => {
+    const next = text.trim()
+    if (!ID.test(next)) throw new Error('letters, digits, and _ only, not starting with a digit')
+    if (taken(next)) throw new Error(`${next} is taken`)
+    return next
+  }
+  const ti = at.transition ? transitionIndex(c, at.transition) : -1
+  if (ti >= 0) {
+    const t = transitions(c)[ti]
+    const key = transitionKey(owner, chart, t, ti)
+    const pr = of(key)
+    const src = states(c).find((s) => s.name === t.from)
+    const set = (k: string, v: unknown) => onChange(setTransition(doc, owner, chart, ti, k, v))
+    const fromBranch = src?.kind === 'branch'
+    const trig = typeof t.trigger === 'string' ? t.trigger : ''
+    return (
+      <>
+        <Head name={typeof t.name === 'string' ? t.name : `${t.from} to ${t.to}`} kind="Transition" icon="Transition" text={`${t.from} to ${t.to}${t.internal ? ', internal' : ''}, in statechart ${chart}`} />
+        <Section title="General">
+          <Row label="name" problems={[...own(key), ...pr('name')]}>
+            <Text mono label="name" value={typeof t.name === 'string' ? t.name : ''} placeholder="none"
+              onCommit={(text) => { const n = named(text, (x) => x !== t.name && transitions(c).some((u) => u.name === x)); onChange(setTransition(doc, owner, chart, ti, 'name', n)); onSelect(transitionKey(owner, chart, { name: n }, ti)) }} />
+          </Row>
+          {t.from === t.to && !fromBranch && <Row label="internal" problems={pr('internal')}><label className="small"><input type="checkbox" aria-label="internal" checked={t.internal === true} onChange={(e) => set('internal', e.target.checked ? true : undefined)} /> stays in the state: no exit, no entry</label></Row>}
+        </Section>
+        {fromBranch ? (
+          <Section title="Condition">
+            <Row label="default" problems={pr('default')}><label className="small"><input type="checkbox" aria-label="default" checked={t.default === true}
+              onChange={(e) => onChange(e.target.checked ? setTransition(setTransition(doc, owner, chart, ti, 'condition', undefined), owner, chart, ti, 'default', true) : setTransition(setTransition(doc, owner, chart, ti, 'default', undefined), owner, chart, ti, 'condition', { code: 'False' }))} /> taken when no condition holds (the last one out)</label></Row>
+            {t.default !== true && <Row label="condition" problems={pr('condition')}><Text mono label="condition" value={exprShow(t.condition)} parse={exprValue} onCommit={(v) => set('condition', v)} placeholder="Python with self, true or false" /></Row>}
+          </Section>
+        ) : (
+          <Section title="Trigger">
+            <Row label="trigger" problems={pr('trigger')}>
+              <select aria-label="trigger" value={trig} onChange={(e) => onChange(setTransitionTrigger(doc, owner, chart, ti, e.target.value))}>
+                {!trig && <option value="">choose</option>}
+                {TRIGGERS.filter((x) => owner !== null || x !== 'arrival').map((x) => <option key={x}>{x}</option>)}
+              </select>
+            </Row>
+            {(trig === 'timeout' || trig === 'rate') && <ValueField label={trig} value={t[trig]} number set={(v) => set(trig, v)} problems={pr(trig)} />}
+            {trig === 'message' && <ValueField label="message" value={t.message} set={(v) => set('message', v)} problems={pr('message')} />}
+            {trig === 'condition' && <Row label="condition" problems={pr('condition')}><Text mono label="condition" value={exprShow(t.condition)} parse={exprValue} onCommit={(v) => set('condition', v)} placeholder="Python with self, true or false" /></Row>}
+            <Row label="guard" problems={pr('guard')}><Text mono label="guard" value={exprShow(t.guard)} parse={exprValue} onCommit={(v) => set('guard', v)} placeholder="none; or Python with self, checked when it fires" /></Row>
+          </Section>
+        )}
+        <Section title="Action">
+          <Row label="action" problems={pr('action')}><Text mono lines={3} label="action" value={codeText(t.action) ?? ''} parse={bodyValue} onCommit={(v) => set('action', v)} placeholder="Python with self: between the exits and the entries" /></Row>
+        </Section>
+      </>
+    )
+  }
+  const s = at.state ? states(c).find((x) => x.name === at.state) : undefined
+  if (s) {
+    const key = stateKey(owner, chart, s.name)
+    const pr = of(key)
+    const kind = typeof s.kind === 'string' && s.kind in KIND_NAME ? s.kind : 'state'
+    const set = (k: string, v: unknown) => onChange(setState(doc, owner, chart, s.name, k, v))
+    const children = states(c).filter((x) => x.parent === s.name && x.kind !== 'branch')
+    return (
+      <>
+        <Head name={s.name} kind={KIND_NAME[kind]} icon={KIND_NAME[kind]} text={`in statechart ${chart}${typeof s.parent === 'string' ? `, inside ${s.parent}` : ''}`} />
+        <Section title="General">
+          <Row label="name" problems={[...own(key), ...pr('name')]}>
+            <Text mono label="name" value={s.name} onCommit={(text) => { const n = named(text, (x) => x !== s.name && states(c).some((u) => u.name === x)); onChange(renameState(doc, owner, chart, s.name, n)); onSelect(stateKey(owner, chart, n)) }} />
+          </Row>
+          {kind !== 'branch' && (
+            <Row label="fill" problems={pr('fill')}>
+              <div className="value-row">
+                <input type="color" aria-label="fill colour" value={typeof s.fill === 'string' && /^#[0-9a-f]{6}$/i.test(s.fill) ? s.fill : '#eef3fb'} onChange={(e) => set('fill', e.target.value)} />
+                <Text mono label="fill" value={typeof s.fill === 'string' ? s.fill : ''} parse={(t) => t.trim() || undefined} onCommit={(v) => set('fill', v)} placeholder="none: the replay's colour" />
+              </div>
+            </Row>
+          )}
+          {children.length > 0 && (
+            <Row label="initial" problems={pr('initial')}>
+              <select aria-label="initial" value={typeof s.initial === 'string' ? s.initial : ''} onChange={(e) => set('initial', e.target.value || undefined)}>
+                {!s.initial && <option value="">choose</option>}
+                {children.map((x) => <option key={x.name}>{x.name}</option>)}
+              </select>
+            </Row>
+          )}
+        </Section>
+        {kind !== 'branch' && (
+          <Section title="Action">
+            <Row label="on_enter" problems={pr('on_enter')}><Text mono lines={2} label="on_enter" value={codeText(s.on_enter) ?? ''} parse={bodyValue} onCommit={(v) => set('on_enter', v)} placeholder="Python with self: on entering it" /></Row>
+            {kind === 'state' && <Row label="on_exit" problems={pr('on_exit')}><Text mono lines={2} label="on_exit" value={codeText(s.on_exit) ?? ''} parse={bodyValue} onCommit={(v) => set('on_exit', v)} placeholder="Python with self: on leaving it" /></Row>}
+          </Section>
+        )}
+      </>
+    )
+  }
+  const tops = states(c).filter((x) => x.kind !== 'branch')
+  return (
+    <>
+      <Head name={chart} kind="Statechart" icon="Statechart" text={owner === null ? 'of Main' : `of agent type ${owner}`} />
+      <Section title="General">
+        <Row label="name" problems={[...own(ck), ...of(ck)('name')]}>
+          <Text mono label="name" value={chart} onCommit={(text) => { const n = named(text, (x) => x !== chart && chartNameTaken(doc, owner, x)); onChange(renameChart(doc, owner, chart, n)); onSelect(owner === null ? `statecharts.${n}` : `agents.${owner}.statecharts.${n}`) }} />
+        </Row>
+        <Row label="initial" problems={of(ck)('initial')}>
+          <select aria-label="initial" value={typeof c.initial === 'string' ? c.initial : ''} onChange={(e) => onChange(setChart(doc, owner, chart, 'initial', e.target.value || undefined))}>
+            {!c.initial && <option value="">choose</option>}
+            {tops.map((x) => <option key={x.name}>{x.name}</option>)}
+          </select>
+        </Row>
       </Section>
     </>
   )
