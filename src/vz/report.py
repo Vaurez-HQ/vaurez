@@ -6,7 +6,7 @@ import math
 from collections import defaultdict
 
 from vz.core.trace import meta, rows
-from vz.stats import DELTA, per_rep, pool_levels, summarize, var_levels
+from vz.stats import DELTA, per_rep, pool_levels, population_levels, summarize, var_levels
 
 # The same colours and type as the editor (ui/src/index.css); written out here because a report is one file.
 CSS = """body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;margin:0 auto;padding:2.5rem 2rem 4rem;
@@ -92,8 +92,8 @@ def walking(table, m, st) -> str:
         return f"{at['at']:g} along {at['path']}" if "path" in at else f"({at['x']:g}, {at['y']:g})"
 
     routes = defaultdict(int)  # (from, to, length) -> walks, all replications
-    for _, _, t, kind, _, _, _, _, _, data in rows(table):
-        if kind == "move" and t >= m["warmup"]:
+    for _, _, t, kind, _, b, _, _, _, data in rows(table):
+        if kind == "move" and b is not None and t >= m["warmup"]:  # a Move block's walk, not an agent's
             d = json.loads(data)
             routes[(place(d["from"]), d["to"], round(d["length"], 6))] += 1
     by_move = _table(("move", "walks", f"mean distance{u}", f"mean speed{u[:-1] + ' per time unit)' if u else ''}", "mean time walking"),
@@ -242,6 +242,8 @@ def layers(g) -> dict:
 def diagram(m) -> str:
     """A plain layered SVG of the model graph: one column per layer, arrows for connections."""
     g = m["graph"]
+    if not g["blocks"]:  # an agent model may have none
+        return ""
     lay = layers(g)
     cols = {}
     for b in g["blocks"]:
@@ -277,6 +279,22 @@ def pools(table, m) -> str:
         fig.update_layout(title=f"Pool {p['id']} (replication 0)", xaxis_title="t", yaxis_title="units")
         figs.append(_fig(fig))
     return _section("pools", "Pools: busy vs capacity, failed shaded", "".join(figs) or "<p>No pools.</p>")
+
+
+def populations(table, m, st) -> str:
+    """Each population: its numbers (mean ± 95% CI) and its size over time in replication 0."""
+    pops = [p["name"] for p in m["graph"].get("populations", [])]
+    if not pops:
+        return ""
+    go, _, _ = _plotly()
+    metrics = ("created", "removed", "mean_size", "max_size", "final_size", "mean_time_alive")
+    parts = [_table(("population", *metrics), [(p, *(st.get(("population", p, mt), "") for mt in metrics)) for p in pops])]
+    for p in pops:
+        s = population_levels(table, p)
+        fig = go.Figure(_step(go, [*s, (m["until"], s[-1][1])], p))
+        fig.update_layout(title=f"Population {p} (replication 0)", xaxis_title="t", yaxis_title="agents", height=300)
+        parts.append(_fig(fig))
+    return _section("populations", "Populations", "".join(parts))
 
 
 def variables(table, m) -> str:
@@ -330,7 +348,8 @@ def build_report(table, by=(), period=None, bin=None) -> str:
     m = meta(table)
     st = summarize(table, by=by)
     body = "".join([header(m), diagram(m), graph(m), summary(st, by), walking(table, m, st),
-                    contents(table, m, period, bin), output_rate(table, m, period, bin), pools(table, m), variables(table, m),
+                    contents(table, m, period, bin), output_rate(table, m, period, bin), pools(table, m),
+                    populations(table, m, st), variables(table, m),
                     time_in_system(table, m), replications(table)])
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>vz report</title><style>{CSS}</style>"
             f"<script>{po.get_plotlyjs()}</script></head><body><h1>vz report</h1>{body}</body></html>")
