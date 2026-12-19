@@ -22,3 +22,7 @@ Spec: `docs/superpowers/specs/2026-12-19-agent-layer-design.md`, "Design: editor
 6. Bottom dock: Problems and Console.
 7. Browser tests: existing floor tests moved off the switch; every example opens, is clicked through, saves, and stays byte-identical; add a parameter, a function, and a population from the palette; select from the tree; a floor model shows blocks and floor on one canvas; Kanjurmarg built from an empty model and run, its numbers equal to the shipped file's on the same seed; four screenshots.
 8. Identity, suites, `vz validate`, build; "Built: stage 3" in the spec; `BUILD-LOG.md`.
+
+## As built
+
+Tasks 3 and 4 went in one commit (both rework how the editor adds and selects), and 5 and 6 in one (the panel and the dock share the editor's layout change). Decisions and what is left open: the spec's "Built: stage 3".
