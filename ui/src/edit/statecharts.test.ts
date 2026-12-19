@@ -113,3 +113,26 @@ test('keys are the file\'s problem paths, and parse back from a problem with a f
   expect(parseChartKey('agents.P.statecharts.c.initial')).toEqual({ owner: 'P', chart: 'c' })
   expect(parseChartKey('agents.P.params.x')).toBeNull()
 })
+
+test('chartView: entry point, states by depth, arrows to initials, transitions apart, loops kept on their state', async () => {
+  const { chartView } = await import('./statecharts')
+  const doc: Doc = { agents: [{ name: 'P', statecharts: [{ name: 'c', initial: 'A', x: 0, y: 0, states: [
+    { name: 'A', x: 0, y: 40, w: 140, h: 50, fill: '#8ab4f8' }, { name: 'B', x: 0, y: 200, w: 300, h: 200, initial: 'B1' },
+    { name: 'B1', parent: 'B', x: 20, y: 240, w: 140, h: 50 }, { name: 'Y', kind: 'branch', x: 400, y: 40 }],
+  transitions: [{ name: 'one', from: 'A', to: 'B', trigger: 'rate', rate: 1 }, { name: 'two', from: 'A', to: 'B', trigger: 'message', message: 'go' },
+    { name: 'loop', from: 'A', to: 'A', trigger: 'timeout', timeout: 1, internal: true }, { from: 'B1', to: 'Y', trigger: 'arrival' },
+    { from: 'Y', to: 'A', default: true }] }] }] }
+  const v = chartView(doc, 'P')
+  expect(v.nodes.map((n) => [n.id.split('.').slice(-1)[0], n.kind, n.depth])).toEqual([
+    ['c', 'entry', 0], ['A', 'state', 1], ['B', 'state', 1], ['B1', 'state', 2], ['Y', 'branch', 1]])
+  const a = v.nodes.find((n) => n.id.endsWith('.A'))!
+  expect(a).toMatchObject({ x: 0, y: 40, w: 140, h: 50, fill: '#8ab4f8', composite: false })
+  expect(a.loops).toEqual([{ key: 'agents.P.statecharts.c.transitions.loop', trigger: 'timeout', label: 'loop' }])
+  expect(v.nodes.find((n) => n.id.endsWith('.B'))!.composite).toBe(true)
+  expect(v.edges.map((e) => [e.kind, e.source.split('.').pop(), e.target.split('.').pop(), e.trigger ?? null, e.offset])).toEqual([
+    ['entry', 'c', 'A', null, 0], ['initial', 'B', 'B1', null, 0],
+    ['transition', 'A', 'B', 'rate', -35], ['transition', 'A', 'B', 'message', 35],
+    ['transition', 'B1', 'Y', 'arrival', 0], ['transition', 'Y', 'A', 'default', 0]])
+  expect(v.edges[2]).toMatchObject({ id: 'agents.P.statecharts.c.transitions.one', index: 0, label: 'one' })
+  expect(v.edges[4].id).toBe('agents.P.statecharts.c.transitions[3]')
+})

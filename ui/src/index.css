@@ -384,3 +384,32 @@ button.link { border: 0; background: none; box-shadow: none; padding: 0; height:
 .plot-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: var(--ink-2); padding: 2px 0 0 34px; }
 .plot-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .plot-legend i { width: 9px; height: 9px; border-radius: 2px; }
+
+/* Statecharts (statecharts, stage 3): AnyLogic's look, Vaurez's colours. */
+.sc-state { position: relative; box-sizing: border-box; border: 1.5px solid #8a93a3; border-radius: 12px; background: #eef3fb; display: flex; align-items: center; justify-content: center; font: 500 13px var(--sans); color: var(--ink); }
+.sc-state.composite { background: rgb(255 255 255 / 0.35); align-items: flex-start; justify-content: flex-start; padding: 6px 10px; }
+.sc-state.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.sc-state.bad, .sc-branch.bad .sc-diamond, .sc-final.bad .sc-ring { border-color: var(--danger); }
+.sc-label { pointer-events: none; padding: 0 6px; text-align: center; }
+.sc-loops { position: absolute; top: -9px; right: 8px; display: flex; gap: 4px; }
+.sc-loop { display: inline-flex; align-items: center; gap: 1px; padding: 0 2px; border: none; background: transparent; color: #5b6472; cursor: pointer; }
+.sc-loop:hover { color: var(--accent); }
+.sc-branch, .sc-final, .sc-entry { position: relative; display: flex; align-items: center; justify-content: center; }
+.sc-branch { width: 30px; height: 30px; }
+.sc-diamond { width: 21px; height: 21px; transform: rotate(45deg); border: 1.5px solid #8a93a3; background: #fff; }
+.sc-branch.selected .sc-diamond, .sc-final.selected .sc-ring { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.sc-final { width: 26px; height: 26px; }
+.sc-ring { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #5b6472; display: flex; align-items: center; justify-content: center; background: #fff; }
+.sc-dot { width: 12px; height: 12px; border-radius: 50%; background: #5b6472; }
+.sc-entry { width: 14px; height: 14px; }
+.sc-entry-dot { width: 10px; height: 10px; border-radius: 50%; background: #3b4350; }
+.sc-entry.selected .sc-entry-dot { box-shadow: 0 0 0 3px var(--accent-ring); background: var(--accent); }
+.sc-small-label { position: absolute; left: 100%; top: 50%; transform: translate(6px, -50%); white-space: nowrap; font: 12px var(--mono, ui-monospace, monospace); color: var(--ink-2); pointer-events: none; }
+.sc-handle { width: 9px; height: 9px; background: #fff; border: 1.5px solid #8a93a3; opacity: 0; }
+.react-flow__node:hover .sc-handle, .react-flow__node.selected .sc-handle { opacity: 1; }
+.sc-trigger { display: block; color: #3b4350; }
+.sc-edge-icon, .sc-edge-label { position: absolute; pointer-events: none; }
+.sc-edge-label { font: 11px var(--mono, ui-monospace, monospace); color: var(--ink-2); background: rgb(255 255 255 / 0.85); padding: 0 3px; border-radius: 3px; }
+.sc-edge-label.on { color: var(--accent); }
+.sc-resize { border-color: var(--accent) !important; }
+.sc-resize-handle { width: 7px !important; height: 7px !important; background: var(--accent) !important; border: none !important; }

@@ -61,7 +61,7 @@ export function addChart(doc: Doc, owner: Owner, x: number, y: number): { doc: D
 }
 
 // A state's box on the canvas: its x, y, w, h (a branch and a final state are small and fixed).
-export function box(s: El): { x: number; y: number; w: number; h: number } {
+export function box(s: Record<string, any>): { x: number; y: number; w: number; h: number } {
   const kind = s.kind ?? 'state'
   const [w, h] = kind === 'branch' ? [30, 30] : kind === 'final' ? [26, 26] : [typeof s.w === 'number' ? s.w : STATE_W, typeof s.h === 'number' ? s.h : STATE_H]
   return { x: typeof s.x === 'number' ? s.x : 0, y: typeof s.y === 'number' ? s.y : 0, w, h }
@@ -221,3 +221,53 @@ export function removeStates(doc: Doc, owner: Owner, chart: string, names: strin
 export const removeTransitions = (doc: Doc, owner: Owner, chart: string, indexes: number[]) =>
   editChart(doc, owner, chart, (c) => ({ ...c, transitions: transitions(c).filter((_, i) => !indexes.includes(i)) }))
 export const removeChart = (doc: Doc, owner: Owner, chart: string) => withCharts(doc, owner, charts(doc, owner).filter((c) => c.name !== chart))
+
+// What the canvas draws of an owner's statecharts. A state's depth (1 at the top) orders it over
+// its parent; a transition's offset bends parallel ones apart; an internal transition is a loop
+// drawn on its state, not an edge.
+export interface ChartNode {
+  id: string; kind: 'entry' | Kind; x: number; y: number; w: number; h: number; depth: number
+  label: string; fill?: string; composite: boolean; loops: { key: string; trigger: string; label: string }[]
+}
+export interface ChartEdge { id: string; kind: 'entry' | 'initial' | 'transition'; source: string; target: string; trigger?: string; label?: string; offset: number; index?: number }
+
+export function chartView(doc: Doc, owner: Owner): { nodes: ChartNode[]; edges: ChartEdge[] } {
+  const nodes: ChartNode[] = [], edges: ChartEdge[] = []
+  for (const c of charts(doc, owner)) {
+    const ss = states(c)
+    const names = new Set(ss.map((s) => s.name))
+    const depth = (s: El): number => {
+      let d = 1, p = s.parent
+      for (const seen = new Set<string>(); typeof p === 'string' && names.has(p) && !seen.has(p); d++) { seen.add(p); p = ss.find((x) => x.name === p)?.parent }
+      return d
+    }
+    const first = ss.find((s) => s.name === c.initial)
+    const ck = chartKey(owner, c.name)
+    nodes.push({ id: ck, kind: 'entry', x: typeof c.x === 'number' ? c.x : box(first ?? {}).x, y: typeof c.y === 'number' ? c.y : box(first ?? {}).y - 40,
+      w: 14, h: 14, depth: 0, label: c.name, composite: false, loops: [] })
+    if (first) edges.push({ id: `${ck}#entry`, kind: 'entry', source: ck, target: stateKey(owner, c.name, first.name), offset: 0 })
+    for (const s of ss) {
+      const loops = transitions(c).map((t, i) => [t, i] as const).filter(([t]) => t.internal === true && t.from === s.name)
+        .map(([t, i]) => ({ key: transitionKey(owner, c.name, t, i), trigger: String(t.trigger ?? ''), label: typeof t.name === 'string' ? t.name : '' }))
+      const kind = (['state', 'branch', 'final'].includes(s.kind) ? s.kind : 'state') as Kind
+      nodes.push({ id: stateKey(owner, c.name, s.name), kind, ...box(s), depth: depth(s), label: s.name,
+        ...(typeof s.fill === 'string' ? { fill: s.fill } : {}), composite: ss.some((x) => x.parent === s.name), loops })
+    }
+    for (const s of ss) {
+      if (typeof s.initial === 'string' && names.has(s.initial)) {
+        const k = stateKey(owner, c.name, s.name)
+        edges.push({ id: `${k}#initial`, kind: 'initial', source: k, target: stateKey(owner, c.name, s.initial), offset: 0 })
+      }
+    }
+    const ts = transitions(c).map((t, i) => [t, i] as const).filter(([t]) => t.internal !== true && names.has(t.from) && names.has(t.to))
+    for (const [t, i] of ts) {
+      const same = ts.filter(([u]) => (u.from === t.from && u.to === t.to) || (u.from === t.to && u.to === t.from))
+      const n = same.findIndex(([, j]) => j === i)
+      const offset = same.length > 1 ? (n - (same.length - 1) / 2) * 70 * (t.from <= t.to ? 1 : -1) : 0
+      edges.push({ id: transitionKey(owner, c.name, t, i), kind: 'transition', source: stateKey(owner, c.name, t.from), target: stateKey(owner, c.name, t.to),
+        trigger: t.default === true ? 'default' : typeof t.trigger === 'string' ? t.trigger : typeof t.condition === 'object' ? 'condition' : undefined,
+        label: typeof t.name === 'string' ? t.name : undefined, offset, index: i })
+    }
+  }
+  return { nodes, edges }
+}
