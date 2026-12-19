@@ -17,6 +17,7 @@ export const getJourney = (rep: number, eid: number) =>
 export interface AgentHistory {
   type: string; population: string; created: number; removed: number | null
   attrs: Record<string, any>; changes: [number, string, any][]; walks: number
+  charts?: Record<string, [number, string][]> // each statechart's [t, state] from creation on
 }
 export const getEntity = (rep: number, eid: number) =>
   get<{ journey: any; agent: AgentHistory | null }>(`/api/entity/${eid}?rep=${rep}`)

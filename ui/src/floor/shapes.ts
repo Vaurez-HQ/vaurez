@@ -19,6 +19,7 @@ export interface Env {
   count: number // shapes drawn this frame
   chart?: (ctx: CanvasRenderingContext2D, of: Record<string, string>, w: number, h: number, s: S) => void
   picture?: (name: unknown) => HTMLImageElement | undefined // an image shape's picture, once it has loaded
+  fill?: string // a look drawn for an agent in a state with a fill: every shape that fills takes it
 }
 
 const NAMES = ['s', 'e', 'u', 'i']
@@ -75,7 +76,8 @@ function one(ctx: CanvasRenderingContext2D, sh: Shape, scope: Scope, env: Env, c
     ctx.scale(scale, scale)
     ctx.globalAlpha *= Math.min(1, Math.max(0, num('opacity', 1)))
     const code = typeof sh.on_click === 'string' ? sh.on_click : click
-    const fill = value<string | null>(sh, 'fill', 'colour', DEFAULT_FILL[sh.kind] ?? null, scope, env)
+    const own = value<string | null>(sh, 'fill', 'colour', DEFAULT_FILL[sh.kind] ?? null, scope, env)
+    const fill = own && env.fill ? env.fill : own
     const stroke = value<string | null>(sh, 'stroke', 'colour', DEFAULT_STROKE[sh.kind] ?? null, scope, env)
     ctx.lineWidth = num('stroke_width', 1.5) // ponytail: in screen pixels before the shape's own scale; divide by it if scaled outlines look heavy
     let trace: ((c: CanvasRenderingContext2D) => void) | null = null

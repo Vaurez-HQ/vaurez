@@ -136,7 +136,7 @@ export default function App({ at, trustKey, onSelect, picture }: { at?: Record<s
           )}
         </div>
         <div className="side">
-          <Charts rep={rep} end={meta.end} t={view.t} state={view.state} />
+          <Charts rep={rep} end={meta.end} t={view.t} state={view.state} graph={meta.graph} />
           {eid !== null && <EntityPanel rep={rep} eid={eid} t={view.t} onClose={() => setEid(null)} />}
         </div>
       </div>

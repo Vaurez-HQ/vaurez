@@ -72,6 +72,23 @@ def _agents():
     return m.run(until=800).trace
 
 
+def _charts():
+    """Statecharts: a small Bass, and cells that pass a composite state to a final one that removes them."""
+    import runpy
+    from vz import Agent, final, state, statechart, transition
+
+    class Cell(Agent):
+        sc = statechart(initial="A", states=[
+            state("A"), state("B", initial="B1"), state("B1", parent="B"), state("B2", parent="B"),
+            final("Gone", on_enter=lambda self: self.population.remove(self))], transitions=[
+            transition("A", "B", rate=0.5), transition("B1", "B2", timeout=1.0), transition("B", "Gone", rate=0.2)])
+
+    m = runpy.run_path("examples/dogfood/bass.py")["make"](n=40, seed=3)
+    m.population("cells", Cell, size=5)
+    m.event("more", lambda main: main.cells.add(), rate=0.5)
+    return m.run(until=30).trace
+
+
 def _build(table, n, every):
     idx = Index(table, 0)
     rows, s, states = idx.rows[:n], new_state(idx.meta), []
@@ -95,6 +112,7 @@ def test_fixtures_match_apply(assembly, clinic):
         "floor": (load_model("examples/dogfood/hospital_floor.py").run(until=600, replications=1).trace, 1500, 500),
         "kanjurmarg": (load_model("examples/dogfood/kanjurmarg.py").run(until=2, replications=1).trace, 1200, 400),
         "agents": (_agents(), 600, 200),
+        "charts": (_charts(), 180, 60),
     }
     seen = set()
     for name, (table, n, every) in cases.items():

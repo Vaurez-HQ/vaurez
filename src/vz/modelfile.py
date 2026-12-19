@@ -1304,10 +1304,10 @@ def _chart(c, where, ns, found):
         if kind == "branch":
             states.append(sc_branch(n, st.get("parent")))
         elif kind == "final":
-            states.append(sc_final(n, st.get("parent"), enter))
+            states.append(sc_final(n, st.get("parent"), enter, fill=st.get("fill")))
         else:
             leave = body(st.get("on_exit"), f"{sw}.on_exit", f"state {n} on_exit")
-            states.append(sc_state(n, st.get("parent"), enter, leave, st.get("initial")))
+            states.append(sc_state(n, st.get("parent"), enter, leave, st.get("initial"), fill=st.get("fill")))
     transitions = []
     for i, t in enumerate(c.get("transitions", [])):
         tw = f"{where}.transitions.{t['name']}" if "name" in t else f"{where}.transitions[{i}]"

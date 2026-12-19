@@ -381,3 +381,6 @@ select.missing { text-decoration: none; border-color: var(--danger); }
 button.link { border: 0; background: none; box-shadow: none; padding: 0; height: auto; color: var(--accent, #0e7a62); text-decoration: underline; cursor: pointer; }
 .problem-line { cursor: pointer; }
 .problem-line:hover { background: var(--canvas); }
+.plot-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: var(--ink-2); padding: 2px 0 0 34px; }
+.plot-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.plot-legend i { width: 9px; height: 9px; border-radius: 2px; }

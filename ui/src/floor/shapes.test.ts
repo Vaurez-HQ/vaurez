@@ -116,3 +116,9 @@ test('z orders shapes, ties as written; hasJs finds expressions and clicks', () 
   expect(hasJs({ entities: { Patient: { shapes: [{ kind: 'oval', fill: { js: 'e.c' } }] } } })).toBe(true)
   expect(hasJs([{ kind: 'rect', on_click: 'view.pause()' }])).toBe(true)
 })
+
+test('a look drawn with a state fill keeps its shapes and takes the fill where a shape fills', () => {
+  const c = new Fake()
+  drawLook(c as any, { shapes: [{ kind: 'oval', fill: 'navy' }, { kind: 'line', points: [[0, 0], [1, 0]] }] }, 0, 0, 0, { s }, { ...env(), fill: '#f28b82' })
+  expect(c.log.filter((l: string) => l.startsWith('fill'))).toEqual(['fill #f28b82 ellipse(0,0,5,5) @0,0'])
+})

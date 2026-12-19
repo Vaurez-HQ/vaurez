@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import fx from '../__fixtures__/floor.json'
 import { applyRow, newState, type Row, type State } from '../replay'
-import { scene, stepOf } from './scene'
+import { scene, stateFill, stepOf } from './scene'
 
 const space = {
   places: [
@@ -135,4 +135,12 @@ test('an agent walks to a point and then stands there; to a place and stands on 
 test('a removed agent is drawn no more', () => {
   const s = playAgents([bot(0, { x: 1, y: 1 }), [1, 'destroy', 0, null]])
   expect(afig(s, 2, 0)).toBeUndefined()
+})
+
+test('stateFill: a figure of a type with state fills takes its state\'s fill, else none', () => {
+  const graph = { statechart_fills: { Person: { chart: 'adoption', fills: { Potential: '#8ab4f8', Adopter: '#f28b82' } } } }
+  expect(stateFill(graph, 'Person', { adoption: 'Adopter' })).toBe('#f28b82')
+  expect(stateFill(graph, 'Person', { adoption: 'Gone' })).toBeNull()
+  expect(stateFill(graph, 'Other', { adoption: 'Adopter' })).toBeNull()
+  expect(stateFill({}, 'Person', { adoption: 'Adopter' })).toBeNull()
 })

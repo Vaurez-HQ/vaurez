@@ -267,6 +267,10 @@ class Model:
             **({"statecharts": charts} if (charts := {
                 p.agent.__name__: {n: c.leaves for n, c in p.agent._vz.charts.items()}
                 for p in self.populations.values() if p.agent._vz.charts}) else {}),
+            **({"statechart_fills": fills} if (fills := {
+                p.agent.__name__: {"chart": c.name, "fills": c.fills}
+                for p in self.populations.values()
+                if (c := next((c for c in p.agent._vz.charts.values() if c.fills), None))}) else {}),
         }
 
     def _elaborate(self):
