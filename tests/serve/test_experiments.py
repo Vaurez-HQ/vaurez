@@ -300,3 +300,41 @@ def test_a_reduced_hospital_recipe_runs_as_the_command_line(client, folder, name
     got = client.get("/api/experiment/result", params={"file": H, "name": name}).json()
     assert got["summary"] == want.summary and got["distributions"] == want.distributions
     assert (got["swings"] is None) == (want.data["mode"] != "sensitivity")
+
+
+def test_close_kills_the_run_and_clears_its_work_folder(folder):
+    app = create_app(folder, None)
+    client = TestClient(app, base_url=URL)
+    put(client, "e", slow(), create=True)
+    start(client, "e")
+    proc = app.state.experiments._proc
+    assert [p for p in folder.iterdir() if p.name.startswith(".vz-experiment-")]
+    app.state.experiments.close()
+    assert proc.poll() is not None  # dead when close returns, not at its next line of output
+    assert [p.name for p in folder.iterdir() if p.name.startswith(".")] == []
+    assert not (folder / "e.vzexp").exists()
+
+
+def test_vz_edit_stops_an_experiment_on_exit(folder, monkeypatch):
+    from vz import cli
+    from vz.serve import edit
+    closed = []
+    made = edit.create_app
+
+    def create_app(*a, **k):
+        app = made(*a, **k)
+        monkeypatch.setattr(app.state.experiments, "close", lambda: closed.append("experiments"))
+        monkeypatch.setattr(app.state.runs, "close", lambda: closed.append("runs"))
+        return app
+
+    def interrupted(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(edit, "create_app", create_app)
+    monkeypatch.setattr("uvicorn.run", interrupted)
+    (folder / "static").mkdir()
+    (folder / "static/index.html").write_text("")
+    monkeypatch.setattr(edit, "STATIC", folder / "static")
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["edit", str(folder)])
+    assert sorted(closed) == ["experiments", "runs"]

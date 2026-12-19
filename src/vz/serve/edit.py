@@ -333,6 +333,7 @@ class Experiments:
         self._lock = threading.Lock()
         self._proc = None
         self._path = None  # the running recipe
+        self._work = None  # the folder it writes into
         self._status = {"state": "idle", "id": 0}
         self._started = 0.0
 
@@ -357,7 +358,7 @@ class Experiments:
             self._proc = subprocess.Popen(
                 [sys.executable, "-m", "vz.serve.runner", "--experiment", str(recipe), str(work)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            self._path, self._started = recipe, time.monotonic()
+            self._path, self._work, self._started = recipe, work, time.monotonic()
             self._status = {"state": "running", "id": id, "name": name, "file": file}
             threading.Thread(target=self._follow, args=(self._proc, id, work, kept), daemon=True).start()
         return self.status()
@@ -419,9 +420,15 @@ class Experiments:
         shutil.rmtree(work, ignore_errors=True)  # gone already when it became the kept result
 
     def close(self):
+        """Stop the run now and clear its work folder: the editor is going, and `_follow` (a daemon
+        thread) may not get to either."""
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
+                self._status = {**self._status, "state": "cancelled"}
                 self._proc.kill()
+                self._proc.wait()
+            if self._work is not None:
+                shutil.rmtree(self._work, ignore_errors=True)
 
 
 def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> FastAPI:
@@ -608,7 +615,7 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
 
     # --- experiments: recipe files beside the open model -----------------------------------------
     exps = Experiments()
-    app.state.experiments = exps  # the CLI and the tests stop a run through this
+    app.state.experiments = exps  # `vz edit` stops a run through this on exit, as the tests do
 
     def recipe_path(file: str, name) -> tuple[Path, Path]:
         """(the model, the recipe `name` beside it)."""
