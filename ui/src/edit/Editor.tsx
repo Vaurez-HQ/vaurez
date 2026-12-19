@@ -170,6 +170,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const [expTabs, setExpTabs] = useState<string[]>([]) // the experiment pages open as centre tabs
   const [exp, setExp] = useState<string | null>(null) // the one showing, in place of the canvas
   const [expProblems, setExpProblems] = useState<Problem[]>([]) // its recipe's, listed in the bottom dock
+  const expFlush = useRef<(() => Promise<unknown>) | null>(null) // the open page's pending edit, sent now
+  const flushExp = (name: string) => (exp === name && expFlush.current ? expFlush.current() : Promise.resolve())
   const refreshExps = useCallback(() => listExperiments(opened.file).then((r) => setExps(r.experiments), () => {}), [opened.file])
   useEffect(() => { refreshExps() }, [refreshExps])
   const openExp = (name: string) => { setExpTabs((t) => (t.includes(name) ? t : [...t, name])); setExp(name); setFloor(false) }
@@ -528,6 +530,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const renameExp = async (from: string) => {
     const to = askExp(`Rename ${from} to`, from)
     if (!to || to === from) return
+    await flushExp(from) // its last edit goes into the file before the file moves
     await renameExperiment(opened.file, from, to).then(() => {
       setExpTabs((t) => t.map((x) => (x === from ? to : x)))
       setExp((cur) => (cur === from ? to : cur))
@@ -536,6 +539,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   }
   const duplicateExp = async (from: string) => {
     const to = freeName(`${from}_copy`)
+    await flushExp(from)
     await openExperiment(opened.file, from).then((o) => {
       if (!o.recipe) throw new Error(`${from} does not read: ${o.problems[0]?.message ?? ''}`)
       return saveExperiment(opened.file, to, o.recipe, true)
@@ -543,6 +547,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   }
   const deleteExp = async (name: string) => {
     if (!confirm(`Delete experiment ${name}? This removes the file ${name}.vzexp.json and its kept result.`)) return
+    await flushExp(name) // so no save after the delete makes the file again
     await deleteExperiment(opened.file, name).then(() => { closeExp(name); return refreshExps() }, expFailed('Not deleted'))
   }
   const fromTree = (key: string, to: Owner) => {
@@ -770,7 +775,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             {floor && <span className="crumb">Main / Floor<button onClick={() => setFloor(false)}>Back to the canvas</button></span>}
           </div>
           <div className="chart" ref={canvas}>
-            {exp !== null ? <Experiment key={exp} file={opened.file} name={exp} onProblems={setExpProblems} onMode={refreshExps} trusted={trusted} onRan={refreshExps} /> : floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
+            {exp !== null ? <Experiment key={exp} file={opened.file} name={exp} onProblems={setExpProblems} onMode={refreshExps} trusted={trusted} onRan={refreshExps} flush={expFlush} /> : floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
               key={owner ?? ''} doc={doc} check={check} owner={owner} onOpenFloor={() => openFloor()} picked={picked} onPick={pick} onAdd={add}
               onMove={moveOnCanvas}
               onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}

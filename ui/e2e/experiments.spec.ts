@@ -252,3 +252,31 @@ test('one hospital recipe of each mode runs on screen, reduced, as the command l
     await expect(exp.locator('[data-stale]')).toHaveCount(0, { timeout: 15_000 })
   }
 })
+
+test('an edit made just before leaving the page is saved, under the name it was made in', async ({ page }) => {
+  const r = { vz_experiment: 1, model: 'mm1.vz.json', mode: 'variation', until: 200, seed: 3, replications: 2,
+    inputs: { servers: { kind: 'block', id: 'server', path: ['capacity'] } }, metrics: { done: ['system', '', 'destroyed'] }, grid: { servers: [1, 2] } }
+  writeFileSync(join(dir, 'leave_me.vzexp.json'), JSON.stringify(r))
+  await openModel(page, 'mm1.vz.json')
+  await openExp(page, 'leave_me')
+  const exp = page.getByLabel('Experiment leave_me')
+  // a list typed, then straight to Main: the click blurs the box (the edit) and closes the page
+  await exp.getByLabel('values of servers').fill('1, 2, 3')
+  await page.getByRole('tab', { name: 'Main' }).click()
+  await expect.poll(() => JSON.parse(readFileSync(join(dir, 'leave_me.vzexp.json'), 'utf8')).grid.servers).toEqual([1, 2, 3])
+  // a number typed, then the tab's x at once
+  await openExp(page, 'leave_me')
+  await page.getByLabel('Experiment leave_me').getByLabel('seed').fill('77')
+  await page.getByRole('button', { name: 'close leave_me' }).click()
+  await expect.poll(() => JSON.parse(readFileSync(join(dir, 'leave_me.vzexp.json'), 'utf8')).seed).toBe(77)
+  // a number typed, then a rename from the tree: the edit goes into the file before it moves, and the old name stays gone
+  await openExp(page, 'leave_me')
+  await page.getByLabel('Experiment leave_me').getByLabel('seed').fill('78')
+  answer(page, 'left')
+  await tree(page).getByRole('treeitem', { name: 'leave_me', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  await expect(page.getByLabel('Experiment left')).toBeVisible()
+  await expect.poll(() => JSON.parse(readFileSync(join(dir, 'left.vzexp.json'), 'utf8')).seed).toBe(78)
+  await page.waitForTimeout(1000) // past the save's wait: nothing comes back under the old name
+  expect(existsSync(join(dir, 'leave_me.vzexp.json'))).toBe(false)
+})

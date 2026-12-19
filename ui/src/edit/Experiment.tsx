@@ -18,6 +18,7 @@ interface Props {
   onMode: () => void // the mode changed: the tree's glyph follows
   trusted: () => boolean // the model's code may run (asked once per file, as Run asks)
   onRan: () => void // a run kept a result: the tree knows
+  flush: { current: (() => Promise<unknown>) | null } // the Editor sends a pending edit through this before it renames, copies, or deletes the file
 }
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -56,7 +57,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return <details className="section" open><summary>{title}</summary>{children}</details>
 }
 
-export function Experiment({ file, name, onProblems, onMode, trusted, onRan }: Props) {
+export function Experiment({ file, name, onProblems, onMode, trusted, onRan, flush }: Props) {
   const [opened, setOpened] = useState<OpenedExp | null>(null)
   const [recipe, setRecipe] = useState<Recipe | null>(null)
   const [choices, setChoices] = useState<Choices | null>(null)
@@ -70,13 +71,14 @@ export function Experiment({ file, name, onProblems, onMode, trusted, onRan }: P
   const mine = useRef(-1) // the id of the run this page started
   const onProblemsRef = useRef(onProblems)
   onProblemsRef.current = onProblems
+  const live = useRef(true) // still on the screen: a save that ends after the page is gone tells the dock nothing
 
   useEffect(() => {
     openExperiment(file, name).then((o) => { setOpened(o); setRecipe(o.recipe); setCases(o.cases); onProblemsRef.current(o.problems) },
       (e: Error) => setError(e.message))
     getChoices(file).then(setChoices, (e: Error) => setError(`the model's choices: ${e.message}`))
   }, [file, name])
-  useEffect(() => () => onProblemsRef.current([]), [])
+  useEffect(() => { live.current = true; return () => { live.current = false; onProblemsRef.current([]) } }, [])
   // A run of this experiment may be going from before the page opened.
   useEffect(() => {
     getExperimentRun().then((s) => { if (s.state === 'running' && s.file === file && s.name === name) { mine.current = s.id; setRun(s) } }, () => {})
@@ -103,7 +105,10 @@ export function Experiment({ file, name, onProblems, onMode, trusted, onRan }: P
       sent.current = r
       setSaving('saving')
       return saveExperiment(file, name, r).then(
-        (s) => { setCases(s.cases); onProblemsRef.current(s.problems); if (s.written) setWrites((w) => w + 1); if (latest.current === r) setSaving('saved') },
+        (s) => {
+          if (!live.current) return
+          setCases(s.cases); onProblemsRef.current(s.problems); if (s.written) setWrites((w) => w + 1); if (latest.current === r) setSaving('saved')
+        },
         (e: Error) => setSaving(`not saved: ${e.message}`),
       )
     })
@@ -116,6 +121,15 @@ export function Experiment({ file, name, onProblems, onMode, trusted, onRan }: P
     const t = setTimeout(save, 300)
     return () => clearTimeout(t)
   }, [recipe, opened, save])
+  // Leaving the page (another tab, its x, a tree row) does not wait for the timer: the last edit is
+  // sent now, to the name it was made under. A rename from the tree sends it first, through `flush`.
+  useEffect(() => {
+    flush.current = save
+    return () => {
+      flush.current = null
+      if (latest.current && latest.current !== sent.current) void save()
+    }
+  }, [save, flush])
 
   const go = async () => {
     setRefused(null)
