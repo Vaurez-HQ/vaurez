@@ -97,3 +97,18 @@ Where I was wrong: I expected case B to lag the mean field in its steep middle; 
 ## Rerun with a floor (statecharts stage 3, 2026-12-19)
 
 Both twins now stand the people on a grid floor (100 wide, one metre apart, by index), so the replay shows them changing colour. The positions take no random number, so every adoption is drawn from the same numbers: with the `at` of each `create` row removed, the rows hash exactly as before the floor. `uv run python bench/bass.py` on seed 1 gives tables identical to the two above, row for row (largest gaps 3.5 and 23.1 adopters), so items 1 to 4 and 6 hold as written. Wall time this run: 42.2 s (case A) and 86.1 s (case B), the machine also running other work.
+
+## Half adoption time (charts and data stage 1, 2026-12-19)
+
+The acceptance of Phase 10's Output (spec `docs/superpowers/specs/2026-12-19-charts-data-design.md`, item 3). Bass gains an Output `half_adoption`: the time the N/2th person adopted (Main's `count_adopter` notes it in an untraced var, so no row changes), one number per replication.
+
+Theory. The Bass curve reaches F = 1/2 at T = ln(2 + q/p) / (p + q). The finite N gap stated above is 2% of N in the adopter count; at T the curve climbs at N F'(T) = N (p + q/2) / 2 adopters a day, so 2% of N is a gap of 0.02 / F'(T) days.
+
+### EXPECTED (written before the first run of the Output)
+
+| Case | N | p | q | T (days) | F'(T) per day | gap allowed (days) |
+|---|---|---|---|---|---|---|
+| A (the lab model's numbers) | 5000 | 0.1 | 0.1 | 5.4931 | 0.075 | 0.2667 |
+| B (the spec's numbers) | 10,000 | 0.01 | 0.4 | 9.1163 | 0.105 | 0.1905 |
+
+The check: over 30 replications (seed 1, `bench/bass.py`), the 99% t interval of the mean half adoption time, widened by the gap allowed on each side, contains T. What I expect: case A's mean near 5.49 with a 99% half width near 0.05 days (a replication's count near T varies by about sqrt(N/4) = 35 adopters, which is 35 / 375 = 0.09 days); case B's mean a little below 9.12 (the curve above ran a few adopters ahead of the mean field from t = 8 to 16, which is about 0.02 days early) with a wider interval, near 0.1 days, since its slow start lets early chance carry through. Both pass. A suspect result is run on two more seeds and reported either way.
