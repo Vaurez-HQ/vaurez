@@ -1,10 +1,11 @@
 // The experiment page: a centre tab per experiment of the open model, over its recipe file. Every
 // edit is a pure function on the recipe (experiments.ts) and is saved a moment after the last one;
 // the server writes nothing when the recipe is as the file holds it.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cancelExperiment, getChoices, getExperimentRun, openExperiment, saveExperiment, startExperiment, type ExpStatus, type OpenedExp } from './api'
 import type { Problem } from './doc'
 import { Results } from './ExperimentResults'
+import { saver } from './saver'
 import {
   addInput, addMetric, bindingLabel, progress, caseCount, choiceFor, MODES, parseList, rangeList, removeInput, removeMetric,
   renameInput, renameMetric, setDraws, setMode, setSampler, setSetting, setValues,
@@ -94,47 +95,36 @@ export function Experiment({ file, name, onProblems, onMode, trusted, onRan, flu
     return () => clearTimeout(t)
   }, [run, onRan])
 
-  // Saves go one at a time, the newest recipe each time, a moment after the last edit.
-  const queue = useRef<Promise<unknown>>(Promise.resolve())
-  const latest = useRef<Recipe | null>(null)
-  const sent = useRef<Recipe | null>(null)
-  const save = useCallback((): Promise<unknown> => {
-    queue.current = queue.current.then(() => {
-      const r = latest.current
-      if (!r || r === sent.current) return
-      sent.current = r
-      setSaving('saving')
-      return saveExperiment(file, name, r).then(
-        (s) => {
-          if (!live.current) return
-          setCases(s.cases); onProblemsRef.current(s.problems); if (s.written) setWrites((w) => w + 1); if (latest.current === r) setSaving('saved')
-        },
-        (e: Error) => setSaving(`not saved: ${e.message}`),
-      )
-    })
-    return queue.current
-  }, [file, name])
+  // Saves: a moment after the last edit, one at a time, the newest each time (saver.ts). The page is
+  // keyed by its name, so every save goes to the name the edit was made under.
+  const screen = useRef<Recipe | null>(null) // the recipe on the screen, for the saved mark
+  const [saves] = useState(() => saver((r) => {
+    setSaving('saving')
+    return saveExperiment(file, name, r).then(
+      (s) => {
+        if (!live.current) return
+        setCases(s.cases); onProblemsRef.current(s.problems); if (s.written) setWrites((w) => w + 1); if (screen.current === r) setSaving('saved')
+      },
+      (e: Error) => { if (live.current) setSaving(`not saved: ${e.message}`); throw e },
+    )
+  }))
   useEffect(() => {
     if (!recipe || recipe === opened?.recipe) return
-    latest.current = recipe
+    screen.current = recipe
     setSaving('unsaved')
-    const t = setTimeout(save, 300)
-    return () => clearTimeout(t)
-  }, [recipe, opened, save])
+    saves.edit(recipe)
+  }, [recipe, opened, saves])
   // Leaving the page (another tab, its x, a tree row) does not wait for the timer: the last edit is
-  // sent now, to the name it was made under. A rename from the tree sends it first, through `flush`.
+  // sent now. A rename from the tree sends it first, through `flush`.
   useEffect(() => {
-    flush.current = save
-    return () => {
-      flush.current = null
-      if (latest.current && latest.current !== sent.current) void save()
-    }
-  }, [save, flush])
+    flush.current = saves.flush
+    return () => { flush.current = null; void saves.close() }
+  }, [saves, flush])
 
   const go = async () => {
     setRefused(null)
     if (!trusted()) return
-    await save() // the run reads the file: what is on the screen goes in it first
+    await saves.flush() // the run reads the file: what is on the screen goes in it first
     startExperiment(file, name).then((s) => { mine.current = s.id; setRun(s) }, (e: Error) => setRefused(e.message))
   }
   const cancel = () => cancelExperiment().then(setRun, () => {})

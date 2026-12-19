@@ -264,8 +264,9 @@ test('an edit made just before leaving the page is saved, under the name it was 
   await exp.getByLabel('values of servers').fill('1, 2, 3')
   await page.getByRole('tab', { name: 'Main' }).click()
   await expect.poll(() => JSON.parse(readFileSync(join(dir, 'leave_me.vzexp.json'), 'utf8')).grid.servers).toEqual([1, 2, 3])
+  await openExp(page, 'leave_me') // and reopened, the page shows it
+  await expect(page.getByLabel('Experiment leave_me').getByLabel('values of servers')).toHaveValue('1, 2, 3')
   // a number typed, then the tab's x at once
-  await openExp(page, 'leave_me')
   await page.getByLabel('Experiment leave_me').getByLabel('seed').fill('77')
   await page.getByRole('button', { name: 'close leave_me' }).click()
   await expect.poll(() => JSON.parse(readFileSync(join(dir, 'leave_me.vzexp.json'), 'utf8')).seed).toBe(77)
