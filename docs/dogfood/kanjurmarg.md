@@ -26,4 +26,40 @@ The 90 runs (one Parameter Variation recipe, `examples/dogfood/kanjurmarg_scenar
 
 ## Got
 
-(filled in after the run)
+Run on 2026-12-19 with `uv run python bench/kanjurmarg.py` (the recipe `examples/dogfood/kanjurmarg_scenarios.vzexp.json`, seed 1001, 30 replications a scenario, 60 minutes), after the fix described below:
+
+| Scenario | Number | Reference mean (sd) | Vaurez mean (sd) | Welch t | 99% bound | Verdict |
+|---|---|---|---|---|---|---|
+| x1.0 | fob2_crossings | 4184 (78.72) | 4190 (65.16) | +0.28 | 2.67 | agrees |
+| x1.0 | fob3_crossings | 1994 (46.17) | 1989 (40.08) | -0.44 | 2.67 | agrees |
+| x1.0 | direct_pf1 | 3958 (61.97) | 3956 (63.05) | -0.12 | 2.66 | agrees |
+| x1.0 | fob2_mean_util | 21.68 (0.408) | 21.71 (0.3377) | +0.28 | 2.67 | agrees |
+| x1.0 | fob3_mean_util | 9.231 (0.2137) | 9.208 (0.1856) | -0.44 | 2.67 | agrees |
+| x1.1 | fob2_crossings | 4599 (82.06) | 4608 (70.83) | +0.47 | 2.67 | agrees |
+| x1.1 | fob3_crossings | 2191 (52.41) | 2182 (39.67) | -0.80 | 2.67 | agrees |
+| x1.1 | direct_pf1 | 4355 (65.92) | 4354 (63.75) | -0.11 | 2.66 | agrees |
+| x1.1 | fob2_mean_util | 23.83 (0.4253) | 23.88 (0.3671) | +0.47 | 2.67 | agrees |
+| x1.1 | fob3_mean_util | 10.14 (0.2426) | 10.1 (0.1837) | -0.80 | 2.67 | agrees |
+| x1.2 | fob2_crossings | 5023 (87.69) | 5024 (77.38) | +0.09 | 2.66 | agrees |
+| x1.2 | fob3_crossings | 2388 (55.37) | 2381 (45.58) | -0.49 | 2.67 | agrees |
+| x1.2 | direct_pf1 | 4751 (68.48) | 4748 (57.57) | -0.17 | 2.67 | agrees |
+| x1.2 | fob2_mean_util | 26.03 (0.4545) | 26.04 (0.401) | +0.09 | 2.66 | agrees |
+| x1.2 | fob3_mean_util | 11.05 (0.2564) | 11.03 (0.211) | -0.49 | 2.67 | agrees |
+
+**0 of 15 reject at 99%.** On seeds 11 and 13 as well: 0 of 15 each (45 of 45 over the three seeds). The 90 runs take about 60 s on this machine (58 to 65 s over five runs), against the 5 minute limit. Each run is about 75,000 trace rows; most are passengers' `move` rows (five a passenger over an FOB, two to PF1).
+
+### Against theory
+
+Beyond the reference, the exact expectations follow from the model: crossings of an FOB are the sum over the six streams of rate times share times (60 less the walk to the mid-point, in minutes). Baseline: FOB 2 4167.6, FOB 3 1984.2, direct PF1 3953.4, all passengers 10151.4. Vaurez over 400 replications (seed 77): 4166.5, 1983.3, 3951.9, 10148.0, each within 0.7 standard errors. The reference's 30 seeds are about 1.2 standard errors high on FOB 2 (4184.3), and with common random numbers its three scenarios move together, so its high draw shows in all three.
+
+### The miss, and what it was
+
+The first run (seed 1001) agreed on all 15 numbers, but every crossing number was a little low (t from -0.7 to -1.9). Checked on 3 seeds as the rule says: seeds 11 and 13 rejected the baseline FOB 2 crossings (t -2.71 and -2.82). Against the theory above, 400 replications were far off (FOB 2 4144.7, z -7.2; FOB 3 z -5.5) while arrivals and the route split were exact. One passenger's rows showed why: a passenger leaving the station was created at the street entrance, not on the platform, and first walked 47 m to the top of the FOB before its real route began. The bug was in my model (`at=` in `arrive`), not in the engine and not in the reference. Fixed in both twins (`at=` is now the first way-point of the passenger's own route); nothing else was changed and no seed was chosen. The table above is after the fix.
+
+Lesson for the acceptance: a first run that agrees is not proof. The theory check would have caught it before any reference was read.
+
+## Findings
+
+- Against the engine: none. Agents, rate events, `move_to`, `on_arrival`, removal, Main's vars, and the experiment over `params[multiplier]` did what the spec says.
+- Against my model: the leaving passengers' start (above), fixed.
+- For the tools: `vz run` prints Main's vars but no populations table yet, and the report has no Populations section; both are stage 2.

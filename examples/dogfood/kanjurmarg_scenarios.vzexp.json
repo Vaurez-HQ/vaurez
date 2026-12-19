@@ -1,0 +1,19 @@
+{
+  "vz_experiment": 1,
+  "model": "kanjurmarg.vz.json",
+  "mode": "variation",
+  "until": 60,
+  "seed": 1001,
+  "replications": 30,
+  "inputs": {
+    "multiplier": {"kind": "param", "id": "multiplier"}
+  },
+  "metrics": {
+    "fob2_crossings": ["var", "fob2", "final"],
+    "fob3_crossings": ["var", "fob3", "final"],
+    "direct_pf1": ["var", "direct_pf1", "final"],
+    "fob2_mean_util": ["var", "fob2_mean_util", "final"],
+    "fob3_mean_util": ["var", "fob3_mean_util", "final"]
+  },
+  "grid": {"multiplier": [1.0, 1.1, 1.2]}
+}

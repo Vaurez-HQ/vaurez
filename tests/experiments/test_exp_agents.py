@@ -75,3 +75,17 @@ def test_the_python_factory_gives_what_the_file_gives(path):
     a = run_experiment(factory, spec)
     b = run_experiment(path, recipe())
     assert [r["mean"] for r in a.summary] == [r["mean"] for r in b.summary]
+
+
+def test_the_kanjurmarg_recipe_runs_and_its_python_factory_agrees():
+    import runpy
+    from pathlib import Path
+    from vz.experiments import load_recipe
+    root = Path(__file__).parents[2]
+    model, spec = load_recipe(root / "examples/dogfood/kanjurmarg_scenarios.vzexp.json")
+    spec.update(replications=2, grid={"multiplier": [1.0, 1.2]})
+    from_file = run_experiment(model, spec)
+    factory = runpy.run_path(str(root / "examples/dogfood/kanjurmarg.py"))["scenarios"]
+    from_python = run_experiment(factory, {**spec, "inputs": {"multiplier": {"default": 1.0}}})
+    assert [r["mean"] for r in from_file.summary] == [r["mean"] for r in from_python.summary]
+    assert from_file.summary[0]["metric"] == "fob2_crossings" and 3800 < from_file.summary[0]["mean"] < 4500

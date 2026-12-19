@@ -1,0 +1,385 @@
+{
+ "vz_model": 1,
+ "name": "kanjurmarg",
+ "notes": "Kanjurmarg station: who crosses which FOB in the evening peak. Minutes and metres. Reference: an AnyLogic model of the same station (credit: github.com/biprabhanu/Kanjurmarg-simulation). EXPECTED: docs/dogfood/kanjurmarg.md.",
+ "seed": 1001,
+ "run": {
+  "until": 60,
+  "replications": 30
+ },
+ "code": [
+  "ROUTES = [\"pf1\", \"fob2\", \"fob3\"]",
+  "SHARES = [65.89 / 169.19, 70.00 / 169.19, 33.30 / 169.19]",
+  "CAPACITY = {\"fob2\": 5.36 * 60, \"fob3\": 6.0 * 60}",
+  "",
+  "",
+  "def draw_route(u):",
+  "    total = 0.0",
+  "    for route, share in zip(ROUTES, SHARES):",
+  "        total += share",
+  "        if u < total:",
+  "            return route",
+  "    return ROUTES[-1]",
+  "",
+  "",
+  "def waypoints(entrance, entering, route):",
+  "    path = [f\"ent_{entrance}\", f\"con_{entrance}\"]",
+  "    path += [f\"pf1_{entrance}\"] if route == \"pf1\" else [f\"foot_{route}\", f\"mid_{route}\", f\"top_{route}\", f\"land_{route}\"]",
+  "    return path if entering else path[::-1]"
+ ],
+ "params": [
+  {
+   "name": "multiplier",
+   "default": 1.0,
+   "x": 40,
+   "y": 40
+  },
+  {
+   "name": "horizon",
+   "default": 60.0,
+   "x": 200,
+   "y": 40
+  }
+ ],
+ "vars": [
+  {
+   "name": "fob2",
+   "initial": 0,
+   "x": 40,
+   "y": 120
+  },
+  {
+   "name": "fob3",
+   "initial": 0,
+   "x": 200,
+   "y": 120
+  },
+  {
+   "name": "direct_pf1",
+   "initial": 0,
+   "x": 360,
+   "y": 120
+  },
+  {
+   "name": "fob2_mean_util",
+   "initial": 0,
+   "x": 520,
+   "y": 120
+  },
+  {
+   "name": "fob3_mean_util",
+   "initial": 0,
+   "x": 680,
+   "y": 120
+  },
+  {
+   "name": "fob2_util",
+   "initial": 0,
+   "x": 840,
+   "y": 120
+  },
+  {
+   "name": "fob3_util",
+   "initial": 0,
+   "x": 1000,
+   "y": 120
+  },
+  {
+   "name": "fob2_minute",
+   "initial": 0,
+   "traced": false,
+   "x": 1160,
+   "y": 120
+  },
+  {
+   "name": "fob3_minute",
+   "initial": 0,
+   "traced": false,
+   "x": 1320,
+   "y": 120
+  }
+ ],
+ "functions": [
+  {
+   "name": "arrive",
+   "args": "entrance, entering",
+   "body": [
+    "route = draw_route(self.rng.random())",
+    "if route == 'pf1':",
+    "    self.direct_pf1 += 1",
+    "start = waypoints(entrance, entering, route)[0]",
+    "self.passengers.add(entrance=entrance, entering=entering, route=route, at=start)"
+   ],
+   "x": 40,
+   "y": 200
+  },
+  {
+   "name": "crossed",
+   "args": "fob",
+   "body": [
+    "if fob == 'fob2':",
+    "    self.fob2 += 1",
+    "    self.fob2_minute += 1",
+    "    self.fob2_mean_util = 100 * self.fob2 / (self.horizon * CAPACITY['fob2'])",
+    "else:",
+    "    self.fob3 += 1",
+    "    self.fob3_minute += 1",
+    "    self.fob3_mean_util = 100 * self.fob3 / (self.horizon * CAPACITY['fob3'])"
+   ],
+   "x": 200,
+   "y": 200
+  },
+  {
+   "name": "minute",
+   "args": "",
+   "body": [
+    "self.fob2_util = 100 * self.fob2_minute / CAPACITY['fob2']",
+    "self.fob3_util = 100 * self.fob3_minute / CAPACITY['fob3']",
+    "self.fob2_minute = 0",
+    "self.fob3_minute = 0"
+   ],
+   "x": 360,
+   "y": 200
+  }
+ ],
+ "events": [
+  {
+   "name": "naval_in",
+   "trigger": "rate",
+   "rate": {
+    "code": "10.0 * self.multiplier"
+   },
+   "action": "self.arrive('naval', True)",
+   "x": 40,
+   "y": 280
+  },
+  {
+   "name": "naval_out",
+   "trigger": "rate",
+   "rate": {
+    "code": "42.0 * self.multiplier"
+   },
+   "action": "self.arrive('naval', False)",
+   "x": 200,
+   "y": 280
+  },
+  {
+   "name": "huma_in",
+   "trigger": "rate",
+   "rate": {
+    "code": "27.2 * self.multiplier"
+   },
+   "action": "self.arrive('huma', True)",
+   "x": 360,
+   "y": 280
+  },
+  {
+   "name": "huma_out",
+   "trigger": "rate",
+   "rate": {
+    "code": "50.0 * self.multiplier"
+   },
+   "action": "self.arrive('huma', False)",
+   "x": 520,
+   "y": 280
+  },
+  {
+   "name": "gandhi_in",
+   "trigger": "rate",
+   "rate": {
+    "code": "33.33 * self.multiplier"
+   },
+   "action": "self.arrive('gandhi', True)",
+   "x": 680,
+   "y": 280
+  },
+  {
+   "name": "gandhi_out",
+   "trigger": "rate",
+   "rate": {
+    "code": "6.66 * self.multiplier"
+   },
+   "action": "self.arrive('gandhi', False)",
+   "x": 840,
+   "y": 280
+  },
+  {
+   "name": "minute_tick",
+   "trigger": "cyclic",
+   "first": 1.0,
+   "every": 1.0,
+   "action": "self.minute()",
+   "x": 1000,
+   "y": 280
+  }
+ ],
+ "populations": [
+  {
+   "name": "passengers",
+   "agent": "Passenger",
+   "size": 0,
+   "x": 40,
+   "y": 360
+  }
+ ],
+ "agents": [
+  {
+   "name": "Passenger",
+   "params": [
+    {
+     "name": "entrance",
+     "default": "naval"
+    },
+    {
+     "name": "entering",
+     "default": true
+    },
+    {
+     "name": "route",
+     "default": "pf1"
+    },
+    {
+     "name": "speed",
+     "default": 78.0
+    }
+   ],
+   "vars": [
+    {
+     "name": "path",
+     "initial": [],
+     "traced": false
+    },
+    {
+     "name": "leg",
+     "initial": 0,
+     "traced": false
+    }
+   ],
+   "functions": [],
+   "events": [],
+   "on_startup": [
+    "self.path = waypoints(self.entrance, self.entering, self.route)",
+    "self.leg = 1",
+    "self.move_to(self.path[1])"
+   ],
+   "on_arrival": [
+    "here = self.path[self.leg]",
+    "if here.startswith('mid_'):",
+    "    self.main.crossed(self.route)",
+    "if self.leg == len(self.path) - 1:",
+    "    self.main.passengers.remove(self)",
+    "else:",
+    "    self.leg += 1",
+    "    self.move_to(self.path[self.leg])"
+   ]
+  }
+ ],
+ "space": {
+  "unit": "m",
+  "speed": 78.0,
+  "places": [
+   {
+    "id": "ent_naval",
+    "kind": "point",
+    "x": 4,
+    "y": 16
+   },
+   {
+    "id": "con_naval",
+    "kind": "point",
+    "x": 12,
+    "y": 16
+   },
+   {
+    "id": "pf1_naval",
+    "kind": "point",
+    "x": 24,
+    "y": 16
+   },
+   {
+    "id": "ent_huma",
+    "kind": "point",
+    "x": 4,
+    "y": 46
+   },
+   {
+    "id": "con_huma",
+    "kind": "point",
+    "x": 12,
+    "y": 46
+   },
+   {
+    "id": "pf1_huma",
+    "kind": "point",
+    "x": 24,
+    "y": 46
+   },
+   {
+    "id": "ent_gandhi",
+    "kind": "point",
+    "x": 4,
+    "y": 78
+   },
+   {
+    "id": "con_gandhi",
+    "kind": "point",
+    "x": 12,
+    "y": 78
+   },
+   {
+    "id": "pf1_gandhi",
+    "kind": "point",
+    "x": 24,
+    "y": 78
+   },
+   {
+    "id": "foot_fob2",
+    "kind": "point",
+    "x": 12,
+    "y": 32
+   },
+   {
+    "id": "mid_fob2",
+    "kind": "point",
+    "x": 36,
+    "y": 32
+   },
+   {
+    "id": "top_fob2",
+    "kind": "point",
+    "x": 48,
+    "y": 32
+   },
+   {
+    "id": "land_fob2",
+    "kind": "point",
+    "x": 48,
+    "y": 38
+   },
+   {
+    "id": "foot_fob3",
+    "kind": "point",
+    "x": 12,
+    "y": 62
+   },
+   {
+    "id": "mid_fob3",
+    "kind": "point",
+    "x": 36,
+    "y": 62
+   },
+   {
+    "id": "top_fob3",
+    "kind": "point",
+    "x": 48,
+    "y": 62
+   },
+   {
+    "id": "land_fob3",
+    "kind": "point",
+    "x": 48,
+    "y": 68
+   }
+  ]
+ }
+}
