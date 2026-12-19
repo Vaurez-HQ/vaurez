@@ -19,6 +19,7 @@ from vz.blocks.routing import POLICIES
 from vz.core.agent import _ENGINE, MAIN_NAMES, TRIGGERS, Agent, event as Event, param as Param, var as AgentVar
 from vz.core.block import ON_FULL
 from vz.core.entity import Entity, traced
+from vz.core import data as dt
 from vz.core.errors import SimError
 from vz.core.model import Model
 from vz.core.statechart import TRIGGERS as SC_TRIGGERS
@@ -110,7 +111,7 @@ def _defaults(cls) -> dict:
 _CLASSES = {**{name: getattr(blocks, name) for name in blocks.__all__}, "ResourcePool": ResourcePool}
 _DEFAULTS = {name: _defaults(cls) for name, cls in _CLASSES.items()}
 _TOP = ("vz_model", "name", "notes", "seed", "run", "entities", "params", "vars", "functions", "events", "populations",
-        "statecharts", "agents", "code", "space", "pools", "blocks", "connections")
+        "statecharts", "data", "agents", "code", "space", "pools", "blocks", "connections", "charts")
 _RUN = ("until", "warmup", "replications")
 # Names the engine sets or reads on an entity, which a traced attr would shadow: the class's own,
 # plus what Entity.__init__, Model.new_entity, and Batch set on instances.
@@ -595,6 +596,7 @@ def problems(doc) -> list:
                 add(f"connections[{i}].{key}", f"no block {value!r}")
     _move_problems(doc, block_items, place_ids or set(), touched, add)
     _main_problems(doc, agent_names, entity_names, taken, add)
+    _charts_problems(doc, pool_ids, block_ids, add)
     return out
 
 
@@ -710,7 +712,7 @@ def _agents_problems(doc, entity_names, add) -> dict:
         if name in _PROVIDED or name == "model":
             add(f"{label}.name", f"{name!r} is a name the code already has")
         for key in item:
-            if key not in ELEMENTS["agent"] and key != "statecharts":
+            if key not in ELEMENTS["agent"] and key not in ("statecharts", "data"):
                 add(f"{label}.{key}", f"unknown key for an agent type; allowed: {', '.join(ELEMENTS['agent'])}")
         for key in _ACTIONS:
             if key in item and not _lines(item[key]):
@@ -735,6 +737,14 @@ def _agents_problems(doc, entity_names, add) -> dict:
                 add(f"{where}.name", f"the engine uses the name {n!r} on an agent")
             seen.add(n)
             _chart_problems(where, el, add)
+        for where, el in _elements(item, "data", f"{label}.data", add):
+            n = el["name"]
+            if n in seen:
+                add(where, f"duplicate name {n!r} in agent type {name}")
+            elif n in _ENGINE or n in vars(Agent):
+                add(f"{where}.name", f"the engine uses the name {n!r} on an agent")
+            seen.add(n)
+            _data_problems(where, el, add)
         out[name] = fields
     return out
 
@@ -759,6 +769,188 @@ def _main_problems(doc, agents, entity_names, block_ids, add):
             add(f"{where}.name", f"{n!r} is a name main already has")
         seen.add(n)
         _chart_problems(where, item, add, main=True)
+    held = {p.get("agent") for p in doc.get("populations", []) if isinstance(p, dict) and isinstance(p.get("agent"), str)} \
+        if isinstance(doc.get("populations"), list) else set()
+    owners = {}  # a data element's name -> the agent type a population holds that has one
+    for a in doc.get("agents", []) if isinstance(doc.get("agents"), list) else []:
+        if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"] in held:
+            for d in a.get("data", []) if isinstance(a.get("data"), list) else []:
+                if isinstance(d, dict) and isinstance(d.get("name"), str):
+                    owners.setdefault(d["name"], a["name"])
+    for where, item in _elements(doc, "data", "data", add):
+        n = item["name"]
+        if n in seen or n in block_ids:
+            add(where, f"duplicate name {n!r}; names are unique across main's elements, blocks, and pools")
+        elif n in MAIN_NAMES:
+            add(f"{where}.name", f"{n!r} is a name main already has")
+        elif n in owners:
+            add(where, f"a data element's name is unique in the model: agent type {owners[n]} has one named {n!r}")
+        seen.add(n)
+        _data_problems(where, item, add)
+
+
+DATA_KEYS = {"dataset": ("value", "every", "first", "keep"), "statistics": ("continuous",),
+             "histogram": ("bins", "low", "high"), "output": ("value",)}
+_DATA_COMMON = ("name", "kind", "x", "y")
+
+
+def _data_problems(where, item, add):
+    """The problems of one data element document."""
+    kind = item.get("kind")
+    if not isinstance(kind, str) or kind not in DATA_KEYS:
+        add(f"{where}.kind", f"must be one of {', '.join(DATA_KEYS)}")
+        return
+    allowed = (*_DATA_COMMON, *DATA_KEYS[kind])
+    for key, v in item.items():
+        at = f"{where}.{key}"
+        if key not in allowed:
+            add(at, f"unknown key for a {kind}; allowed: {', '.join(allowed)}")
+        elif key in ("x", "y") and not _num(v):
+            add(at, "must be a number")
+        elif key == "value" and _is_code(v):
+            if not isinstance(v["code"], str):
+                add(at, "code must be a string of Python")
+        elif key == "value" and not _num(v):
+            add(at, 'must be a number or {"code": "<python expression of self>"}')
+        elif key == "every" and not (_num(v) and v > 0):
+            add(at, "must be a number above 0")
+        elif key == "first" and not (_num(v) and v >= 0):
+            add(at, "must be a number >= 0")
+        elif key in ("keep", "bins") and not (v is None and key == "keep" or _int(v) and v >= 1):
+            add(at, "must be an int >= 1")
+        elif key == "continuous" and not isinstance(v, bool):
+            add(at, "must be true or false")
+        elif key in ("low", "high") and not (v is None or _num(v)):
+            add(at, "must be a number or null")
+    if kind == "output" and "value" not in item:
+        add(f"{where}.value", "an output needs a value")
+    if kind == "dataset" and ("value" in item) != ("every" in item):
+        add(f"{where}.value", "value and every go together")
+    if kind == "histogram" and _num(item.get("low")) and _num(item.get("high")) and not item["low"] < item["high"]:
+        add(f"{where}.low", "must be below high")
+
+
+CHART_KINDS = ("time_plot", "time_stack", "plot", "bar", "stack", "pie", "histogram")
+CHART_KEYS = ("name", "kind", "title", "x", "y", "w", "h", "series", "window", "y_min", "y_max", "legend")
+SERIES_KEYS = ("title", "source", "color")
+_TIME_KINDS = ("time_plot", "time_stack")
+_SOURCE_FORM = ('must be ["var", name], ["population", name, "size" or "<statechart>.<state>"], ["pool", id, "in_use" '
+                'or "utilization"], ["block", id, "contents"], or ["data", name]')
+_DATA_WORDS = {"dataset": "Data Set", "statistics": "Statistics", "histogram": "histogram data", "output": "output"}
+
+
+def _charts_problems(doc, pool_ids, block_ids, add):
+    """The problems of `charts`: keys, numbers, and each series' source against what the model has."""
+    def items(x, key):
+        v = x.get(key) if isinstance(x, dict) else None
+        return [y for y in v if isinstance(y, dict)] if isinstance(v, list) else []
+
+    def name(x):
+        return x.get("name") if isinstance(x.get("name"), str) else None
+
+    traced = {name(v) for v in items(doc, "vars") if v.get("traced", True) is not False}
+    agents = {name(a): a for a in items(doc, "agents")}
+    pops = {name(p): p.get("agent") for p in items(doc, "populations")}
+    kinds = {name(d): d.get("kind") for o in [doc, *(a for a in agents.values() if a.get("name") in pops.values())]
+             for d in items(o, "data")}
+
+    def leaves(agent, chart):
+        states = items(next((c for c in items(agents.get(agent), "statecharts") if name(c) == chart), None), "states")
+        parents = {s.get("parent") for s in states}
+        return [n for s in states if (n := name(s)) and n not in parents and s.get("kind", "state") != "branch"], \
+            any(name(c) == chart for c in items(agents.get(agent), "statecharts"))
+
+    def source(src, chart_kind):
+        """A problem with one series' source, or None."""
+        if not (isinstance(src, list) and src and all(isinstance(x, str) for x in src)
+                and (src[0] in ("var", "data") and len(src) == 2 or src[0] in ("population", "pool", "block") and len(src) == 3)
+                and (src[0] != "pool" or src[2] in ("in_use", "utilization"))
+                and (src[0] != "block" or src[2] == "contents")):
+            return _SOURCE_FORM
+        scope, id = src[0], src[1]
+        if scope == "var" and id not in traced:
+            return f"no traced var {id!r} of main"
+        if scope == "pool" and id not in pool_ids:
+            return f"no pool {id!r}"
+        if scope == "block" and id not in block_ids:
+            return f"no block {id!r}"
+        if scope == "population":
+            if id not in pops:
+                return f"no population {id!r}"
+            if src[2] != "size":
+                chart, _, state = src[2].partition(".")
+                agent = pops[id]
+                got, has = leaves(agent, chart) if isinstance(agent, str) else ([], False)
+                if not has:
+                    return f"{agent} has no statechart {chart!r}"
+                if state not in got:
+                    return f"{agent}'s statechart {chart} has no leaf state {state!r}"
+        if scope == "data" and id not in kinds:
+            return f"no data element {id!r}"
+        what = f"{_DATA_WORDS.get(kinds[id], 'data')} {id!r}" if scope == "data" else f"{scope} {id!r}"
+        if chart_kind in _TIME_KINDS and scope == "data" and kinds[id] != "dataset":
+            return f"a {chart_kind} cannot draw {what}; it takes a var, a population, a pool, a block, or a Data Set"
+        if chart_kind == "plot" and not (scope == "data" and kinds[id] == "dataset"):
+            return f"a plot cannot draw {what}; it takes Data Sets"
+        if chart_kind == "histogram" and not (scope == "data" and kinds[id] in ("histogram", "statistics")):
+            return f"a histogram cannot draw {what}; it takes Histogram Data or Statistics"
+        return None
+
+    if "charts" in doc and not isinstance(doc["charts"], list):
+        add("charts", "must be a list")
+        return
+    seen = set()
+    for i, c in enumerate(doc.get("charts", [])):
+        if not isinstance(c, dict):
+            add(f"charts[{i}]", "must be an object")
+            continue
+        if not _is_name(c.get("name")):
+            add(f"charts[{i}].name", f"needs a name that is a Python identifier, got {c.get('name')!r}")
+            continue
+        where = f"charts.{c['name']}"
+        if c["name"] in seen:
+            add(where, f"duplicate chart name {c['name']!r}")
+        seen.add(c["name"])
+        kind = c.get("kind")
+        if not isinstance(kind, str) or kind not in CHART_KINDS:
+            add(f"{where}.kind", f"must be one of {', '.join(CHART_KINDS)}")
+            kind = None
+        for key, v in c.items():
+            at = f"{where}.{key}"
+            if key not in CHART_KEYS:
+                add(at, f"unknown key for a chart; allowed: {', '.join(CHART_KEYS)}")
+            elif key == "title" and not isinstance(v, str):
+                add(at, "must be a string")
+            elif key in ("x", "y", "y_min", "y_max") and not _num(v):
+                add(at, "must be a number")
+            elif key in ("w", "h", "window") and not (_num(v) and v > 0):
+                add(at, "must be a number above 0")
+            elif key == "window" and kind is not None and kind not in _TIME_KINDS:
+                add(at, "only a time_plot or time_stack takes a window")
+            elif key == "legend" and not isinstance(v, bool):
+                add(at, "must be true or false")
+        if _num(c.get("y_min")) and _num(c.get("y_max")) and not c["y_min"] < c["y_max"]:
+            add(f"{where}.y_max", "must be above y_min")
+        series = c.get("series")
+        if not isinstance(series, list):
+            add(f"{where}.series", "must be a list of series" if "series" in c else "a chart needs at least one series")
+            continue
+        if not series:
+            add(f"{where}.series", "a chart needs at least one series")
+        for j, sr in enumerate(series):
+            at = f"{where}.series[{j}]"
+            if not isinstance(sr, dict):
+                add(at, "must be an object")
+                continue
+            for key, v in sr.items():
+                if key not in SERIES_KEYS:
+                    add(f"{at}.{key}", f"unknown key for a series; allowed: {', '.join(SERIES_KEYS)}")
+                elif key in ("title", "color") and not isinstance(v, str):
+                    add(f"{at}.{key}", "must be a string")
+            if "source" not in sr:
+                add(f"{at}.source", "a series needs a source")
+            elif kind is not None and (message := source(sr["source"], kind)):
+                add(f"{at}.source", message)
 
 
 _CHART = ("name", "initial", "states", "transitions", "x", "y")
@@ -1236,6 +1428,10 @@ def _build_elements(doc, model, ns, found):
             got = _chart(c, where, ns, found)
             made = got and attempt(where, lambda: Statechart(*got, name=c["name"]))
             ok, attrs[c["name"]] = ok and made is not None, made
+        for d in a.get("data", []):
+            where = f"{label}.data.{d['name']}"
+            made = attempt(where, lambda: _data_element(d, where, ns))
+            ok, attrs[d["name"]] = ok and made is not None, made
         if ok:
             cls = attempt(label, lambda: type(name, (Agent,), attrs))
             if cls is not None:
@@ -1264,11 +1460,31 @@ def _build_elements(doc, model, ns, found):
         got = _chart(c, where, ns, found)
         if got is not None:
             attempt(where, lambda: model.statechart(c["name"], *got))
+    for d in doc.get("data", []):
+        where = f"data.{d['name']}"
+        made = attempt(where, lambda: _data_element(d, where, ns))
+        if made is not None:
+            attempt(where, lambda: model._data(d["name"], made))
     for p in doc.get("populations", []):
         where = f"populations.{p['name']}"
         init = {k: attempt(f"{where}.init.{k}", lambda: _value(v, f"{where}.init.{k}", ns))
                 for k, v in p.get("init", {}).items()}
         attempt(where, lambda: model.population(p["name"], ns[p["agent"]], p.get("size", 0), init))
+
+
+def _data_element(d, where, ns):
+    """A data element's declaration from its document; a value is a number or code of `self`."""
+    kind = d["kind"]
+    value = d.get("value")
+    if value is not None:
+        value = _code_fn(value, "self", f"{where}.value", ns) if _is_code(value) else (lambda self, v=value: v)
+    if kind == "dataset":
+        return dt.dataset(value, d.get("every"), d.get("first", 0), d.get("keep"))
+    if kind == "statistics":
+        return dt.statistics(d.get("continuous", False))
+    if kind == "histogram":
+        return dt.histogram_data(d.get("bins", 10), d.get("low"), d.get("high"))
+    return dt.output(value)
 
 
 def _code_fn(v, args, where, ns):
@@ -1443,4 +1659,6 @@ def describe() -> dict:
         "triggers": {t: list(keys) for t, keys in TRIGGER_KEYS.items()},
         "statecharts": {"chart": list(_CHART), "state": list(STATE_KEYS), "transition": list(TRANSITION_KEYS),
                         "kinds": list(STATE_KINDS), "triggers": list(SC_TRIGGERS)},
+        "data": {"keys": list(_DATA_COMMON), "kinds": {k: list(v) for k, v in DATA_KEYS.items()}},
+        "charts": {"kinds": list(CHART_KINDS), "keys": list(CHART_KEYS), "series": list(SERIES_KEYS)},
     }
