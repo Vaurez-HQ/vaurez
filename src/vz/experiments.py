@@ -464,12 +464,8 @@ class ExperimentResult:
         return self.data.get("distributions")
 
 
-def run_experiment(model, spec, out=None, keep_traces=False, progress=None, start=None) -> ExperimentResult:
-    """Run the experiment `spec` describes on `model`: the path of a `.vz.json` file, or a factory
-    `make_model(inputs, seed) -> Model`. `out`: a fresh directory for `results.json`,
-    `replications.csv`, and `summary.csv`; with `keep_traces`, each case's trace too.
-    `start(cases, replications)` is called once the recipe is checked and before the first run;
-    `progress(case)` after each case that finished. Raises ExperimentError."""
+def _prepare(model, spec, keep_traces=False, out=None):
+    """Every check a recipe gets before its first run, in order, and the cases it makes."""
     try:
         spec = json.loads(json.dumps(spec))  # the caller's is not changed, and the result is JSON all through
     except (TypeError, ValueError) as ex:
@@ -488,6 +484,31 @@ def run_experiment(model, spec, out=None, keep_traces=False, progress=None, star
         _value(f"baseline.{name}", name, v, defaults, check)
         baseline[name] = v
     cases, points = _cases(spec, mode, baseline, defaults, check)
+    return spec, mode, until, warmup, identity, make, metrics, baseline, cases, points
+
+
+def check_recipe(model, spec) -> dict:
+    """{"problems": [{"where", "message"}], "cases": how many cases it makes, or None}: what a run
+    of `spec` on the model file `model` would stop at before its first case. Runs no model code
+    and never raises; a value only a constructor refuses is still found at its case."""
+    try:
+        cases = _prepare(Path(model), spec)[8]
+    except ExperimentError as ex:
+        where, _, message = str(ex).partition(": ")
+        return {"problems": [{"where": where, "message": message or where}], "cases": None}
+    except Exception as ex:  # a recipe shaped in a way no check foresaw: still an answer, not a crash
+        return {"problems": [{"where": "recipe", "message": f"{type(ex).__name__}: {ex}"}], "cases": None}
+    return {"problems": [], "cases": len(cases)}
+
+
+def run_experiment(model, spec, out=None, keep_traces=False, progress=None, start=None, on_rep=None) -> ExperimentResult:
+    """Run the experiment `spec` describes on `model`: the path of a `.vz.json` file, or a factory
+    `make_model(inputs, seed) -> Model`. `out`: a fresh directory for `results.json`,
+    `replications.csv`, and `summary.csv`; with `keep_traces`, each case's trace too.
+    `start(cases, replications)` is called once the recipe is checked and before the first run;
+    `on_rep(case, rep)` as each replication starts; `progress(case)` after each case that
+    finished. Raises ExperimentError."""
+    spec, mode, until, warmup, identity, make, metrics, baseline, cases, points = _prepare(model, spec, keep_traces, out)
     reps = spec["replications"]
     if out is not None:
         out = Path(out)
@@ -507,7 +528,8 @@ def run_experiment(model, spec, out=None, keep_traces=False, progress=None, star
                 # the type name the trace header carries, which is what `stats` goes by
                 _known(metrics, {"block": {id: type(b).__name__ for id, b in m.blocks.items()}, "pool": m.pools,
                                  "var": m.vars, "population": m.populations})
-                result = m.run(until=until, replications=reps, warmup=warmup)
+                result = m.run(until=until, replications=reps, warmup=warmup, on_rep=None if on_rep is None else
+                               lambda rep, at=case["case"]: on_rep(at, rep))
             except ExperimentError:
                 raise
             except Exception as ex:  # whatever the model's code or the engine raised is on __cause__, notes and all
@@ -616,3 +638,143 @@ def load_recipe(path):
     if not isinstance(model, str) or not model.endswith(".vz.json"):
         _fail("model", "a recipe names its model file, a path ending in .vz.json, relative to the recipe")
     return path.parent / model, spec
+
+
+# ---------------------------------------------------------------------------------------------
+# For the editor: what a model file offers, a sensitivity result's swings, and the recipe's text.
+
+def _leaves(value, path):
+    """The path of every number or flag under a field's value; code, js, and port values are skipped."""
+    if _scalar(value):
+        yield path
+    elif isinstance(value, dict):
+        if not (len(value) == 1 and next(iter(value)) in ("code", "js", "port")):
+            for k, v in value.items():
+                yield from _leaves(v, [*path, k])
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from _leaves(v, [*path, i])
+
+
+def choices(doc) -> dict:
+    """What a model document offers an experiment, read without running it. `inputs`: one
+    {"name", "binding", "value", "field"} per setting `_bind` accepts (Main params; each number or
+    flag under a pool's, a block's, or the space's catalog fields), with its value in the document.
+    `metrics`: the `per_rep` names by scope: {"system": [...], "block": {id: [...]}, "pool": ...,
+    "var": ..., "population": ...}, a block's only those its type measures. Never raises."""
+    inputs, used = [], set()
+    metrics = {"system": list(FAMILIES["system"]), "block": {}, "pool": {}, "var": {}, "population": {}}
+    if not isinstance(doc, dict):
+        return {"inputs": inputs, "metrics": metrics}
+
+    def items(key):
+        value = doc.get(key)
+        return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+    def named(x, key="name"):
+        return x.get(key) if isinstance(x.get(key), str) and x.get(key) else None
+
+    def offer(name, binding, field):
+        try:
+            _, value = _bind(doc, name, binding)
+        except Exception:  # refused (or a document too broken to bind): not offered
+            return
+        n, i = name, 1
+        while n in used:
+            i += 1
+            n = f"{name}_{i}"
+        used.add(n)
+        inputs.append({"name": n, "binding": binding, "value": value, "field": field})
+
+    for p in items("params"):
+        if name := named(p):
+            offer(name, {"kind": "param", "id": name}, "param")
+    for kind in ("pool", "block"):
+        for item in items(f"{kind}s"):
+            type_ = "ResourcePool" if kind == "pool" else item.get("type")
+            fields = modelfile.CATALOG.get(type_) if isinstance(type_, str) else None
+            if not (id := named(item, "id")) or fields is None:
+                continue
+            for key in fields:
+                for path in _leaves(item.get(key), [key]) if key in item else ():
+                    offer("_".join(map(str, [id, *path])), {"kind": kind, "id": id, "path": path}, fields[key].kind)
+            if kind == "pool":
+                metrics["pool"][id] = list(FAMILIES["pool"])
+            else:
+                metrics["block"][id] = [m for m in FAMILIES["block"] if type_ in ONLY_AT.get(m, (type_,))]
+    if isinstance(doc.get("space"), dict):
+        for key in _SPACE:
+            offer(f"space_{key}", {"kind": "space", "path": [key]}, "space")
+    for v in items("vars"):
+        if (name := named(v)) and v.get("traced", True):
+            metrics["var"][name] = list(FAMILIES["var"])
+    agents = {named(a): a for a in items("agents") if named(a)}
+    for p in items("populations"):
+        if not (name := named(p)):
+            continue
+        charts = agents.get(p.get("agent"), {}) if isinstance(p.get("agent"), str) else {}
+        charts = charts.get("statecharts") if isinstance(charts.get("statecharts"), list) else []
+        more = []
+        for chart in (c for c in charts if isinstance(c, dict) and named(c)):
+            states = [s for s in chart.get("states", []) if isinstance(s, dict)] if isinstance(chart.get("states"), list) else []
+            parents = {s.get("parent") for s in states if isinstance(s.get("parent"), str)}
+            for s in states:
+                if (state := named(s)) and state not in parents and s.get("kind", "state") != "branch":
+                    more += [f"{chart['name']}.{state}.mean", f"{chart['name']}.{state}.final"]
+        metrics["population"][name] = [*FAMILIES["population"], *more]
+    return {"inputs": inputs, "metrics": metrics}
+
+
+def swings(data) -> dict | None:
+    """For a sensitivity result (`results.json`'s data): per metric, the baseline mean and per axis
+    the lowest and highest mean over its points and the baseline, widest swing first. None for
+    another mode."""
+    if data.get("mode") != "sensitivity":
+        return None
+    out = {}
+    for name in data["metrics"]:
+        base = data["cases"][0]["summary"][name]["mean"]
+        axes = {}
+        for r in data["summary"]:
+            if r["metric"] == name:
+                axes.setdefault(r["axis"], []).append({"value": r["value"], "mean": r["mean"]})
+        rows = []
+        for axis, points in axes.items():
+            means = [p["mean"] for p in points if p["mean"] is not None] + ([base] if base is not None else [])
+            low, high = (min(means), max(means)) if means else (None, None)
+            rows.append({"axis": axis, "low": low, "high": high, "swing": None if low is None else high - low,
+                         "points": points})
+        rows.sort(key=lambda r: (r["swing"] is None, -(r["swing"] or 0), r["axis"]))
+        out[name] = {"base": base, "axes": rows}
+    return out
+
+
+_RECIPE_ROWS = ("inputs", "metrics", "baseline")
+
+
+def dumps_recipe(spec: dict) -> str:
+    """A recipe file's text, laid out as the shipped ones: a key per line, and an input, a metric,
+    or a baseline value per line."""
+    def one(v):
+        return json.dumps(v, ensure_ascii=False, allow_nan=False)
+
+    parts = []
+    for key, value in spec.items():
+        if key in _RECIPE_ROWS and isinstance(value, dict) and value:
+            text = "{\n" + ",\n".join(f"    {one(k)}: {one(v)}" for k, v in value.items()) + "\n  }"
+        else:
+            text = one(value)
+        parts.append(f"  {one(key)}: {text}")
+    return "{\n" + ",\n".join(parts) + "\n}\n" if parts else "{}\n"
+
+
+def same_json(a, b) -> bool:
+    """Equal as JSON a page sends it back: 1 and 1.0 are one number, but true is not 1, and an
+    object's keys must come in the same order (a metric's order is its column's)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return list(a) == list(b) and all(same_json(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(map(same_json, a, b))
+    if _scalar(a) or _scalar(b):
+        return _scalar(a) and _scalar(b) and _same(a, b)
+    return type(a) is type(b) and a == b

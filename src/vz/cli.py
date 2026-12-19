@@ -404,7 +404,8 @@ def cmd_edit(args, console):
     try:
         uvicorn.run(app, host=args.host, port=args.port)
     finally:
-        app.state.runs.close()  # a run still going must not outlive the editor
+        app.state.runs.close()  # a run or an experiment still going must not outlive the editor
+        app.state.experiments.close()
 
 
 def main(argv=None):
