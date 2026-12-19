@@ -33,6 +33,13 @@ export function extent(space: SpaceDoc): [number, number, number, number] {
 
 const walkingAt = (w: Walk | undefined, t: number) => !!w && w[6] === null && t < w[0] + w[1]
 
+// The fill of a figure's statechart state, when its type has state fills (the header's
+// statechart_fills: its first chart with one); null otherwise, and the figure keeps its colour.
+export function stateFill(graph: any, type: string | null, attrs: Record<string, any>): string | null {
+  const own = type === null ? undefined : graph.statechart_fills?.[type]
+  return own?.fills[attrs[own.chart]] ?? null
+}
+
 export function scene(meta: { graph: any }, state: State, t: number): Scene {
   const space: SpaceDoc = meta.graph.space
   const f = state.floor

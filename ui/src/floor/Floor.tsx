@@ -8,7 +8,7 @@ import { compile } from './expr'
 import { usePictures } from './pictures'
 import { runView } from './run'
 import { drawFloor, FAINT, INK, ROOM, SOFT, TRACK, type View } from './draw'
-import { extent, scene, stepOf, type Figure, type Scene } from './scene'
+import { extent, scene, stateFill, stepOf, type Figure, type Scene } from './scene'
 import { byZ, drawLook, drawShape, value, type Env, type Hit, type Mark, type Shape } from './shapes'
 
 // What a drawing's on_click can do: move the replay, open things. It cannot change the run.
@@ -190,12 +190,15 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
 
     // Figures: head and shoulders seen from above, turned to the heading; a dot when too small.
     const r = step * v.k * 0.42
+    const fills: Record<string, number> = {} // figures drawn in a state's fill, by fill: for the browser test
     for (const f of sc.figures) {
       const [x, y] = S([f.x, f.y])
       const look = f.type === null ? undefined : looks.entities?.[f.type]
-      ctx.fillStyle = hue(valueOf(f))
+      const own = stateFill(graph, f.type, f.attrs)
+      if (own) fills[own] = (fills[own] ?? 0) + 1
+      ctx.fillStyle = own ?? hue(valueOf(f))
       if (look) {
-        drawLook(ctx, look, x, y, f.heading, { s: run.s, e: run.entity(f.eid) }, env)
+        drawLook(ctx, look, x, y, f.heading, { s: run.s, e: run.entity(f.eid) }, own ? { ...env, fill: own } : env)
       } else if (r < 2.5) {
         ctx.beginPath()
         ctx.arc(x, y, 2.5, 0, 2 * Math.PI)
@@ -233,6 +236,7 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
     drawn.current = env
     c.dataset.figures = String(sc.figures.length)
     c.dataset.walking = String(sc.figures.filter((f) => f.walking).length) // for the browser test
+    c.dataset.fills = JSON.stringify(fills)
     c.dataset.shapes = String(env.count)
     c.dataset.first = sc.figures.length ? JSON.stringify(S([sc.figures[0].x, sc.figures[0].y])) : '' // where the first figure is on screen, for the browser test
     c.dataset.errors = String(env.marks.length)
@@ -357,7 +361,9 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
       </div>
       <div className="floor-legend">
         {/* the built-in colours only: a type or pool with a look of its own is not in the legend */}
-        {legend.filter((v) => by !== 'type' || !graph.space.looks?.entities?.[v]).map((v) => <span key={v}><i style={{ background: hue(v) }} />{v}</span>)}
+        {/* a type drawn in its states' fills shows those instead */}
+        {legend.filter((v) => by !== 'type' || (!graph.space.looks?.entities?.[v] && !graph.statechart_fills?.[v])).map((v) => <span key={v}><i style={{ background: hue(v) }} />{v}</span>)}
+        {Object.values(graph.statechart_fills ?? {}).flatMap((o: any) => Object.entries(o.fills as Record<string, string>)).map(([st, c]) => <span key={`state:${st}`}><i style={{ background: c }} />{st}</span>)}
         {poolIds.map((id, i) => !graph.space.looks?.pools?.[id] && <span key={id}><i className="sq" style={{ background: POOLS[i % POOLS.length] }} />{id.replace(/_/g, ' ')}</span>)}
       </div>
       {(space as any).image?.file && !background && pictures.missing && <div className="floor-note">The background picture is not to hand: drawn without it.</div>}
