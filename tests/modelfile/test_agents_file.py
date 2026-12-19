@@ -144,3 +144,13 @@ def test_describe_lists_the_elements():
     elements = describe()["elements"]
     assert set(elements) == {"param", "var", "function", "event", "population", "agent"}
     assert {"name": "trigger", "kind": "choice", "options": ["once", "cyclic", "rate", "manual"]} in elements["event"]
+
+
+@pytest.mark.parametrize("change, want", [
+    (lambda d: d["events"][0].update(trigger=["rate"]), "events.arrive.trigger"),
+    (lambda d: d["events"][0].update(trigger={"x": 1}), "events.arrive.trigger"),
+    (lambda d: d["populations"][0].update(agent=["Person"]), "populations.people.agent"),
+    (lambda d: d["populations"][0].update(agent={"name": "Person"}), "populations.people.agent"),
+])
+def test_a_list_or_object_where_a_name_goes_is_a_problem_not_a_crash(change, want):
+    assert want in where(change)

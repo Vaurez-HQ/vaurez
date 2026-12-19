@@ -640,7 +640,7 @@ def _element_problems(where, item, kind, add, agents=None, main=False):
         add(f"{where}.initial", "must be a number (a var that is not traced may hold any value)")
     if kind == "event":
         trigger = item.get("trigger", "manual")
-        if trigger in TRIGGER_KEYS:
+        if isinstance(trigger, str) and trigger in TRIGGER_KEYS:  # a list or object is reported by the choice check
             for key in ("at", "first", "every", "rate"):
                 if key in item and key not in TRIGGER_KEYS[trigger]:
                     add(f"{where}.{key}", f"a {trigger} event takes {', '.join(TRIGGER_KEYS[trigger]) or 'no time'}")
@@ -654,13 +654,16 @@ def _element_problems(where, item, kind, add, agents=None, main=False):
         if _int(size) and size < 0:
             add(f"{where}.size", "must be an int >= 0")
         agent = item.get("agent")
-        if agents is not None and agent not in agents:
+        if not isinstance(agent, str):
+            add(f"{where}.agent", f"must be the name of an agent type, got {json.dumps(agent)[:60]}")
+            agent = None  # nothing below may look it up
+        elif agents is not None and agent not in agents:
             add(f"{where}.agent", f"{agent!r} is an entity type; a population holds an agent type" if agent in agents.get(
                 None, ()) else f"no agent type {agent!r}")
         init = item.get("init", {})
         if not isinstance(init, dict):
             add(f"{where}.init", "must be an object of param or var name: value")
-        elif agent in (agents or {}):
+        elif agent is not None and agent in (agents or {}):
             for k, v in init.items():
                 if k != "at" and k not in agents[agent]:
                     add(f"{where}.init.{k}", f"{agent} has no param or var {k!r}")
