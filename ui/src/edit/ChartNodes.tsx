@@ -118,17 +118,23 @@ export function TransitionEdge({ id, source, target, data, selected, markerEnd, 
   const mx = (ca.x + cb.x) / 2, my = (ca.y + cb.y) / 2
   const len = Math.hypot(cb.x - ca.x, cb.y - ca.y) || 1
   const ctl = { x: mx - ((cb.y - ca.y) / len) * d.offset, y: my + ((cb.x - ca.x) / len) * d.offset }
-  const s = rim(ca, ctl), t = rim(cb, ctl)
+  // a composite's initial starts by its name, at its top left, not from its middle
+  const s = d.kind === 'initial' ? { x: ca.x - ca.w / 2 + 14, y: ca.y - ca.h / 2 + 26 } : rim(ca, ctl), t = rim(cb, ctl)
   const path = `M ${s.x} ${s.y} Q ${ctl.x} ${ctl.y} ${t.x} ${t.y}`
   const q = (u: number) => ({ x: (1 - u) ** 2 * s.x + 2 * (1 - u) * u * ctl.x + u ** 2 * t.x, y: (1 - u) ** 2 * s.y + 2 * (1 - u) * u * ctl.y + u ** 2 * t.y })
   const icon = q(Math.min(0.5, 18 / len)), mid = q(0.5)
+  // a label sits on the outer side of its curve, so parallel transitions' names do not cover each other
+  const [bx, by] = [ctl.x - mx, ctl.y - my] // where the curve bulges
+  const side = !d.offset ? 'translate(-50%, -50%)'
+    : Math.abs(bx) >= Math.abs(by) ? (bx < 0 ? 'translate(-100%, -50%) translate(-6px, 0)' : 'translate(6px, -50%)')
+      : (by < 0 ? 'translate(-50%, -100%) translate(0, -4px)' : 'translate(-50%, 4px)')
   return (
     <>
       <BaseEdge id={id} path={path} markerEnd={markerEnd} style={{ ...style, ...(d.kind === 'initial' ? { strokeDasharray: '4 3' } : {}), ...(selected ? { strokeWidth: 2.5 } : {}) }} interactionWidth={14} />
       {d.kind === 'transition' && (
         <EdgeLabelRenderer>
           <div className="sc-edge-icon" style={{ transform: `translate(-50%, -50%) translate(${icon.x}px, ${icon.y}px)` }}><TriggerIcon trigger={d.trigger} /></div>
-          {d.label && <div className={`sc-edge-label${selected ? ' on' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${mid.x}px, ${mid.y}px)` }}>{d.label}</div>}
+          {d.label && <div className={`sc-edge-label${selected ? ' on' : ''}`} style={{ transform: `translate(${mid.x}px, ${mid.y}px) ${side}` }}>{d.label}</div>}
         </EdgeLabelRenderer>
       )}
     </>

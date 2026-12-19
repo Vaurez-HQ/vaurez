@@ -413,3 +413,5 @@ button.link { border: 0; background: none; box-shadow: none; padding: 0; height:
 .sc-edge-label.on { color: var(--accent); }
 .sc-resize { border-color: var(--accent) !important; }
 .sc-resize-handle { width: 7px !important; height: 7px !important; background: var(--accent) !important; border: none !important; }
+.problem-line.warning { color: var(--ink-2); }
+.problem-line .tag { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px; background: #f3ead2; color: #7a5b12; font-size: 11px; }

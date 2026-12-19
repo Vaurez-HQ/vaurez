@@ -8,7 +8,7 @@ import { Canvas, FLOOR } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
-import { addChart, addState, addTransition, chartKey, charts, moveStates, parseChartKey, removeChart, removeStates, removeTransitions, setState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
+import { addChart, addState, addTransition, box as stateBox, chartKey, charts, moveStates, states, parseChartKey, removeChart, removeStates, removeTransitions, setState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
 import { MAIN_ROW, SPACE_ROW, Tree } from './Tree'
 import { FloorEdit, type Tool } from './FloorEdit'
 import { FloorPanel } from './FloorPanel'
@@ -371,7 +371,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (el) setOwner('agent' in el ? el.agent : el.owner)
     setSelected(k)
   }
-  const problemCount = check.problems.length
+  const problemCount = check.problems.filter((p) => !p.warning).length // warnings are listed, but do not stop a run
 
   const go = () => {
     // Running a model runs its Python. Asked once per file in this tab.
@@ -450,6 +450,11 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (floor) setFloor(false) // the canvas must be there to put it on
     const box = canvas.current!.getBoundingClientRect()
     const at = flow.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    const chart = type in SC_KIND ? charts(doc, owner).find((c) => c.name === pickedChart()) : undefined
+    if (chart && states(chart).length) { // a click puts a state clear of the others, under the lowest: only a drop puts one inside another
+      const bs = states(chart).map(stateBox)
+      return add(type, Math.min(...bs.map((b) => b.x)), Math.max(...bs.map((b) => b.y + b.h)) + 80)
+    }
     if (type in ELEMENT_OF) { // elements go in rows of six round the middle of the view, so clicks do not stack
       const n = (owner === null ? MAIN_LISTS : AGENT_LISTS).reduce((sum, l) => sum + list(doc, owner, l).length, 0)
       return add(type, at.x - 500 + (n % 6) * 170, at.y - 120 + Math.floor(n / 6) * 56)
@@ -718,8 +723,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             </div>
             <div className="dock-body" role="tabpanel" aria-label={bottom === 'problems' ? 'Problems' : 'Console'}>
               {bottom === 'problems'
-                ? (problemCount
-                  ? check.problems.map((p, i) => <div key={i} className="problem-line" onClick={() => goTo(p.where)}><b>{p.where}</b> {p.message}</div>)
+                ? (check.problems.length
+                  ? check.problems.map((p, i) => <div key={i} className={`problem-line${p.warning ? ' warning' : ''}`} onClick={() => goTo(p.where)}>{p.warning && <span className="tag">warning</span>}<b>{p.where}</b> {p.message}</div>)
                   : <div className="muted">Nothing to fix.</div>)
                 : <Console run={run} onShow={(node) => { setSelected(node) }} />}
             </div>

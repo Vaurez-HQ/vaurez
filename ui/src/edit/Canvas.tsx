@@ -25,7 +25,7 @@ function bad(doc: Doc, check: Check) {
   const nodes = new Set<string>()
   const edges = new Set<number>()
   const keys = new Set<string>() // transitions with a problem
-  for (const p of check.problems) {
+  for (const p of check.problems.filter((x) => !x.warning)) { // a warning marks nothing red
     const t = target(doc, p.where)
     const el = parseKey(p.where)
     if (el && 'list' in el) nodes.add(el.owner === null ? `${el.list}.${el.name}` : `agents.${el.owner}.${el.list}.${el.name}`)
@@ -134,8 +134,9 @@ export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, 
   // The editor holds which nodes are picked: the canvas reports its selection there, and a pick
   // made outside the canvas (a new block, a paste, a click in the problems list) is applied here.
   useEffect(() => {
-    setNodes((ns) => ns.map((n) => (!!n.selected === picked.includes(n.id) ? n : { ...n, selected: picked.includes(n.id) })))
-    setEdges((es) => es.map((e) => (e.type !== 'transition' || !!e.selected === picked.includes(e.id) ? e : { ...e, selected: picked.includes(e.id) })))
+    // the same arrays when nothing changes: a new one each time makes React Flow report the selection again
+    setNodes((ns) => (ns.some((n) => !!n.selected !== picked.includes(n.id)) ? ns.map((n) => (!!n.selected === picked.includes(n.id) ? n : { ...n, selected: picked.includes(n.id) })) : ns))
+    setEdges((es) => (es.some((e) => e.type === 'transition' && !!e.selected !== picked.includes(e.id)) ? es.map((e) => (e.type !== 'transition' || !!e.selected === picked.includes(e.id) ? e : { ...e, selected: picked.includes(e.id) })) : es))
   }, [picked, setNodes, setEdges])
 
   // Fit the model into view once, when its nodes have been measured. An empty model has nothing
@@ -152,9 +153,18 @@ export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, 
     void flow.fitView({ nodes: mine.length ? mine : undefined, maxZoom: 1, minZoom: FIRST_MIN, padding: '8%' })
   }, [measured, flow])
 
-  // stable, or React Flow reports the selection again on every render
-  const selectionChanged = useCallback(({ nodes: ns, edges: es }: { nodes: Node[]; edges: Edge[] }) =>
-    onPick([...ns.map((n) => n.id), ...es.filter((e) => e.type === 'transition').map((e) => e.id)]), [onPick])
+  // A pick that is on no node or edge (an internal transition: a loop drawn in its state) is not
+  // undone by the canvas reporting that nothing of its own is selected.
+  const pickedNow = useRef(picked)
+  pickedNow.current = picked
+  const shown = useRef(new Set<string>())
+  shown.current = new Set([...nodes.map((n) => n.id), ...edges.map((e) => e.id)])
+  // stable (no flow or state in its deps), or React Flow reports the selection again on every render
+  const selectionChanged = useCallback(({ nodes: ns, edges: es }: { nodes: Node[]; edges: Edge[] }) => {
+    const ids = [...ns.map((n) => n.id), ...es.filter((e) => e.type === 'transition').map((e) => e.id)]
+    if (!ids.length && pickedNow.current.length && pickedNow.current.every((k) => !shown.current.has(k))) return
+    onPick(ids)
+  }, [onPick])
 
   const drop = (e: DragEvent) => {
     const type = e.dataTransfer.getData(DRAG_TYPE)
