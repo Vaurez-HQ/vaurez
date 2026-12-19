@@ -7,7 +7,7 @@ import type { Doc, Item } from './doc'
 export type Shape = Record<string, any>
 // One thing picked on the floor.
 export type Sel = { place: string } | { path: string } | { wall: number } | { shape: number } | { spot: [string, number] }
-type Space = SpaceDoc & { shapes?: Shape[]; looks?: Record<string, Record<string, Shape>> }
+type Space = SpaceDoc & { shapes?: Shape[]; looks?: Record<string, Record<string, Shape>>; origin?: number[]; scale?: number }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 const pt = ([x, y]: Pt): Pt => [r2(x), r2(y)]

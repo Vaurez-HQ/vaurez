@@ -312,7 +312,7 @@ test('the floor draws the model\'s shapes and looks, and a click on a patient op
 test('draw a floor from nothing, put a block on a place, run, and see it on the floor', async ({ page }) => {
   const file = mm1('drawn.vz.json')
   await open(page, file, 4)
-  await page.getByRole('button', { name: 'Floor', exact: true }).click()
+  await page.getByRole('button', { name: 'Point', exact: true }).click() // the floor editor opens from the palette's Space and Presentation chips (stage 3: no Logic | Floor switch)
   await page.getByRole('button', { name: 'Start a floor' }).click()
   const floor = page.locator('.floor canvas')
   const box = (await floor.boundingBox())!
@@ -360,7 +360,7 @@ test('draw a floor from nothing, put a block on a place, run, and see it on the 
 test('draw a shape, switch a property to JavaScript, and give an entity type a look', async ({ page }) => {
   const file = mm1('shapes.vz.json')
   await open(page, file, 4)
-  await page.getByRole('button', { name: 'Floor', exact: true }).click()
+  await page.getByRole('button', { name: 'Rect', exact: true }).click() // the floor editor opens from the palette's Space and Presentation chips (stage 3: no Logic | Floor switch)
   await page.getByRole('button', { name: 'Start a floor' }).click()
   const floor = page.locator('.floor canvas')
   const box = (await floor.boundingBox())!
@@ -393,7 +393,7 @@ test('draw a shape, switch a property to JavaScript, and give an entity type a l
 test('a background picture is copied beside the model, kept in the file, and shown in the replay', async ({ page }) => {
   const file = mm1('pictured.vz.json')
   await open(page, file, 4)
-  await page.getByRole('button', { name: 'Floor', exact: true }).click()
+  await page.getByRole('button', { name: 'Image', exact: true }).click() // the floor editor opens from the palette's Space and Presentation chips (stage 3: no Logic | Floor switch)
   await page.getByRole('button', { name: 'Start a floor' }).click()
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP8z8DwnwEImBgAAw4CAZ0i8PAAAAAASUVORK5CYII=', 'base64')
   await page.getByLabel('background picture').setInputFiles({ name: 'my plan (1).png', mimeType: 'image/png', buffer: png })

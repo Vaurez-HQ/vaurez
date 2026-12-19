@@ -9,8 +9,8 @@ export type Set = (value: any) => void
 // A text box that writes when it loses focus (or on Enter, on one line), so one edit is one undo step.
 // `parse` turns the text into the value to write; throwing keeps the text and shows the reason.
 // With `lines`, a text area that grows with its text and indents with Tab.
-export function Text({ value, onCommit, parse = (s) => s, lines = 1, placeholder, mono, number }: {
-  value: string; onCommit: (v: any) => void; parse?: (text: string) => any; lines?: number; placeholder?: string; mono?: boolean; number?: boolean
+export function Text({ value, onCommit, parse = (s) => s, lines = 1, placeholder, mono, number, label }: {
+  value: string; onCommit: (v: any) => void; parse?: (text: string) => any; lines?: number; placeholder?: string; mono?: boolean; number?: boolean; label?: string
 }) {
   const [text, setText] = useState(value)
   const [error, setError] = useState<string | null>(null)
@@ -33,7 +33,7 @@ export function Text({ value, onCommit, parse = (s) => s, lines = 1, placeholder
     setText(text.slice(0, from) + '    ' + text.slice(to))
     requestAnimationFrame(() => area.current?.setSelectionRange(from + 4, from + 4)) // after React has written the text
   }
-  const shared = { value: text, placeholder, className: mono ? 'mono' : undefined, onBlur: commit, spellCheck: false }
+  const shared = { value: text, placeholder, className: mono ? 'mono' : undefined, onBlur: commit, spellCheck: false, 'aria-label': label }
   return (
     <>
       {lines > 1

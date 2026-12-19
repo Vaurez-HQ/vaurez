@@ -1,0 +1,78 @@
+// The Model tree: Main first, then each agent type; inside, one group per kind of element, shown
+// only when it has members. A row's key is the selection key the canvas and the panel use.
+import { useState } from 'react'
+import { Icon, TypeIcon } from '../look'
+import { blocks, pools, type Doc } from './doc'
+import { agentTypes, AGENT_LISTS, elementKey, list, MAIN_LISTS, type List, type Owner } from './elements'
+import { spaceOf } from './space'
+
+// The tree's own rows: a # keeps them apart from block ids, which are Python identifiers.
+export const SPACE_ROW = '#space', MAIN_ROW = '#main'
+
+export const LIST_TITLE: Record<List, string> = { params: 'Parameters', vars: 'Variables', functions: 'Functions', events: 'Events', populations: 'Populations' }
+export const LIST_TYPE: Record<List, string> = { params: 'Parameter', vars: 'Variable', functions: 'Function', events: 'Event', populations: 'Population' }
+
+export interface Row { key: string; label: string; type: string }
+export interface Group { title: string; rows: Row[] }
+export interface Branch { owner: Owner; title: string; key: string; groups: Group[] }
+
+// The tree as data, so it can be tested without a screen.
+export function tree(doc: Doc): Branch[] {
+  const els = (owner: Owner, lists: List[]): Group[] => lists.map((l) => ({
+    title: LIST_TITLE[l], rows: list(doc, owner, l).map((e) => ({ key: elementKey(owner, l, e.name), label: e.name, type: LIST_TYPE[l] })),
+  }))
+  const sp = spaceOf(doc)
+  const main: Group[] = [
+    { title: 'Blocks', rows: blocks(doc).map((b) => ({ key: b.id, label: b.id, type: b.type ?? '?' })) },
+    { title: 'Pools', rows: pools(doc).map((p) => ({ key: p.id, label: p.id, type: 'Pool' })) },
+    ...els(null, MAIN_LISTS),
+    { title: 'Space', rows: sp ? [{ key: SPACE_ROW, label: `floor: ${sp.places.length} places, ${(sp.paths ?? []).length} paths`, type: 'Floor' }] : [] },
+  ]
+  return [
+    { owner: null, title: 'Main', key: MAIN_ROW, groups: main.filter((g) => g.rows.length) },
+    ...agentTypes(doc).map((a) => ({ owner: a.name, title: a.name, key: `agents.${a.name}`, groups: els(a.name, AGENT_LISTS).filter((g) => g.rows.length) })),
+  ]
+}
+
+interface Props {
+  doc: Doc
+  selected: string | null
+  onSelect: (key: string, owner: Owner) => void
+  onMenu: (at: { x: number; y: number; key: string; owner: Owner }) => void
+}
+
+export function Tree({ doc, selected, onSelect, onMenu }: Props) {
+  const [shut, setShut] = useState<string[]>([])
+  const toggle = (k: string) => setShut((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]))
+  const row = (r: Row, owner: Owner, depth: number) => (
+    <div key={r.key} role="treeitem" aria-selected={selected === r.key} className={`tree-row${selected === r.key ? ' on' : ''}`} style={{ paddingLeft: 8 + depth * 14 }}
+      onClick={() => onSelect(r.key, owner)} onContextMenu={(e) => { e.preventDefault(); onSelect(r.key, owner); onMenu({ x: e.clientX, y: e.clientY, key: r.key, owner }) }}>
+      <TypeIcon type={r.type} /><span>{r.label}</span>
+    </div>
+  )
+  return (
+    <div className="tree" role="tree" aria-label="Model">
+      {tree(doc).map((b) => (
+        <div key={b.key}>
+          <div role="treeitem" aria-selected={selected === b.key} aria-expanded={!shut.includes(b.key)} className={`tree-row branch${selected === b.key ? ' on' : ''}`}
+            onClick={() => onSelect(b.key, b.owner)}
+            onContextMenu={(e) => { if (b.owner === null) return; e.preventDefault(); onSelect(b.key, b.owner); onMenu({ x: e.clientX, y: e.clientY, key: b.key, owner: b.owner }) }}>
+            <button className="ghost fold" aria-label={`fold ${b.title}`} onClick={(e) => { e.stopPropagation(); toggle(b.key) }}><Icon name={shut.includes(b.key) ? 'right' : 'down'} /></button>
+            <TypeIcon type={b.owner === null ? 'Floor' : 'Agent type'} /><b>{b.title}</b>
+          </div>
+          {!shut.includes(b.key) && b.groups.map((g) => {
+            const gk = `${b.key}/${g.title}`
+            return (
+              <div key={gk}>
+                <div className="tree-row group-row" style={{ paddingLeft: 22 }} onClick={() => toggle(gk)}>
+                  <Icon name={shut.includes(gk) ? 'right' : 'down'} /><span>{g.title}</span><span className="count">{g.rows.length}</span>
+                </div>
+                {!shut.includes(gk) && g.rows.map((r) => row(r, b.owner, 2))}
+              </div>
+            )
+          })}
+        </div>
+      ))}
+    </div>
+  )
+}

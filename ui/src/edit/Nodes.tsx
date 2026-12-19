@@ -1,6 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
 import { TypeIcon } from '../look'
+import { drawFloor } from '../floor/draw'
+import type { SpaceDoc } from '../floor/geometry'
+import { stepOf } from '../floor/scene'
 
 export const NODE_W = 160
 const HEAD = 50 // the part with the glyph and the name, on a block that lists its ports underneath
@@ -66,6 +69,53 @@ export function PoolNode({ id, data, selected }: NodeProps) {
         </div>
       </div>
       {d.bad && <Flag />}
+    </div>
+  )
+}
+
+// An element of Main or of an agent type (agent layer, stage 3): its kind, its name, and a few
+// words of what it holds. No ports: elements are reached by name, not by connections.
+export interface ElementData { kind: string; summary: string; bad: boolean; label: string; [k: string]: unknown }
+export const ELEMENT_W = 150
+
+export function ElementNode({ data, selected }: NodeProps) {
+  const d = data as ElementData
+  return (
+    <div className={`node element${selected ? ' selected' : ''}${d.bad ? ' bad' : ''}`} style={{ width: ELEMENT_W }} title={`${d.kind} ${d.label}: ${d.summary}`}>
+      <div className="node-head">
+        <TypeIcon type={d.kind} />
+        <div className="node-text">
+          <div className="node-id">{d.label}</div>
+          <div className="node-type">{d.summary || d.kind}</div>
+        </div>
+      </div>
+      {d.bad && <Flag />}
+    </div>
+  )
+}
+
+// The floor on Main's canvas, drawn to scale by the replay's own drawing. Double click to edit it.
+export interface FloorData { space: SpaceDoc; k: number; x0: number; y0: number; w: number; h: number; [k: string]: unknown }
+export const FLOOR_PAD = 12, FLOOR_HEAD = 24
+
+export function FloorNode({ data, selected }: NodeProps) {
+  const d = data as FloorData
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const c = ref.current
+    const ctx = c?.getContext('2d')
+    if (!c || !ctx) return // a test's DOM has no canvas drawing
+    const r = window.devicePixelRatio || 1
+    c.width = Math.ceil(d.w * r)
+    c.height = Math.ceil(d.h * r)
+    ctx.setTransform(r, 0, 0, r, 0, 0)
+    ctx.clearRect(0, 0, d.w, d.h)
+    drawFloor(ctx, d.space, { k: d.k, ox: FLOOR_PAD - d.x0 * d.k, oy: FLOOR_PAD - d.y0 * d.k }, stepOf(d.space))
+  }, [d])
+  return (
+    <div className={`node floor-node${selected ? ' selected' : ''}`} title="The floor. Drag to move it; double click to edit it.">
+      <div className="floor-head"><TypeIcon type="Floor" /><span>Floor</span><span className="muted small">double click to edit</span></div>
+      <canvas ref={ref} style={{ width: d.w, height: d.h, display: 'block' }} />
     </div>
   )
 }

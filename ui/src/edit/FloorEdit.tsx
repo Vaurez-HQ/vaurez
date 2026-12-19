@@ -149,12 +149,14 @@ function walkOf(doc: Doc, id: string): { from?: string; to?: string } | null {
 }
 
 // `moves`: the blocks picked in the flowchart; a Move among them shows where it walks.
-export function FloorEdit({ doc, file, sel, moves = [], onSel, onChange, onNotice }: { doc: Doc; file: string; sel: Sel[]; moves?: string[]; onSel: (sel: Sel[]) => void; onChange: (doc: Doc) => void; onNotice?: (text: string) => void }) {
+// `start`: the tool it opens with (a Space or Presentation chip of the palette picks one).
+export function FloorEdit({ doc, file, sel, moves = [], start = 'select', onSel, onChange, onNotice }: { doc: Doc; file: string; sel: Sel[]; moves?: string[]; start?: Tool; onSel: (sel: Sel[]) => void; onChange: (doc: Doc) => void; onNotice?: (text: string) => void }) {
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const view = useRef<View | null>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
-  const [tool, setTool] = useState<Tool>('select')
+  const [tool, setTool] = useState<Tool>(start)
+  useEffect(() => setTool(start), [start])
   const [draft, setDraft] = useState<{ pts: Pt[]; from?: string } | null>(null) // a line, wall, or path being drawn
   const [live, setLive] = useState<Doc | null>(null) // the document as a drag in progress would leave it
   const [cursor, setCursor] = useState<Pt | null>(null)

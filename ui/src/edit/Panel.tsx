@@ -1,21 +1,71 @@
-import { useEffect, useState } from 'react'
-import { Icon, TypeIcon } from '../look'
+// Properties: what is picked, in sections that fold and remember it. The header reads `name - Kind`.
+// Nothing picked: the agent type's own properties (for Main, the model's settings).
+import { useEffect, useState, type ReactNode } from 'react'
+import { TypeIcon } from '../look'
 import type { Catalog, Check } from './api'
-import { codeMentions, find, isPool, rename, setField, setTop, target, type Doc } from './doc'
+import { codeMentions, find, isCode, isPool, rename, setField, setTop, target, type Doc } from './doc'
+import { agentTypes, list, nameTaken, parseKey, renameAgentType, renameElement, setAgentType, setElement, setTrigger, TRIGGER_KEYS, typeTaken, type List, type Owner } from './elements'
 import { Field } from './Fields'
-import { asEntities, asVars, codeLines, codeText } from './values'
-import { asNumber, Entities, Json, Text, Vars } from './Widgets'
+import { LIST_TYPE } from './Tree'
+import { asEntities, codeLines, codeText } from './values'
+import { asNumber, Entities, Json, Text } from './Widgets'
 
 const ID = /^[A-Za-z_][A-Za-z0-9_]*$/
+const SECTIONS = 'vz-panel-sections' // which sections are folded, by title, in this browser
 
-interface Props { doc: Doc; check: Check; catalog: Catalog; selected: string | null; onChange: (doc: Doc) => void; onSelect: (id: string) => void }
+interface Props { doc: Doc; check: Check; catalog: Catalog & { elements?: Record<string, { name: string; kind: string; options: string[] }[]> }; selected: string | null; owner: Owner; onChange: (doc: Doc) => void; onSelect: (id: string | null) => void }
 
 export function Panel(props: Props) {
-  const item = props.selected === null ? undefined : find(props.doc, props.selected)
-  return <aside className="panel">{item ? <ItemPanel {...props} id={item.id} /> : <ModelPanel {...props} />}</aside>
+  const { doc, selected, owner } = props
+  const el = selected ? parseKey(selected) : null
+  let body: ReactNode = <ModelPanel {...props} />
+  if (selected && find(doc, selected)) body = <ItemPanel {...props} id={selected} />
+  else if (el && 'list' in el && list(doc, el.owner, el.list).some((e) => e.name === el.name)) body = <ElementPanel {...props} at={el} />
+  else if (el && 'agent' in el && agentTypes(doc).some((a) => a.name === el.agent)) body = <AgentPanel {...props} name={el.agent} />
+  else if (!selected && owner !== null && agentTypes(doc).some((a) => a.name === owner)) body = <AgentPanel {...props} name={owner} />
+  return <aside className="panel" aria-label="Properties">{body}</aside>
 }
 
-function ItemPanel({ doc, check, catalog, id, onChange, onSelect }: Props & { id: string }) {
+// A section that folds, and stays as the user left it (per title, across elements and reloads).
+function Section({ title, children, shut = false }: { title: string; children: ReactNode; shut?: boolean }) {
+  const read = (): Record<string, boolean> => { try { return JSON.parse(localStorage.getItem(SECTIONS) ?? '{}') } catch { return {} } }
+  const [open, setOpen] = useState(() => read()[title] ?? !shut)
+  return (
+    <details className="section" open={open} onToggle={(e) => {
+      const now = (e.currentTarget as HTMLDetailsElement).open
+      setOpen(now)
+      try { localStorage.setItem(SECTIONS, JSON.stringify({ ...read(), [title]: now })) } catch { /* storage off: it just does not remember */ }
+    }}>
+      <summary>{title}</summary>
+      {children}
+    </details>
+  )
+}
+
+function Head({ name, kind, icon, text }: { name: string; kind: string; icon: string; text?: string }) {
+  return (
+    <div className="panel-head">
+      <TypeIcon type={icon} />
+      <div>
+        <h3>{name} - {kind}</h3>
+        {text && <div className="muted small">{text}</div>}
+      </div>
+    </div>
+  )
+}
+
+function Row({ label, children, problems = [] }: { label: string; children: ReactNode; problems?: string[] }) {
+  return (
+    <div className="field">
+      <div className="field-name"><span>{label}</span></div>
+      {children}
+      {problems.map((m, i) => <div key={i} className="field-error">{m}</div>)}
+    </div>
+  )
+}
+
+function ItemPanel({ doc, check, catalog, selected, onChange, onSelect, id }: Props & { id: string }) {
+  void selected
   const item = find(doc, id)!
   const pool = isPool(doc, id)
   const type = pool ? 'ResourcePool' : item.type ?? ''
@@ -49,26 +99,144 @@ function ItemPanel({ doc, check, catalog, id, onChange, onSelect }: Props & { id
   const shared = fields.filter((f) => f.shared)
   return (
     <>
-      <div className="panel-head">
-        <TypeIcon type={pool ? 'Pool' : type} />
-        <div>
-          <h3>{pool ? 'Pool' : type || 'Block'}</h3>
-          {catalog.about[type]?.text && <div className="muted small">{catalog.about[type].text}</div>}
+      <Head name={id} kind={pool ? 'Pool' : type || 'Block'} icon={pool ? 'Pool' : type} text={catalog.about[type]?.text} />
+      <Section title="General">
+        <div className="field">
+          <div className="field-name"><span>id</span></div>
+          <Text mono value={id} onCommit={setId} label="id" />
+          {note && <div className="field-note">{note}</div>}
         </div>
+        {general.map((m, i) => <div key={i} className="field-error">{m}</div>)}
+        {fields.filter((f) => !f.shared).map(row)}
+      </Section>
+      {shared.length > 0 && <Section title="Advanced" shut={!shared.some((f) => f.name in item)}>{shared.map(row)}</Section>}
+    </>
+  )
+}
+
+// What a field of an element holds, as text, and back. A value is JSON (a bare word is a string);
+// code is {"code": ...}, shown with its Python box ticked.
+const show = (v: unknown): string => (v === undefined ? '' : isCode(v) ? v.code : typeof v === 'string' ? v : JSON.stringify(v))
+function fromText(text: string, code: boolean, number: boolean): unknown {
+  if (text.trim() === '') return undefined
+  if (code) return { code: text }
+  if (number) {
+    const n = asNumber(text)
+    if (n === undefined) throw new Error('a number, or tick Python')
+    return n
+  }
+  try { return JSON.parse(text) } catch { return text }
+}
+
+function ValueField({ label, value, set, number = false, problems }: { label: string; value: unknown; set: (v: unknown) => void; number?: boolean; problems: string[] }) {
+  const code = isCode(value)
+  return (
+    <Row label={label} problems={problems}>
+      <div className="value-row">
+        <Text mono value={show(value)} label={label} parse={(t) => fromText(t, code, number)} onCommit={set} placeholder={number ? 'a number' : 'a value: 1, "text", true, [1, 2]'} />
+        <label className="small"><input type="checkbox" checked={code} aria-label={`${label} is Python`} onChange={(e) => set(e.target.checked ? { code: show(value) || '0' } : fromText(show(value), false, number) ?? (number ? 0 : undefined))} /> Python</label>
       </div>
-      <div className="field">
-        <div className="field-name"><span>id</span></div>
-        <Text mono value={id} onCommit={setId} />
-        {note && <div className="field-note">{note}</div>}
-      </div>
-      {general.map((m, i) => <div key={i} className="field-error">{m}</div>)}
-      {fields.filter((f) => !f.shared).map(row)}
-      {shared.length > 0 && (
-        <details open={shared.some((f) => f.name in item)}>
-          <summary>Every block</summary>
-          {shared.map(row)}
-        </details>
-      )}
+    </Row>
+  )
+}
+
+// Python with `self`: a string, or lines when it has more than one, as model files write it.
+const bodyValue = (t: string): string | string[] | undefined => (t.trim() === '' ? undefined : t.includes('\n') ? t.split('\n') : t)
+const BODY_HINT: Record<string, string> = {
+  body: 'Python with self (and the arguments); return a value if it gives one',
+  action: 'Python with self: what happens when it fires',
+  on_startup: 'Python with self: after the agent is made',
+  on_arrival: 'Python with self: when a move_to ends',
+  on_destroy: 'Python with self: before the agent is removed',
+}
+
+function ElementPanel({ doc, check, catalog, onChange, onSelect, at }: Props & { at: { owner: Owner; list: List; name: string } }) {
+  const { owner, list: l, name } = at
+  const e = list(doc, owner, l).find((x) => x.name === name)!
+  const kind = { params: 'param', vars: 'var', functions: 'function', events: 'event', populations: 'population' }[l]
+  const fields = (catalog.elements?.[kind] ?? []).filter((f) => !['name', 'x', 'y'].includes(f.name))
+  const prefix = owner === null ? `${l}.${name}` : `agents.${owner}.${l}.${name}`
+  const problems = (key: string) => check.problems.filter((p) => p.where === `${prefix}.${key}`).map((p) => p.message)
+  const own = check.problems.filter((p) => p.where === prefix || p.where === `${prefix}.name`).map((p) => p.message)
+  const set = (key: string, v: unknown) => onChange(setElement(doc, owner, l, name, key, v))
+  const setName = (text: string) => {
+    const next = text.trim()
+    if (!ID.test(next)) throw new Error('letters, digits, and _ only, not starting with a digit')
+    if (next !== name && nameTaken(doc, owner, next)) throw new Error(`${next} is taken`)
+    onChange(renameElement(doc, owner, l, name, next))
+    onSelect(owner === null ? `${l}.${next}` : `agents.${owner}.${l}.${next}`)
+  }
+  const trigger = l === 'events' ? (typeof e.trigger === 'string' ? e.trigger : 'manual') : ''
+  const field = (f: { name: string; kind: string; options: string[] }) => {
+    const v = e[f.name]
+    if (f.kind === 'value') return <ValueField key={f.name} label={f.name} value={v} set={(x) => set(f.name, x)} problems={problems(f.name)} />
+    if (f.kind === 'delay' || f.kind === 'interval') {
+      if (!TRIGGER_KEYS[trigger]?.includes(f.name)) return null
+      return <ValueField key={f.name} label={f.name} value={v} number set={(x) => set(f.name, x)} problems={problems(f.name)} />
+    }
+    if (f.kind === 'body') return <Row key={f.name} label={f.name} problems={problems(f.name)}><Text mono lines={4} label={f.name} value={codeText(v) ?? ''} parse={bodyValue} onCommit={(x) => set(f.name, x)} placeholder={BODY_HINT[f.name]} /></Row>
+    if (f.kind === 'args') return <Row key={f.name} label="arguments" problems={problems(f.name)}><Text mono label="arguments" value={typeof v === 'string' ? v : ''} parse={(t) => t.trim() || undefined} onCommit={(x) => set(f.name, x)} placeholder="none; or a, b" /></Row>
+    if (f.kind === 'choice') {
+      return (
+        <Row key={f.name} label={f.name} problems={problems(f.name)}>
+          <select aria-label={f.name} value={trigger} onChange={(ev) => onChange(setTrigger(doc, owner, name, ev.target.value))}>{f.options.map((o) => <option key={o}>{o}</option>)}</select>
+        </Row>
+      )
+    }
+    if (f.kind === 'agent') {
+      return (
+        <Row key={f.name} label="agent type" problems={problems(f.name)}>
+          <select aria-label="agent type" value={typeof v === 'string' ? v : ''} onChange={(ev) => set(f.name, ev.target.value || undefined)}>
+            <option value="">(none)</option>
+            {agentTypes(doc).map((a) => <option key={a.name}>{a.name}</option>)}
+          </select>
+        </Row>
+      )
+    }
+    if (f.kind === 'int') return <Row key={f.name} label={f.name} problems={problems(f.name)}><Text number label={f.name} value={typeof v === 'number' ? String(v) : ''} parse={asNumber} onCommit={(x) => set(f.name, x)} placeholder="default: 0" /></Row>
+    if (f.kind === 'flag') return <Row key={f.name} label={f.name} problems={problems(f.name)}><label className="small"><input type="checkbox" aria-label={f.name} checked={v !== false} onChange={(ev) => set(f.name, ev.target.checked ? undefined : false)} /> each change is a trace row</label></Row>
+    if (f.kind === 'init') return <Row key={f.name} label="start values" problems={problems(f.name)}><Json value={v} set={(x) => set(f.name, x)} placeholder='{"speed": 1.3, "at": "door"}' /></Row>
+    return null
+  }
+  const by = (names: string[]) => fields.filter((f) => names.includes(f.name)).map(field)
+  return (
+    <>
+      <Head name={name} kind={LIST_TYPE[l]} icon={LIST_TYPE[l]} text={owner === null ? 'of Main' : `of agent type ${owner}`} />
+      <Section title="General">
+        <Row label="name" problems={own}><Text mono label="name" value={name} onCommit={setName} /></Row>
+        {by(['default', 'initial', 'args', 'agent', 'size'])}
+      </Section>
+      {l === 'events' && <Section title="Trigger">{by(['trigger', 'at', 'first', 'every', 'rate'])}</Section>}
+      {(l === 'events' || l === 'functions') && <Section title="Action">{by(['action', 'body'])}</Section>}
+      {(l === 'vars' || l === 'populations') && <Section title="Advanced" shut>{by(['traced', 'init'])}</Section>}
+    </>
+  )
+}
+
+function AgentPanel({ doc, check, onChange, onSelect, name }: Props & { name: string }) {
+  const a = agentTypes(doc).find((x) => x.name === name)!
+  const prefix = `agents.${name}`
+  const problems = (key: string) => check.problems.filter((p) => p.where === `${prefix}.${key}`).map((p) => p.message)
+  const setName = (text: string) => {
+    const next = text.trim()
+    if (!ID.test(next)) throw new Error('letters, digits, and _ only, not starting with a digit')
+    if (next !== name && typeTaken(doc, next)) throw new Error(`${next} is taken`)
+    onChange(renameAgentType(doc, name, next))
+    onSelect(`agents.${next}`)
+  }
+  return (
+    <>
+      <Head name={name} kind="Agent type" icon="Agent type" text="Its parameters, variables, functions, and events are on its canvas." />
+      <Section title="General">
+        <Row label="name" problems={check.problems.filter((p) => p.where === prefix).map((p) => p.message)}><Text mono label="name" value={name} onCommit={setName} /></Row>
+      </Section>
+      <Section title="Action">
+        {(['on_startup', 'on_arrival', 'on_destroy'] as const).map((key) => (
+          <Row key={key} label={key} problems={problems(key)}>
+            <Text mono lines={3} label={key} value={codeText(a[key]) ?? ''} parse={bodyValue} onCommit={(v) => onChange(setAgentType(doc, name, key, v))} placeholder={BODY_HINT[key]} />
+          </Row>
+        ))}
+      </Section>
     </>
   )
 }
@@ -83,56 +251,40 @@ function ModelPanel({ doc, check, onChange }: Props) {
     onChange(setTop(doc, 'run', Object.keys(next).length ? next : undefined))
   }
   const num = (v: unknown) => (typeof v === 'number' ? String(v) : '')
-  const [vars, entities, code] = [asVars(doc.vars), asEntities(doc.entities), codeText(doc.code)]
+  const [entities, code] = [asEntities(doc.entities), codeText(doc.code)]
   return (
     <>
-      <div className="panel-head">
-        <span className="tile f-other"><Icon name="model" /></span>
-        <div>
-          <h3>Model</h3>
-          <div className="muted small">Settings for the whole model. Pick a block to edit it.</div>
+      <Head name={typeof doc.name === 'string' && doc.name ? doc.name : 'Main'} kind="Main" icon="Floor" text="The model itself. Pick a block or an element to edit it." />
+      <Section title="General">
+        <Row label="name"><Text label="model name" value={typeof doc.name === 'string' ? doc.name : ''} parse={(s) => s.trim() || undefined} onCommit={(v) => onChange(setTop(doc, 'name', v))} />{problems('name')}</Row>
+        <Row label="seed"><Text number label="seed" value={num(doc.seed)} parse={asNumber} onCommit={(v) => onChange(setTop(doc, 'seed', v))} placeholder="default: 0" />{problems('seed')}</Row>
+      </Section>
+      <Section title="Run">
+        {([['until', 'default: 1000'], ['warmup', 'default: 0'], ['replications', 'default: 1']] as const).map(([key, hint]) => (
+          <Row key={key} label={key}><Text number label={key} value={num(run[key])} parse={asNumber} onCommit={(v) => setRun(key, v)} placeholder={hint} /></Row>
+        ))}
+        {problems('run')}
+      </Section>
+      <Section title="Entity types" shut={!doc.entities}>
+        <div className="field">
+          {entities ? <Entities value={entities} set={(v) => onChange(setTop(doc, 'entities', v))} /> : <Json value={doc.entities} set={(v) => onChange(setTop(doc, 'entities', v))} />}
+          {problems('entities')}
         </div>
-      </div>
-      <div className="field">
-        <div className="field-name"><span>name</span></div>
-        <Text value={typeof doc.name === 'string' ? doc.name : ''} parse={(s) => s.trim() || undefined} onCommit={(v) => onChange(setTop(doc, 'name', v))} />
-        {problems('name')}
-      </div>
-      <div className="field">
-        <div className="field-name"><span>seed</span></div>
-        <Text number value={num(doc.seed)} parse={asNumber} onCommit={(v) => onChange(setTop(doc, 'seed', v))} placeholder="default: 0" />
-        {problems('seed')}
-      </div>
-      <h4>Run</h4>
-      {([['until', 'default: 1000'], ['warmup', 'default: 0'], ['replications', 'default: 1']] as const).map(([key, hint]) => (
-        <div className="field" key={key}>
-          <div className="field-name"><span>{key}</span></div>
-          <Text number value={num(run[key])} parse={asNumber} onCommit={(v) => setRun(key, v)} placeholder={hint} />
+      </Section>
+      <Section title="Code">
+        <div className="field">
+          {code === null
+            ? <Json value={doc.code} set={(v) => onChange(setTop(doc, 'code', v))} />
+            : <Text mono lines={8} label="code" value={code} parse={codeLines} onCommit={(v) => onChange(setTop(doc, 'code', v))} placeholder="Python: constants, helper functions, Custom block generators" />}
+          {problems('code')}
         </div>
-      ))}
-      {problems('run')}
-      <h4>Variables</h4>
-      <div className="field">
-        {vars ? <Vars value={vars} set={(v) => onChange(setTop(doc, 'vars', v))} /> : <Json value={doc.vars} set={(v) => onChange(setTop(doc, 'vars', v))} />}
-        {problems('vars')}
-      </div>
-      <h4>Entity types</h4>
-      <div className="field">
-        {entities ? <Entities value={entities} set={(v) => onChange(setTop(doc, 'entities', v))} /> : <Json value={doc.entities} set={(v) => onChange(setTop(doc, 'entities', v))} />}
-        {problems('entities')}
-      </div>
-      <h4>Code</h4>
-      <div className="field">
-        {code === null
-          ? <Json value={doc.code} set={(v) => onChange(setTop(doc, 'code', v))} />
-          : <Text mono lines={8} value={code} parse={codeLines} onCommit={(v) => onChange(setTop(doc, 'code', v))} placeholder="Python: constants, helper functions, Custom block generators" />}
-        {problems('code')}
-      </div>
-      <h4>Notes</h4>
-      <div className="field">
-        <Text lines={3} value={typeof doc.notes === 'string' ? doc.notes : ''} parse={(s) => (s.trim() === '' ? undefined : s)} onCommit={(v) => onChange(setTop(doc, 'notes', v))} placeholder="what this model is for, what to expect from it" />
-        {problems('notes')}
-      </div>
+      </Section>
+      <Section title="Notes" shut={!doc.notes}>
+        <div className="field">
+          <Text lines={3} label="notes" value={typeof doc.notes === 'string' ? doc.notes : ''} parse={(s) => (s.trim() === '' ? undefined : s)} onCommit={(v) => onChange(setTop(doc, 'notes', v))} placeholder="what this model is for, what to expect from it" />
+          {problems('notes')}
+        </div>
+      </Section>
     </>
   )
 }

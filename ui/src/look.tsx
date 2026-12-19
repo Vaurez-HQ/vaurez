@@ -8,6 +8,9 @@ const FAMILY: Record<string, string> = {
   Seize: 'res', Release: 'res', Service: 'res', Pool: 'res', ResourcePool: 'res',
   Batch: 'batch', Unbatch: 'batch', Split: 'batch', Combine: 'batch',
   Hold: 'control', Wait: 'control',
+  Parameter: 'agent', Variable: 'agent', Function: 'agent', Event: 'agent', Population: 'agent', 'Agent type': 'agent',
+  Point: 'space', Area: 'space', Line: 'space', Spot: 'space', Path: 'space', Wall: 'space', Scale: 'space', Floor: 'space',
+  Rect: 'present', Oval: 'present', Text: 'present', Stroke: 'present', Chart: 'present', Image: 'present',
 }
 export const family = (type: string) => FAMILY[type] ?? 'other'
 
@@ -30,6 +33,29 @@ const GLYPH: Record<string, ReactNode> = {
   Wait: <path d="M4.5 2.5h7L8 8l3.5 5.5h-7L8 8z" />,
   Custom: <path d="M6 4 2.5 8 6 12M10 4l3.5 4L10 12" />,
 }
+// The agent layer's elements, and the floor's tools (agent layer, stage 3).
+Object.assign(GLYPH, {
+  Parameter: <path d="M5 13V3h3.5a2.8 2.8 0 0 1 0 5.6H5" />,
+  Variable: <path d="M3.5 3.5 8 12.5l4.5-9" />,
+  Function: <path d="M10.5 3c-2-.5-3 .5-3.3 2.5L6 13M4.5 7h5" />,
+  Event: <path d="M9 2 4 9h4l-1 5 5-7H8z" />,
+  Population: <><circle cx="5" cy="5" r="1.8" /><circle cx="11" cy="5" r="1.8" /><path d="M2 13c0-2 1.4-3.5 3-3.5s3 1.5 3 3.5M8 13c0-2 1.4-3.5 3-3.5s3 1.5 3 3.5" /></>,
+  'Agent type': <><circle cx="8" cy="4.5" r="2.2" /><path d="M3.5 14c0-3 2-5 4.5-5s4.5 2 4.5 5" /></>,
+  Point: <><circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none" /><circle cx="8" cy="8" r="5" /></>,
+  Area: <rect x="2.5" y="3.5" width="11" height="9" rx="1" strokeDasharray="2 1.6" />,
+  Line: <><path d="M2.5 12.5 13.5 3.5" /><circle cx="5" cy="10.5" r="1" fill="currentColor" stroke="none" /><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" /><circle cx="11" cy="5.5" r="1" fill="currentColor" stroke="none" /></>,
+  Spot: <><rect x="2.5" y="2.5" width="11" height="11" rx="1" /><circle cx="6" cy="6" r="1.2" fill="currentColor" stroke="none" /><circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none" /></>,
+  Path: <><circle cx="3" cy="12" r="1.5" /><circle cx="13" cy="4" r="1.5" /><path d="M4.3 11 7 8.5h2L11.7 5" /></>,
+  Wall: <path d="M2.5 3.5h11v9h-11zM2.5 8h11M6 3.5V8M10 8v4.5" />,
+  Scale: <path d="M2 10.5h12M3.5 8.5v4M12.5 8.5v4M6.5 10V9M9.5 10V9M5 6h6M9 4l2 2-2 2M7 4 5 6l2 2" />,
+  Floor: <path d="M2 11 8 14l6-3-6-3zM2 7l6 3 6-3-6-3z" />,
+  Rect: <rect x="2.5" y="4" width="11" height="8" rx="1" />,
+  Oval: <ellipse cx="8" cy="8" rx="5.5" ry="4" />,
+  Text: <path d="M3.5 4V3h9v1M8 3v10M6 13h4" />,
+  Stroke: <path d="M2.5 11c2-5 4 1 6-3s3-3 5-4" />,
+  Chart: <path d="M2.5 13.5h11M4 11l3-4 2.5 2.5L13 4.5" />,
+  Image: <><rect x="2.5" y="3" width="11" height="10" rx="1" /><path d="m2.5 11 3.5-3.5 3 3 1.5-1.5 3 3" /><circle cx="10.5" cy="6" r="1" /></>,
+})
 GLYPH.ResourcePool = GLYPH.Pool
 const UNKNOWN = <rect x="3" y="3" width="10" height="10" rx="2" />
 
