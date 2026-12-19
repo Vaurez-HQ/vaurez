@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
-import { PLAIN_ROWS, withoutData } from './nodata'
+import { PLAIN_ROWS, withoutData } from './nodata.ts'
 
 const dir = process.env.VZ_E2E_DIR!
 const shots = process.env.VZ_SHOTS // a folder for the two screenshots, when asked for
