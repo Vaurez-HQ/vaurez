@@ -72,3 +72,39 @@ test('Bass\'s Dashboard draws its Time Stack Chart of Potential and Adopter', as
   expect(+((await stack.getAttribute('data-points')) ?? 0)).toBeGreaterThan(40)
   if (shots) await page.screenshot({ path: join(shots, 'bass-dashboard.png') })
 })
+
+test('renaming a var a chart reads: the chart follows, no problem shows, and it still draws after a run', async ({ page }) => {
+  test.setTimeout(300_000)
+  const file = 'dash_rename.vz.json'
+  writeFileSync(join(dir, file), JSON.stringify({
+    vz_model: 1, seed: 1, run: { until: 20, replications: 1 },
+    vars: [{ name: 'n', initial: 0 }],
+    events: [{ name: 'tick', trigger: 'cyclic', every: 1, action: 'self.n += 1' }],
+    charts: [{ name: 'c', kind: 'time_plot', series: [{ source: ['var', 'n'] }] }],
+  }))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`/?file=${file}`)
+  await page.getByRole('tab', { name: 'Model' }).click()
+  await page.locator('.tree').getByText('n', { exact: true }).click()
+  const name = page.locator('.panel').getByLabel('name', { exact: true })
+  await name.fill('count')
+  await name.press('Enter')
+  await expect(page.getByRole('tabpanel', { name: 'Problems' })).toHaveText('Nothing to fix.') // the chart follows the rename
+  // a rename leaves code as it was (the editor says so), so the event's action is changed by hand
+  await page.locator('.tree').getByText('tick', { exact: true }).click()
+  const action = page.locator('.panel').getByLabel('action', { exact: true })
+  await action.fill('self.count += 1')
+  await action.blur()
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect(page.locator('.state')).toHaveText('saved')
+  expect(JSON.parse(readFileSync(join(dir, file), 'utf8')).charts[0].series[0].source).toEqual(['var', 'count'])
+  await page.reload() // the problems come with the file as it opens: none
+  await expect(page.getByRole('tabpanel', { name: 'Problems' })).toHaveText('Nothing to fix.')
+  page.once('dialog', (d) => void d.accept())
+  await page.getByRole('button', { name: 'Run' }).click()
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 120_000 })
+  await page.getByRole('button', { name: 'Results', exact: true }).click()
+  const chart = page.locator('.dash-chart[data-chart="c"]')
+  await expect(chart.locator('canvas')).toBeVisible()
+  await expect(chart).toHaveAttribute('data-points', /^\d{2,}$/)
+})

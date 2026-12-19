@@ -4,6 +4,7 @@
 // the paths problems() reports, so a problem selects what it is about.
 import type { Doc } from './doc'
 import { agentTypes, fresh, nameTaken, type El, type Owner } from './elements'
+import { follow } from './follow'
 
 export type Kind = 'state' | 'branch' | 'final'
 export const STATE_W = 140, STATE_H = 50 // a new state's size, as the spec's example writes it
@@ -190,7 +191,7 @@ export function addTransition(doc: Doc, owner: Owner, chart: string, from: strin
 // Names follow: parents, initials (the state's parent's and the chart's), and transitions' ends.
 export function renameState(doc: Doc, owner: Owner, chart: string, old: string, name: string): Doc {
   const r = (v: unknown) => (v === old ? name : v)
-  return editChart(doc, owner, chart, (c) => ({
+  const out = editChart(doc, owner, chart, (c) => ({
     ...c,
     ...(c.initial === old ? { initial: name } : {}),
     states: states(c).map((s) => {
@@ -201,8 +202,12 @@ export function renameState(doc: Doc, owner: Owner, chart: string, old: string, 
     }),
     transitions: transitions(c).map((t) => (t.from === old || t.to === old ? { ...t, from: r(t.from), to: r(t.to) } : t)),
   }))
+  return owner === null ? out : follow(out, { state: chart, chart, agent: owner }, old, name) // a chart series counting agents in it
 }
-export const renameChart = (doc: Doc, owner: Owner, old: string, name: string) => editChart(doc, owner, old, (c) => ({ ...c, name }))
+export const renameChart = (doc: Doc, owner: Owner, old: string, name: string) => {
+  const out = editChart(doc, owner, old, (c) => ({ ...c, name }))
+  return owner === null ? out : follow(out, { statechart: old, agent: owner }, old, name)
+}
 export const chartNameTaken = chartTaken
 
 // Removes states with their children and every transition that touches them. An initial that

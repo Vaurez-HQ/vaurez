@@ -2,6 +2,7 @@
 // document to a new one, as doc.ts does for blocks. Keys are the model file's (stage 1):
 // params, vars, functions, events, populations, and agents.
 import { blocks, pools, type Doc } from './doc'
+import { follow } from './follow'
 
 export type List = 'params' | 'vars' | 'functions' | 'events' | 'populations' | 'data'
 export type Owner = string | null // null: Main; else an agent type's name
@@ -85,8 +86,12 @@ export function setElement(doc: Doc, owner: Owner, l: List, name: string, key: s
 }
 
 // Code that names it is text and is not changed, as for blocks.
-export const renameElement = (doc: Doc, owner: Owner, l: List, old: string, name: string): Doc =>
-  edit(doc, owner, l, old, (e) => ({ ...e, name }))
+// Chart sources and the floor's Chart shapes that name it follow (a var or population of Main, any data element).
+export function renameElement(doc: Doc, owner: Owner, l: List, old: string, name: string): Doc {
+  const out = edit(doc, owner, l, old, (e) => ({ ...e, name }))
+  const what = l === 'data' ? 'data' : owner === null && l === 'vars' ? 'var' : owner === null && l === 'populations' ? 'population' : null
+  return what ? follow(out, what, old, name) : out
+}
 
 export const removeElement = (doc: Doc, owner: Owner, l: List, name: string): Doc =>
   withList(doc, owner, l, list(doc, owner, l).filter((e) => e.name !== name))
