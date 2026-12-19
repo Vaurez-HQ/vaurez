@@ -176,8 +176,9 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const save = useCallback((force = false): Promise<boolean> => {
     const next = queue.current.then(() => {
-      const { doc, stamp } = live.current
+      const { doc, stamp, dirty } = live.current
       if (!doc) return false
+      if (!dirty && stamp !== null && !force) return true // nothing changed: the file stays byte for byte as it is
       return saveModel(opened.file, doc, stamp, force).then(
         (r) => { live.current.stamp = r.stamp; setSaved(doc); setStamp(r.stamp); setNotice(null); return true },
         (e: Error & { status?: number }) => { setNotice({ text: `Not saved: ${e.message}`, stale: e.status === 409 }); return false },
