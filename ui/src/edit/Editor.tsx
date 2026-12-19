@@ -8,7 +8,7 @@ import { Canvas, FLOOR } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
-import { addChart, addState, addTransition, box as stateBox, chartKey, charts, moveStates, states, parseChartKey, removeChart, removeStates, removeTransitions, setState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
+import { addChart, addState, addTransition, box as stateBox, chartKey, charts, moveStates, states, parseChartKey, removeChart, removeStates, removeTransitions, resizeState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
 import { MAIN_ROW, SPACE_ROW, Tree } from './Tree'
 import { FloorEdit, type Tool } from './FloorEdit'
 import { FloorPanel } from './FloorPanel'
@@ -583,9 +583,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const resizeOnCanvas = (key: string, b: { x: number; y: number; w: number; h: number }) => {
     const r = parseChartKey(key)
     if (!r?.state) return
-    let d = doc
-    for (const [k, v] of Object.entries(b)) d = setState(d, r.owner, r.chart, r.state, k, Math.round(v))
-    change(d)
+    change(resizeState(doc, r.owner, r.chart, r.state, b))
   }
 
   const contextItems = (c: NonNullable<typeof context>): [string, (() => void) | null][] => {

@@ -271,3 +271,24 @@ export function chartView(doc: Doc, owner: Owner): { nodes: ChartNode[]; edges: 
   }
   return { nodes, edges }
 }
+
+// A state's new box, then parents settled again where it could change them: the state itself, its
+// children, and every state whose middle stands in its old or new box.
+export function resizeState(doc: Doc, owner: Owner, chart: string, name: string, b: { x: number; y: number; w: number; h: number }): Doc {
+  return editChart(doc, owner, chart, (c) => {
+    const me = states(c).find((s) => s.name === name)
+    if (!me) return c
+    const inside = (s: El, o: { x: number; y: number; w: number; h: number }) => {
+      const m = box(s)
+      const [mx, my] = [m.x + m.w / 2, m.y + m.h / 2]
+      return mx >= o.x && mx <= o.x + o.w && my >= o.y && my <= o.y + o.h
+    }
+    const nb = { x: round(b.x), y: round(b.y), w: round(b.w), h: round(b.h) }
+    const old = box(me)
+    let out: El = { ...c, states: states(c).map((s) => (s.name === name ? { ...s, ...nb } : s)) }
+    const touched = states(out).filter((s) => s.name === name || s.parent === name || inside(s, old) || inside(s, nb))
+    // bigger first, so a container settles before what it holds
+    for (const s of touched.sort((a, z) => box(z).w * box(z).h - box(a).w * box(a).h)) out = settle(out, s.name)
+    return out
+  })
+}

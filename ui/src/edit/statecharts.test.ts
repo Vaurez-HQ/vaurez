@@ -136,3 +136,18 @@ test('chartView: entry point, states by depth, arrows to initials, transitions a
   expect(v.edges[2]).toMatchObject({ id: 'agents.P.statecharts.c.transitions.one', index: 0, label: 'one' })
   expect(v.edges[4].id).toBe('agents.P.statecharts.c.transitions[3]')
 })
+
+test('a resize settles parents again: a box that now covers a state takes it, one that no longer covers its child lets it go', async () => {
+  const { resizeState } = await import('./statecharts')
+  let d = bass() // Potential at (0, 40), Adopter at (0, 200), each 140 by 50
+  d = addState(d, 'Person', 'adoption', 'state', 300, 220).doc // a third state, right of Adopter, on its own
+  expect(charts(d, 'Person')[0].states[2].parent).toBeUndefined()
+  d = resizeState(d, 'Person', 'adoption', 'Adopter', { x: 0, y: 200, w: 500, h: 120 }) // now it covers it
+  let ss = charts(d, 'Person')[0].states
+  expect(ss[2].parent).toBe('Adopter')
+  expect(ss[1]).toMatchObject({ w: 500, h: 120, initial: 'state' })
+  d = resizeState(d, 'Person', 'adoption', 'Adopter', { x: 0, y: 200, w: 140, h: 50 }) // and now it does not
+  ss = charts(d, 'Person')[0].states
+  expect(ss[2].parent).toBeUndefined()
+  expect(ss[1].initial).toBeUndefined()
+})
