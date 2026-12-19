@@ -101,7 +101,7 @@ def _file_model(path, declared):
         doc = modelfile.read(path)
     except modelfile.ModelFileError as ex:
         _fail("model", str(ex))
-    found = modelfile.problems(doc)  # first: binding below trusts the document's shape
+    found = modelfile.errors(modelfile.problems(doc))  # first: binding below trusts the document's shape
     if found:
         _fail("model", "; ".join(f"{p['where']}: {p['message']}" for p in found))
     targets, defaults, taken = {}, {}, {}
@@ -124,7 +124,7 @@ def _file_model(path, declared):
         return d
 
     def check(name, value):
-        found = modelfile.problems(applied({name: value}))
+        found = modelfile.errors(modelfile.problems(applied({name: value})))
         return "; ".join(f"{p['where']}: {p['message']}" for p in found) or None
 
     ids = {"block": {x["id"]: x["type"] for x in doc.get("blocks", [])}, "pool": {x["id"] for x in doc.get("pools", [])},
