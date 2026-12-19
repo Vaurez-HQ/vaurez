@@ -1,0 +1,13 @@
+# Experiments in the editor, stage 2 (the editor): plan
+
+Spec: `docs/superpowers/specs/2026-12-19-editor-experiments-design.md`. Base: `main` at `03dc389` (stage 1 merged). Branch `orchestrator/vz-15/editor-experiments-ui`. Test first, one commit per task. The server routes are stage 1's; this stage is the page.
+
+## Tasks
+
+1. **Recipe edits as pure functions** (`ui/src/edit/experiments.ts`, tests in `experiments.test.ts`): a new recipe per mode with the keys the shipped files have (no `warmup` unless set); add, rename, and remove an input (its values follow it through `grid`, `axes`, `sampling`, `baseline`); values per mode (a list; a from, to, step range to a list; a sampler); the grid's case count; mode switch keeping what still applies; add, rename, and remove a metric with its order kept; default names; a binding's label and its current value from `choices`.
+2. **Tree and tab**: the API calls; the Model tree's **Experiments** group under Main with a row per experiment and its mode glyph; right click on the group: New experiment by mode; on a row: Rename, Duplicate, Delete (asks first); a row opens the experiment page as a centre tab beside Main and the agent types, closed by its x.
+3. **The page's setup**: folding sections General, Inputs, Metrics; inputs and metrics added from `choices`; a binding the list does not offer shows as text; edits save a moment after the last one (an unchanged recipe writes nothing); the recipe's problems in the bottom dock under the model's.
+4. **Run**: Run experiment (the trust question when the model holds code, as Run asks), progress as "case 3 of 5, replication 12 of 30" with Cancel; a refusal shows its message.
+5. **Results**: below the setup when a result is kept: Variation, a mean with its interval against the input (a line for one numeric input, bars per case otherwise); Monte Carlo, a histogram with the mean and the 5 and 95 percent marks; Sensitivity, a tornado; the summary table; CSV downloads; "setup changed since this result".
+6. **Acceptance in the browser** (`ui/e2e/experiments.spec.ts`): Kanjurmarg scenarios built from nothing, saved file equal as JSON to the shipped one, run on screen, summary numbers equal `vz experiment` on the shipped recipe; the three hospital recipes open, show inputs and metrics from the lists, save unchanged byte for byte, and one per mode runs reduced with results equal to the command line on the same copy; Cancel within a few seconds keeps the last result; a wrong recipe shows its problem and Run is refused with it. Four screenshots to the temp folder.
+7. **Close**: full suite, UI unit and browser tests, build, `vz validate`, digests, shipped recipes' result files; "Built: stage 2"; build log; one pull request, not merged.
