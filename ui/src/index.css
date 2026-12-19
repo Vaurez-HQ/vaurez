@@ -152,6 +152,7 @@ textarea { resize: vertical; line-height: 1.5; }
 .f-agent { --tile-ink: #0e7a62; --tile-bg: #e2f3ee; }
 .f-space { --tile-ink: #3d6f8c; --tile-bg: #e3eef4; }
 .f-present { --tile-ink: #8a5a2b; --tile-bg: #f5ece2; }
+.f-analysis { --tile-ink: #2f5fa7; --tile-bg: #e3ecf8; }
 
 /* Palette */
 .palette { width: 236px; flex: none; background: var(--surface); border-right: 1px solid var(--line); padding: 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
@@ -451,3 +452,18 @@ input.bad { border-color: var(--danger); }
 .dash-sheet { position: relative; margin: 56px 12px 12px; }
 .dash-chart { position: absolute; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg, 8px); box-shadow: var(--shadow-1); padding: 6px 8px; box-sizing: border-box; overflow: hidden; }
 .dash-chart h4 { font-size: 12px; font-weight: 600; color: var(--ink-2); margin: 0 0 4px; height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A chart on Main's canvas (charts and data, stage 3) */
+.node.plot-node { padding: 6px 8px; box-sizing: border-box; background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
+.plot-head { display: flex; align-items: center; gap: 6px; font-size: 12px; height: 24px; }
+.plot-head b { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.plot-head .muted { margin-left: auto; }
+.plot-empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 6px; color: var(--ink-3); font-size: 12px; border: 1px dashed var(--line); border-radius: 6px; margin-top: 4px; }
+.series-block { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 0 0 8px; }
+.series-head { display: flex; align-items: center; gap: 4px; font-size: 12px; margin-bottom: 4px; }
+.series-head .grow { flex: 1; }
+/* The Results tab: the Dashboard of the last run, or the report */
+.tab.results { display: flex; flex-direction: column; }
+.results-bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.results-body { flex: 1; min-height: 0; border: 0; width: 100%; position: relative; }
+.results-dash .dash-sheet { margin-top: 16px; }
+.results-bar select { width: auto; flex: none; }

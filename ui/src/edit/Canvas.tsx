@@ -4,12 +4,14 @@ import '@xyflow/react/dist/style.css'
 import type { Check } from './api'
 import { blocks, conns, pools, target, type Doc } from './doc'
 import { parseKey, type Owner } from './elements'
-import { BlockNode, ElementNode, FloorNode, PoolNode } from './Nodes'
-import { elementNodes, floorBox } from './onecanvas'
+import { BlockNode, ElementNode, FloorNode, PlotNode, PoolNode } from './Nodes'
+import { parsePlotKey, plotKey, plots } from './analysis'
+import type { Drawn } from '../dashboard.ts'
+import { chartOrigin, elementNodes, floorBox } from './onecanvas'
 import { BranchNode, EntryNode, FinalNode, StateNode, TransitionEdge } from './ChartNodes'
 import { chartView, charts, parseChartKey, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
 
-const nodeTypes = { block: BlockNode, pool: PoolNode, element: ElementNode, floor: FloorNode, state: StateNode, branch: BranchNode, final: FinalNode, entry: EntryNode }
+const nodeTypes = { block: BlockNode, pool: PoolNode, element: ElementNode, floor: FloorNode, plot: PlotNode, state: StateNode, branch: BranchNode, final: FinalNode, entry: EntryNode }
 const edgeTypes = { transition: TransitionEdge }
 const SC_EDGE = '#5b6472' // a transition's colour on the canvas
 export const FLOOR = '#floor' // the floor's node id: no block id holds a #
@@ -27,6 +29,8 @@ function bad(doc: Doc, check: Check) {
   const keys = new Set<string>() // transitions with a problem
   for (const p of check.problems.filter((x) => !x.warning)) { // a warning marks nothing red
     const t = target(doc, p.where)
+    const pl = parsePlotKey(p.where)
+    if (pl) nodes.add(plotKey(pl.name))
     const el = parseKey(p.where)
     if (el && 'list' in el) nodes.add(el.owner === null ? `${el.list}.${el.name}` : `agents.${el.owner}.${el.list}.${el.name}`)
     if (t.node) nodes.add(t.node)
@@ -47,7 +51,10 @@ function bad(doc: Doc, check: Check) {
 // size, whether it is selected) is carried over from `prev`.
 export interface ChartActs { onPick: (key: string) => void; onResize: (key: string, b: { x: number; y: number; w: number; h: number }) => void }
 
-function toNodes(doc: Doc, check: Check, owner: Owner, prev: Node[], acts: ChartActs): Node[] {
+// The last run's drawing of each chart, by name, at the run's end: the canvas's previews.
+export interface Previews { drawn: Record<string, Drawn>; end: number }
+
+function toNodes(doc: Doc, check: Check, owner: Owner, prev: Node[], acts: ChartActs, previews: Previews | null): Node[] {
   const old = new Map(prev.map((n) => [n.id, n]))
   const wrong = bad(doc, check).nodes
   const node = (item: Record<string, any>, type: string, data: Record<string, unknown>): Node => ({
@@ -61,11 +68,17 @@ function toNodes(doc: Doc, check: Check, owner: Owner, prev: Node[], acts: Chart
   const els = [...elementNodes(doc, owner).map((e) => node({ id: e.key, x: e.x, y: e.y }, 'element', { kind: e.kind, label: e.name, summary: e.summary, bad: wrong.has(e.key) })), ...sc]
   if (owner !== null) return els
   const f = floorBox(doc)
+  const o = chartOrigin(doc)
   return [
     ...(f ? [{ ...node({ id: FLOOR, x: f.x, y: f.y }, 'floor', { space: doc.space, k: f.k, x0: f.x0, y0: f.y0, w: f.w, h: f.h }), zIndex: -1, deletable: false }] : []),
     ...blocks(doc).map((b) => node(b, 'block', { type: b.type ?? '?', inputs: check.ports[b.id]?.inputs ?? [], outputs: check.ports[b.id]?.outputs ?? [], bad: wrong.has(b.id) })),
     ...pools(doc).map((p) => node(p, 'pool', { summary: poolSummary(p), bad: wrong.has(p.id) })),
     ...els,
+    ...plots(doc).map((c) => {
+      const id = plotKey(c.name)
+      return { ...node({ id, x: o.x + (c.x ?? 0), y: o.y + (c.y ?? 0) }, 'plot', { c, drawn: previews?.drawn[c.name], end: previews?.end ?? 0, bad: wrong.has(id),
+        onResize: (b: { x: number; y: number; w: number; h: number }) => acts.onResize(id, { ...b, x: b.x - o.x, y: b.y - o.y }) }), width: c.w ?? 480, height: c.h ?? 260 }
+    }),
   ]
 }
 
@@ -113,9 +126,10 @@ interface Props {
   onRemove: (nodes: string[], edges: number[], transitions: string[]) => void
   // a right click: on a node, on a connection (its index), or on the empty canvas (neither)
   onMenu: (at: { x: number; y: number; node?: string; edge?: number }) => void
+  previews?: Previews | null // the last run's charts, drawn on their nodes
 }
 
-export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, onMove, onConnect, onTransition, onResize, onRemove, onMenu }: Props) {
+export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, onMove, onConnect, onTransition, onResize, onRemove, onMenu, previews = null }: Props) {
   const flow = useReactFlow()
   // Nodes and edges live in React Flow's state (it keeps measured sizes and selection there);
   // the document is the truth and is copied in on every change.
@@ -123,13 +137,13 @@ export function Canvas({ doc, check, owner, onOpenFloor, picked, onPick, onAdd, 
   const acts = useRef<ChartActs>({ onPick: () => {}, onResize: () => {} })
   acts.current = { onPick: (k) => onPick([k]), onResize }
   const stable: ChartActs = useMemo(() => ({ onPick: (k) => acts.current.onPick(k), onResize: (k, b) => acts.current.onResize(k, b) }), [])
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(toNodes(doc, check, owner, [], stable))
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(toNodes(doc, check, owner, [], stable, previews))
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(toEdges(doc, check, owner, []))
 
   useEffect(() => {
-    setNodes((prev) => toNodes(doc, check, owner, prev, stable))
+    setNodes((prev) => toNodes(doc, check, owner, prev, stable, previews))
     setEdges((prev) => toEdges(doc, check, owner, prev))
-  }, [doc, check, owner, setNodes, setEdges, stable])
+  }, [doc, check, owner, setNodes, setEdges, stable, previews])
 
   // The editor holds which nodes are picked: the canvas reports its selection there, and a pick
   // made outside the canvas (a new block, a paste, a click in the problems list) is applied here.

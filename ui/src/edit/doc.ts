@@ -1,6 +1,8 @@
 // The editor's state is the model document itself (docs/superpowers/specs/2026-12-02-editor-design.md).
 // Every edit here is a pure function from a document to a new one; undo is a list of documents.
 
+import { follow } from './follow'
+
 export interface Item { id: string; type?: string; x?: number; y?: number; [key: string]: any }
 export interface Conn { from: string; out: string; to: string; in: string }
 export interface Doc { blocks?: Item[]; pools?: Item[]; connections?: Conn[]; [key: string]: any }
@@ -95,7 +97,7 @@ export function rename(doc: Doc, old: string, id: string): Doc {
   if (doc.connections && !wasPool) {
     out.connections = conns(doc).map((c) => (c.from === old || c.to === old ? { ...c, from: c.from === old ? id : c.from, to: c.to === old ? id : c.to } : c))
   }
-  return out
+  return follow(out, wasPool ? 'pool' : 'block', old, id) // and chart sources, and the floor's Chart shapes
 }
 
 // Does any code in the document name this id as a whole word? Rename cannot follow those.

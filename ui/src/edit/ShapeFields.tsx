@@ -53,6 +53,8 @@ export function ShapeFields({ doc, sh, set }: { doc: Doc; sh: Shape; set: (patch
     pool: pools(doc).map((p) => p.id), block: blocks(doc).map((b) => b.id),
     out: blocks(doc).filter((b) => b.type === 'Sink').map((b) => b.id),
     var: Array.isArray(doc.vars) ? doc.vars.map((v: any) => v?.name).filter((n: unknown) => typeof n === 'string') : [],
+    population: Array.isArray(doc.populations) ? doc.populations.map((p: any) => p?.name).filter((n: unknown) => typeof n === 'string') : [],
+    data: Array.isArray(doc.data) ? doc.data.map((d: any) => d?.name).filter((n: unknown) => typeof n === 'string') : [],
   }
   return (
     <>
@@ -61,7 +63,7 @@ export function ShapeFields({ doc, sh, set }: { doc: Doc; sh: Shape; set: (patch
           <div className="field-name"><span>shows</span></div>
           <div className="row">
             <select aria-label="chart of" value={what} onChange={(e) => set({ of: { [e.target.value]: names[e.target.value][0] ?? '' } })}>
-              <option value="pool">a pool's busy units</option><option value="block">a block's contents</option><option value="out">an exit's count</option><option value="var">a variable</option>
+              <option value="pool">a pool's busy units</option><option value="block">a block's contents</option><option value="out">an exit's count</option><option value="var">a variable</option><option value="population">a population's size</option><option value="data">a data element</option>
             </select>
             <select aria-label="chart id" value={id} onChange={(e) => set({ of: { [what]: e.target.value } })}>
               {[...new Set([id, ...(names[what] ?? [])])].filter(Boolean).map((n) => <option key={n}>{n}</option>)}

@@ -82,3 +82,22 @@ test('a name is taken in its scope: Main shares names with blocks and pools; an 
   expect(typeTaken(d, 'Job')).toBe(true)
   expect(typeTaken(d, 'C')).toBe(false)
 })
+
+test('data elements are elements of Main and of agent types, named and started by their kind', () => {
+  let d = addElement(doc, null, 'data', 0, 0, 'histogram').doc
+  d = addElement(d, null, 'data', 10, 0, 'output').doc
+  d = addElement(d, null, 'data', 20, 0, 'dataset').doc
+  expect(d.data).toEqual([{ name: 'histogram_data', kind: 'histogram', bins: 10, x: 0, y: 0 },
+    { name: 'output', kind: 'output', value: { code: '0' }, x: 10, y: 0 }, { name: 'dataset', kind: 'dataset', x: 20, y: 0 }])
+  const t = addAgentType(d)
+  const s = addElement(t.doc, 'MyAgent', 'data', 0, 0, 'statistics')
+  expect(s.name).toBe('statistics')
+  expect(list(s.doc, 'MyAgent', 'data')).toEqual([{ name: 'statistics', kind: 'statistics', x: 0, y: 0 }])
+  expect(parseKey('data.output.value')).toEqual({ owner: null, list: 'data', name: 'output' })
+  expect(parseKey('agents.MyAgent.data.statistics')).toEqual({ owner: 'MyAgent', list: 'data', name: 'statistics' })
+  expect(elementKey('MyAgent', 'data', 'statistics')).toBe('agents.MyAgent.data.statistics')
+  // names are shared with Main's other elements
+  const v = addElement(addElement(doc, null, 'vars', 0, 0).doc, null, 'data', 0, 0, 'output')
+  expect(v.name).toBe('output')
+  expect(addElement(v.doc, null, 'data', 0, 0, 'output').name).toBe('output_2')
+})

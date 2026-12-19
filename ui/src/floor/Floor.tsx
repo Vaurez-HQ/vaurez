@@ -1,5 +1,6 @@
 // The Floor view of a replay: the drawn space, a figure for each entity, a square for each
 // resource unit. Its own canvas with its own pan and zoom; what to draw comes from scene().
+import { hold } from '../dashboard.ts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { State } from '../replay'
 import { anchor, type PlaceDoc, type Pt, type SpaceDoc } from './geometry'
@@ -115,7 +116,11 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
     const env: Env = {
       k: v.k, trusted, font: family, errors: new Map(), hits: [], marks: [], count: 0, picture: pictures.get,
       chart: (cx, of, w, h) => {
-        const ys: number[] | undefined = series && (of.block ? series.contents?.[of.block] : of.pool ? series.busy?.[of.pool] : of.out ? series.out?.[of.out] : series.vars?.[of.var])
+        // a data element: its values held over time (a Data Set by its x; binned counts are not drawn here)
+        const pts = of.data ? series?.data?.[of.data] : undefined
+        const held = pts && !('binned' in pts) ? hold(pts.x.map((x: number | null, i: number) => x ?? pts.t[i]), pts.v, series.t).map((v) => v ?? 0) : undefined
+        const ys: number[] | undefined = series && (of.block ? series.contents?.[of.block] : of.pool ? series.busy?.[of.pool] : of.out ? series.out?.[of.out]
+          : of.population ? series.populations?.[of.population] : of.data ? held : series.vars?.[of.var])
         if (!ys || !end) return
         const top = Math.max(1, ...ys)
         let now = 0

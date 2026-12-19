@@ -13,10 +13,25 @@ const FAMILY: Record<string, string> = {
   Statechart: 'agent', State: 'agent', Transition: 'agent', Branch: 'agent', 'Final state': 'agent',
   Point: 'space', Area: 'space', Line: 'space', Spot: 'space', Path: 'space', Wall: 'space', Scale: 'space', Floor: 'space',
   Rect: 'present', Oval: 'present', Text: 'present', Stroke: 'present', Chart: 'present', Image: 'present',
+  'Data Set': 'analysis', Statistics: 'analysis', 'Histogram Data': 'analysis', Output: 'analysis', Data: 'analysis',
+  'Time Plot': 'analysis', 'Time Stack Chart': 'analysis', Plot: 'analysis', 'Bar Chart': 'analysis', 'Stack Chart': 'analysis',
+  'Pie Chart': 'analysis', Histogram: 'analysis',
 }
 export const family = (type: string) => FAMILY[type] ?? 'other'
 
 const GLYPH: Record<string, ReactNode> = {
+  'Data Set': <><circle cx="4" cy="11" r="1" fill="currentColor" stroke="none" /><circle cx="7" cy="8" r="1" fill="currentColor" stroke="none" /><circle cx="10" cy="9" r="1" fill="currentColor" stroke="none" /><circle cx="13" cy="4.5" r="1" fill="currentColor" stroke="none" /><path d="M2 2.5v11h12" /></>,
+  Statistics: <path d="M3 13.5h10M8 3v10M5 5h6M5 11h6" />,
+  'Histogram Data': <path d="M2.5 13.5h11M4 13.5v-4h2.5v4M6.5 13.5v-8H9v8M9 13.5v-6h2.5v6" />,
+  Output: <><rect x="2.5" y="3.5" width="11" height="9" rx="1.5" /><path d="M5 8h6M8.5 5.5 11 8l-2.5 2.5" /></>,
+  Data: <path d="M3 4h10M3 8h10M3 12h6" />,
+  'Time Plot': <path d="M2.5 13.5h11M2.5 2.5v11M4 11l3-4 2.5 2.5L13 4.5" />,
+  'Time Stack Chart': <path d="M2.5 13.5h11M2.5 2.5v11M2.5 10l4-2 3 1 4-3M2.5 7l4-3 3 1.5 4-2" />,
+  Plot: <><path d="M2.5 13.5h11M2.5 2.5v11" /><circle cx="6" cy="9" r="1" fill="currentColor" stroke="none" /><circle cx="9" cy="6" r="1" fill="currentColor" stroke="none" /><circle cx="12" cy="8" r="1" fill="currentColor" stroke="none" /></>,
+  'Bar Chart': <path d="M2.5 13.5h11M4 13.5V8h2v5.5M7.5 13.5V4h2v9.5M11 13.5V6.5h2v7" />,
+  'Stack Chart': <><rect x="6" y="2.5" width="4" height="11" /><path d="M6 6.5h4M6 10h4" /></>,
+  'Pie Chart': <><circle cx="8" cy="8" r="5.5" /><path d="M8 2.5V8l4.5 3" /></>,
+  Histogram: <path d="M2.5 13.5h11M3.5 13.5v-3h3v3M6.5 13.5V5h3v8.5M9.5 13.5V8h3v5.5" />,
   Source: <><circle cx="3.5" cy="8" r="1.6" fill="currentColor" stroke="none" /><path d="M6.5 8h7M10.5 5l3 3-3 3" /></>,
   Sink: <path d="M2 8h7.5M6.5 5l3 3-3 3M13 3.5v9" />,
   Delay: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2 1.3" /></>,

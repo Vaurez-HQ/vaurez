@@ -20,7 +20,7 @@ SHAPES = {"line": {"closed": _B}, "polyline": {"closed": _B}, "rect": {"w": _N, 
           "oval": {"w": _N, "h": _N}, "text": {"text": _T, "size": _N, "align": _T},
           "image": {"w": _N, "h": _N}, "chart": {"w": _N, "h": _N}, "group": {}}
 _OWN = {"line": ("points",), "polyline": ("points",), "image": ("file",), "chart": ("of",), "group": ("shapes",)}
-CHART_OF = ("block", "pool", "out", "var")
+CHART_OF = ("block", "pool", "out", "var", "population", "data")  # population: its size; data: a data element's values
 ALIGN = ("left", "center", "right")
 _STYLE = {"fill": _C, "stroke": _C, "label": _T, "visible": _B}
 
@@ -151,7 +151,7 @@ def image(x, y, file, w, h, **props) -> dict:
 
 
 def chart(x, y, w, h, **of) -> dict:
-    """A small live chart: `chart(2, 2, 10, 4, pool="doctors")`; one of block, pool, out, var."""
+    """A small live chart: `chart(2, 2, 10, 4, pool="doctors")`; one of block, pool, out, var, population, data."""
     props = {k: of.pop(k) for k in list(of) if k not in CHART_OF}
     return _shape("chart", x=x, y=y, w=w, h=h, of=of, **props)
 

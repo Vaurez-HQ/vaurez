@@ -3,12 +3,12 @@
 // document until the user moves something.
 import { extent } from '../floor/scene'
 import { blocks, isCode, pools, type Doc } from './doc'
-import { AGENT_LISTS, elementKey, list, MAIN_LISTS, type List, type Owner } from './elements'
+import { AGENT_LISTS, DATA_LABEL, elementKey, list, MAIN_LISTS, type List, type Owner } from './elements'
 import { FLOOR_HEAD, FLOOR_PAD } from './Nodes'
 import { spaceOf } from './space'
 
 export const SCALE = 10 // canvas units per floor unit, when the space does not say
-const KIND: Record<List, string> = { params: 'Parameter', vars: 'Variable', functions: 'Function', events: 'Event', populations: 'Population' }
+const KIND: Record<List, string> = { params: 'Parameter', vars: 'Variable', functions: 'Function', events: 'Event', populations: 'Population', data: 'Data' }
 
 const short = (v: unknown): string => {
   const t = isCode(v) ? v.code : JSON.stringify(v)
@@ -17,6 +17,12 @@ const short = (v: unknown): string => {
 
 // A few words of what an element holds, for its node.
 export function summary(l: List, e: Record<string, any>): string {
+  if (l === 'data') {
+    if (e.kind === 'dataset') return e.every !== undefined ? `every ${short(e.every)}` : 'filled by hand'
+    if (e.kind === 'statistics') return e.continuous ? 'continuous' : 'samples'
+    if (e.kind === 'histogram') return `${typeof e.bins === 'number' ? e.bins : 10} bins${e.low !== undefined && e.high !== undefined ? `, ${short(e.low)} to ${short(e.high)}` : ''}`
+    return e.value !== undefined ? `= ${short(e.value)}` : ''
+  }
   if (l === 'params') return `= ${short(e.default ?? null)}`
   if (l === 'vars') return `= ${short(e.initial ?? 0)}${e.traced === false ? ', not traced' : ''}`
   if (l === 'functions') return `(${e.args ?? ''})`
@@ -40,7 +46,7 @@ export function elementNodes(doc: Doc, owner: Owner): ElNode[] {
     const has = typeof e.x === 'number' && typeof e.y === 'number'
     const i = has ? 0 : n++
     const at = has ? { x: e.x!, y: e.y! } : { x: x0 + (i % 5) * 170, y: owner === null ? top - 64 * Math.floor(i / 5) : 64 * Math.floor(i / 5) }
-    return { key: elementKey(owner, l, e.name), list: l, name: e.name, kind: KIND[l], summary: summary(l, e), ...at }
+    return { key: elementKey(owner, l, e.name), list: l, name: e.name, kind: l === 'data' ? DATA_LABEL[e.kind] ?? 'Data' : KIND[l], summary: summary(l, e), ...at }
   })
 }
 
@@ -64,4 +70,14 @@ export function floorBox(doc: Doc): FloorBox | null {
 // The origin that puts the floor's node at `at` (where it was dragged to).
 export function originAt(b: FloorBox, at: { x: number; y: number }): [number, number] {
   return [Math.round(at.x - b.x0 * b.k + FLOOR_PAD), Math.round(at.y - b.y0 * b.k + FLOOR_PAD + FLOOR_HEAD)]
+}
+
+// Where the charts stand on Main's canvas (charts and data, stage 3): their own x and y are their
+// place on the Dashboard, so on the canvas they keep that arrangement below everything else (blocks,
+// pools, elements), from the left of them. Worked out on the screen only, as the floor's origin is
+// when the space has none. ponytail: it follows the lowest node, so moving that node moves the charts.
+export function chartOrigin(doc: Doc): { x: number; y: number } {
+  const pts = [...[...blocks(doc), ...pools(doc)].map((i) => ({ x: i.x ?? 0, y: i.y ?? 0 })), ...elementNodes(doc, null)]
+  if (!pts.length) return { x: 0, y: 0 }
+  return { x: Math.min(...pts.map((p) => p.x)), y: Math.max(...pts.map((p) => p.y)) + 140 }
 }

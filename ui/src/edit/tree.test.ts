@@ -60,3 +60,12 @@ test('Main ends with its experiments: always there when they are known, one row 
   expect(expName(expKey('a b'))).toBe('a b')
   expect(expName('blocks')).toBeNull()
 })
+
+test('data elements are listed under their owner, each by its kind', () => {
+  const d = { vz_model: 1, data: [{ name: 'h', kind: 'histogram' }, { name: 'o', kind: 'output', value: 1 }],
+    agents: [{ name: 'P', data: [{ name: 's', kind: 'statistics' }] }] }
+  const [main, p] = tree(d)
+  expect(main.groups.find((g) => g.title === 'Data')!.rows).toEqual([
+    { key: 'data.h', label: 'h', type: 'Histogram Data' }, { key: 'data.o', label: 'o', type: 'Output' }])
+  expect(p.groups.find((g) => g.title === 'Data')!.rows).toEqual([{ key: 'agents.P.data.s', label: 's', type: 'Statistics' }])
+})

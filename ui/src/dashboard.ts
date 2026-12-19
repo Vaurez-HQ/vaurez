@@ -36,7 +36,7 @@ function bisectRight(xs: number[], p: number): number {
 }
 
 // Each grid point's value: the v of the last point whose x is at or before it, null before any.
-function hold(xs: number[], vs: number[], grid: number[]): (number | null)[] {
+export function hold(xs: number[], vs: number[], grid: number[]): (number | null)[] {
   const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b] || a - b)
   const sx = order.map((i) => xs[i]), sv = order.map((i) => vs[i])
   return grid.map((p) => { const i = bisectRight(sx, p); return i ? sv[i - 1] : null })

@@ -139,6 +139,12 @@ function Svg({ c, d, w, h }: { c: ChartDecl; d: Drawn; w: number; h: number }) {
   )
 }
 
+// A chart's drawing in a w by h box at time t: the Dashboard's, and the editor's preview of the last run.
+export function ChartBody({ c, d, w, h, t, end }: { c: ChartDecl; d: Drawn; w: number; h: number; t: number; end: number }) {
+  return d.t ? <TimeChart c={c} d={d} w={w} h={h} start={c.window ? Math.max(0, t - c.window) : 0} stop={c.window ? Math.max(t, c.window) : end} />
+    : <Svg c={c} d={d} w={w} h={h} />
+}
+
 function Panel({ c, d, box, t, end }: { c: ChartDecl; d: Drawn; box: { x: number; y: number; w: number; h: number }; t: number; end: number }) {
   const legend = c.legend !== false
   const head = 24, foot = legend ? 20 : 0
@@ -147,8 +153,7 @@ function Panel({ c, d, box, t, end }: { c: ChartDecl; d: Drawn; box: { x: number
   return (
     <div className="dash-chart" data-chart={c.name} data-kind={c.kind} data-points={marks} style={{ left: box.x, top: box.y, width: box.w, height: box.h }}>
       <h4>{c.title ?? c.name}</h4>
-      {d.t ? <TimeChart c={c} d={d} w={w} h={h} start={c.window ? Math.max(0, t - c.window) : 0} stop={c.window ? Math.max(t, c.window) : end} />
-        : <Svg c={c} d={d} w={w} h={h} />}
+      <ChartBody c={c} d={d} w={w} h={h} t={t} end={end} />
       {legend && (
         <div className="plot-legend">
           {c.series.map((s, i) => {
