@@ -851,7 +851,7 @@ def _charts_problems(doc, pool_ids, block_ids, add):
     traced = {name(v) for v in items(doc, "vars") if v.get("traced", True) is not False}
     agents = {name(a): a for a in items(doc, "agents")}
     pops = {name(p): p.get("agent") for p in items(doc, "populations")}
-    kinds = {name(d): d.get("kind") for o in [doc, *(a for a in agents.values() if a.get("name") in pops.values())]
+    kinds = {name(d): d["kind"] if isinstance(d.get("kind"), str) and d["kind"] in DATA_KEYS else None for o in [doc, *(a for a in agents.values() if a.get("name") in pops.values())]
              for d in items(o, "data")}
 
     def leaves(agent, chart):
@@ -887,6 +887,8 @@ def _charts_problems(doc, pool_ids, block_ids, add):
                     return f"{agent}'s statechart {chart} has no leaf state {state!r}"
         if scope == "data" and id not in kinds:
             return f"no data element {id!r}"
+        if scope == "data" and kinds[id] is None:
+            return None  # its kind is reported where it is declared
         what = f"{_DATA_WORDS.get(kinds[id], 'data')} {id!r}" if scope == "data" else f"{scope} {id!r}"
         if chart_kind in _TIME_KINDS and scope == "data" and kinds[id] != "dataset":
             return f"a {chart_kind} cannot draw {what}; it takes a var, a population, a pool, a block, or a Data Set"

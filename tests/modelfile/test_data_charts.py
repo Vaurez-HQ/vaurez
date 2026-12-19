@@ -189,3 +189,29 @@ def test_a_bad_state_parent_with_a_state_source_is_a_problem_not_a_crash():
             {"name": "Calm"}, {"name": "Upset", "parent": parent}]}]}], "populations": [{"name": "ps", "agent": "P"}],
             "charts": [{"name": "c", "kind": "time_stack", "series": [{"source": ["population", "ps", "mood.Calm"]}]}]}
         assert any(p["where"].startswith("agents.P.statecharts.mood") for p in problems(doc))
+
+
+def _spots(node, path):
+    """Every path under `node`, the node itself included."""
+    yield path
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from _spots(v, [*path, k])
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _spots(v, [*path, i])
+
+
+def test_problems_never_raise_when_one_value_of_data_or_charts_is_replaced():
+    starts = [["data"], ["charts"], ["agents", 0, "data"]]
+    n = 0
+    for start in starts:
+        node = DOC
+        for k in start:
+            node = node[k]
+        for path in _spots(node, start):
+            for junk in ([], {}, 3, None):
+                doc = changed(path, junk)
+                assert isinstance(problems(doc), list), path
+                n += 1
+    assert n > 300
