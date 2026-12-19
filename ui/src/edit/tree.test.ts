@@ -19,3 +19,10 @@ test('Main first with its non-empty groups, then each agent type with its own', 
   expect(t[1].groups[0].rows[0].key).toBe('agents.Person.vars.legs')
   expect(t[1].key).toBe('agents.Person')
 })
+
+test('a block named space or main keeps its own row key, apart from the floor row and Main', () => {
+  const t = tree({ blocks: [{ id: 'space', type: 'Delay' }, { id: 'main', type: 'Sink' }], space: { places: [] } })
+  const keys = t[0].groups.flatMap((g) => g.rows.map((r) => r.key))
+  expect(keys).toEqual(['space', 'main', '#space'])
+  expect(t[0].key).toBe('#main')
+})

@@ -6,6 +6,9 @@ import { blocks, pools, type Doc } from './doc'
 import { agentTypes, AGENT_LISTS, elementKey, list, MAIN_LISTS, type List, type Owner } from './elements'
 import { spaceOf } from './space'
 
+// The tree's own rows: a # keeps them apart from block ids, which are Python identifiers.
+export const SPACE_ROW = '#space', MAIN_ROW = '#main'
+
 export const LIST_TITLE: Record<List, string> = { params: 'Parameters', vars: 'Variables', functions: 'Functions', events: 'Events', populations: 'Populations' }
 export const LIST_TYPE: Record<List, string> = { params: 'Parameter', vars: 'Variable', functions: 'Function', events: 'Event', populations: 'Population' }
 
@@ -23,10 +26,10 @@ export function tree(doc: Doc): Branch[] {
     { title: 'Blocks', rows: blocks(doc).map((b) => ({ key: b.id, label: b.id, type: b.type ?? '?' })) },
     { title: 'Pools', rows: pools(doc).map((p) => ({ key: p.id, label: p.id, type: 'Pool' })) },
     ...els(null, MAIN_LISTS),
-    { title: 'Space', rows: sp ? [{ key: 'space', label: `floor: ${sp.places.length} places, ${(sp.paths ?? []).length} paths`, type: 'Floor' }] : [] },
+    { title: 'Space', rows: sp ? [{ key: SPACE_ROW, label: `floor: ${sp.places.length} places, ${(sp.paths ?? []).length} paths`, type: 'Floor' }] : [] },
   ]
   return [
-    { owner: null, title: 'Main', key: 'main', groups: main.filter((g) => g.rows.length) },
+    { owner: null, title: 'Main', key: MAIN_ROW, groups: main.filter((g) => g.rows.length) },
     ...agentTypes(doc).map((a) => ({ owner: a.name, title: a.name, key: `agents.${a.name}`, groups: els(a.name, AGENT_LISTS).filter((g) => g.rows.length) })),
   ]
 }

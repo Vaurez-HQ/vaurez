@@ -8,7 +8,7 @@ import { Canvas, FLOOR } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
 import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
-import { Tree } from './Tree'
+import { MAIN_ROW, SPACE_ROW, Tree } from './Tree'
 import { FloorEdit, type Tool } from './FloorEdit'
 import { FloorPanel } from './FloorPanel'
 import { Menu } from './Menu'
@@ -422,6 +422,9 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     add(type, at.x - 80 + (n % 5) * 24, at.y - 28 + (n % 5) * 24)
   }
   const goTo = (where: string) => {
+    // a block or pool named `space` owns the problems that start with its id
+    const first = where.split('.')[0]
+    if (first === 'space' && find(doc, first)) { setFloor(false); setOwner(null); return setSelected(first) }
     // a problem about a place or a path shows it on the floor
     const id = /^space\.([A-Za-z_][A-Za-z0-9_]*)/.exec(where)?.[1]
     const sp = spaceOf(doc)
@@ -442,10 +445,10 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   }
 
   const fromTree = (key: string, to: Owner) => {
-    if (key === 'space') return openFloor()
+    if (key === SPACE_ROW) return openFloor()
     setFloor(false)
     setOwner(to)
-    setSelected(key === 'main' ? null : key)
+    setSelected(key === MAIN_ROW ? null : key)
   }
   // Rename, duplicate, and delete from the tree, for a block or pool, an element, or an agent type.
   const treeItems = ({ key, owner: o }: { key: string; owner: Owner }): [string, (() => void) | null][] => {
@@ -478,7 +481,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
         ['Delete', () => { change(remove(doc, [key])); setSelected(null) }],
       ]
     }
-    return [['Edit the floor', key === 'space' ? () => openFloor() : null]]
+    return [['Edit the floor', key === SPACE_ROW ? () => openFloor() : null]]
   }
   // What the canvas's moves and deletes do: blocks and pools, elements, and the floor apart.
   const moveOnCanvas = (to: Record<string, { x: number; y: number }>) => {
@@ -605,7 +608,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             <button role="tab" aria-selected={dock === 'palette'} className={dock === 'palette' ? 'on' : ''} onClick={() => setDock('palette')}>Palette</button>
           </div>
           {dock === 'model'
-            ? <Tree doc={doc} selected={floor ? 'space' : selected ?? (owner === null ? 'main' : `agents.${owner}`)} onSelect={fromTree} onMenu={(m) => setContext({ x: m.x, y: m.y, tree: { key: m.key, owner: m.owner } })} />
+            ? <Tree doc={doc} selected={floor ? SPACE_ROW : selected ?? (owner === null ? MAIN_ROW : `agents.${owner}`)} onSelect={fromTree} onMenu={(m) => setContext({ x: m.x, y: m.y, tree: { key: m.key, owner: m.owner } })} />
             : <Palette types={Object.keys(opened.catalog.types)} about={opened.catalog.about} onAdd={addAtMiddle} agentTab={owner !== null} />}
         </aside>
         <div className="centre">
