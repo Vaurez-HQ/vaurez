@@ -88,6 +88,7 @@ def per_rep(table) -> list:
              **_stations_rep(by_rep[rep], services, size, m["until"], m["warmup"]),
              **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"]),
              **_vars_rep(by_rep[rep], m["until"], m["warmup"]),
+             **_populations_rep(by_rep[rep], m["until"], m["warmup"]),
              **_custom_rep(by_rep[rep], m["warmup"])} for rep in range(m["replications"])]
 
 
@@ -300,6 +301,47 @@ def _vars_rep(rs, until, warm):
 LOST = '{"lost": true}'
 
 
+def _populations_rep(rs, until, warm):
+    """Per population: agents created and removed after warm, size over [warm, until] (time
+    average, max, final), and the mean time alive of removed agents created after warm."""
+    size, peak, created, removed, lives = {}, {}, defaultdict(int), defaultdict(int), defaultdict(list)
+    member = {}  # agent -> (population, t created)
+    for _, _, t, kind, e, b, _, _, _, data in rs:
+        if b is not None:
+            continue
+        if kind == "create" and data and '"population"' in data:
+            pop = json.loads(data)["population"]
+            member[e] = (pop, t)
+            s = size.setdefault(pop, _Step(warm))
+            created[pop] += t >= warm
+            delta = 1
+        elif kind == "destroy" and e in member:
+            pop, t0 = member.pop(e)
+            s = size[pop]
+            removed[pop] += t >= warm
+            if t0 >= warm:
+                lives[pop].append(t - t0)
+            delta = -1
+        else:
+            continue
+        if t > warm and pop not in peak:  # the size held at warm, before this change
+            peak[pop] = s.level
+        s.set(t, s.level + delta)
+        if t >= warm:
+            peak[pop] = max(peak.get(pop, s.level), s.level)
+    out = {}
+    for pop, s in size.items():
+        final = s.level
+        s.set(until, final)
+        out[("population", pop, "created")] = created[pop]
+        out[("population", pop, "removed")] = removed[pop]
+        out[("population", pop, "mean_size")] = s.area / (until - warm)
+        out[("population", pop, "max_size")] = peak.get(pop, final)
+        out[("population", pop, "final_size")] = final
+        out[("population", pop, "mean_time_alive")] = _mean(lives[pop])
+    return out
+
+
 def _one_rep(rs, blocks, until, warm):
     span = until - warm
     level, last, area, peak = defaultdict(int), defaultdict(float), defaultdict(float), defaultdict(int)
@@ -486,7 +528,7 @@ def _by_rep(rs, attr, waits_at, until, warm):
 
 
 COUNTS = ("created", "arrivals", "count", "sum")  # 0 in a replication without that group or field
-INTEGER = {"entries", "exits", "drops", "max_contents", "created", "destroyed", "dropped", "clones_created",
+INTEGER = {"removed", "max_size", "final_size", "entries", "exits", "drops", "max_contents", "created", "destroyed", "dropped", "clones_created",
            "batches_created", "seizes", "failures", "preemptions", "arrivals", "count"}
 
 
