@@ -18,6 +18,10 @@ export interface Drawn {
 }
 export type Points = { t: number[]; x: (number | null)[]; v: number[] }
 
+// The least and greatest of many numbers, folded: spreading them into Math.min overflows the stack past about 100k.
+export const least = (v: number[]) => v.reduce((a, b) => Math.min(a, b), Infinity)
+export const most = (v: number[]) => v.reduce((a, b) => Math.max(a, b), -Infinity)
+
 function bisectRight(xs: number[], p: number): number {
   let lo = 0, hi = xs.length
   while (lo < hi) {
@@ -102,8 +106,8 @@ export function chartData(graph: any, s: Sampled & { data?: Record<string, Point
       const lows: number[] = [], highs: number[] = []
       decls.forEach((d, i) => {
         const v = values[i]
-        if (d.low != null || v.length) lows.push(d.low != null ? d.low : Math.min(...v))
-        if (d.high != null || v.length) highs.push(d.high != null ? d.high : Math.max(...v))
+        if (d.low != null || v.length) lows.push(d.low != null ? d.low : least(v))
+        if (d.high != null || v.length) highs.push(d.high != null ? d.high : most(v))
       })
       if (!lows.length || !highs.length) {
         got.edges = []

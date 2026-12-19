@@ -39,3 +39,13 @@ test('live: a time chart reaches the playhead with the state; a bar takes the st
   const bar = { ...c, kind: 'bar' }
   expect(live({ name: 'c', kind: 'bar', values: [0, 0] }, bar, data.meta.graph, s, 12).values).toEqual([Object.keys(s.agents!).length, s.data!.d.v])
 })
+
+test('a histogram of many values draws: no spread of every value into Math.min or Math.max', () => {
+  const v = Array.from({ length: 200_000 }, (_, i) => i % 1000)
+  const t = v.map(() => 0)
+  const g = { data: [{ name: 'h', kind: 'histogram', bins: 4, low: null, high: null }],
+    charts: [{ name: 'c', kind: 'histogram', series: [{ source: ['data', 'h'] }] }] }
+  const [d] = chartData(g, { t: [0], data: { h: { t, x: v.map(() => null), v } } }, 0)
+  expect(d.edges).toEqual([0, 249.75, 499.5, 749.25, 999])
+  expect(d.counts![0].reduce((a, b) => a + b, 0)).toBe(200_000)
+})

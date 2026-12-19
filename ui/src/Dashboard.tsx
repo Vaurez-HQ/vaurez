@@ -3,7 +3,7 @@ import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import { getSeries } from './api'
 import { stack } from './charts'
-import { boxes, chartData, live, PALETTE, type ChartDecl, type Drawn } from './dashboard.ts'
+import { boxes, chartData, least, live, most, PALETTE, type ChartDecl, type Drawn } from './dashboard.ts'
 import type { State } from './replay'
 
 const fmt = (v: number | null | undefined) => (v === null || v === undefined ? 'none' : String(+v.toFixed(3)))
@@ -100,7 +100,7 @@ function Svg({ c, d, w, h }: { c: ChartDecl; d: Drawn; w: number; h: number }) {
   if (c.kind === 'histogram') {
     const e = d.edges!, counts = d.counts!
     if (!e.length) return <svg width={w} height={h} data-marks={0}><text x={w / 2} y={h / 2} textAnchor="middle" fontSize="11" fill="#6b7482">no values yet</text></svg>
-    const top = Math.max(1, ...counts.flat())
+    const top = Math.max(1, most(counts.flat()))
     const nb = e.length - 1, k = counts.length, bw = iw / nb
     return (
       <svg width={w} height={h} data-marks={counts.flat().reduce((a, b) => a + b, 0)}>
@@ -118,7 +118,7 @@ function Svg({ c, d, w, h }: { c: ChartDecl; d: Drawn; w: number; h: number }) {
   // plot: each series' points, joined in the order they were added
   const xs = d.x!.flat().filter((v): v is number => v !== null), ys = d.y!.flat().filter((v): v is number => v !== null)
   if (!xs.length) return <svg width={w} height={h} data-marks={0}><text x={w / 2} y={h / 2} textAnchor="middle" fontSize="11" fill="#6b7482">no values yet</text></svg>
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = c.y_min ?? Math.min(...ys), y1 = c.y_max ?? Math.max(...ys)
+  const x0 = least(xs), x1 = most(xs), y0 = c.y_min ?? least(ys), y1 = c.y_max ?? most(ys)
   const px = (v: number) => L + ((v - x0) / (x1 - x0 || 1)) * iw, py = (v: number) => T + ih - ((v - y0) / (y1 - y0 || 1)) * ih
   return (
     <svg width={w} height={h} data-marks={xs.length}>
