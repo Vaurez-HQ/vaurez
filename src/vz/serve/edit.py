@@ -2,6 +2,7 @@
 checks, saves, and renames the `.vz.json` documents in it, each request naming its file, and runs
 a document when asked. The document's code never runs in this process: a run is a
 child process (`vz.serve.runner`)."""
+import hashlib
 import itertools
 import json
 import math
@@ -324,17 +325,98 @@ def read_recipe(path: Path) -> dict:
 
 
 class Experiments:
-    """The experiment run, one at a time, as a child process."""
+    """The experiment run, one at a time, as a child process (`vz.serve.runner --experiment`). It
+    writes into a hidden folder beside the recipe; when it finishes, that folder becomes the kept
+    result `<name>.vzexp`, replacing the last. A cancel or a failure leaves the last result as it was."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self._proc = None
+        self._path = None  # the running recipe
         self._status = {"state": "idle", "id": 0}
+        self._started = 0.0
 
     def running(self, recipe: Path | None = None) -> bool:
         """Whether an experiment is going (that of `recipe`, when given)."""
         with self._lock:
-            return self._status["state"] == "running" and recipe in (None, self._status.get("path"))
+            return self._status["state"] == "running" and recipe in (None, self._path)
+
+    def status(self) -> dict:
+        with self._lock:
+            out = dict(self._status)
+        if out["state"] == "running":
+            out["elapsed"] = time.monotonic() - self._started
+        return out
+
+    def start(self, recipe: Path, kept: Path, name: str, file: str) -> dict:
+        with self._lock:
+            if self._status["state"] == "running":
+                raise HTTPException(409, "an experiment is already running")
+            id = self._status["id"] + 1
+            work = Path(tempfile.mkdtemp(dir=recipe.parent, prefix=".vz-experiment-"))
+            self._proc = subprocess.Popen(
+                [sys.executable, "-m", "vz.serve.runner", "--experiment", str(recipe), str(work)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self._path, self._started = recipe, time.monotonic()
+            self._status = {"state": "running", "id": id, "name": name, "file": file}
+            threading.Thread(target=self._follow, args=(self._proc, id, work, kept), daemon=True).start()
+        return self.status()
+
+    def cancel(self) -> dict:
+        with self._lock:
+            if self._status["state"] == "running":
+                self._status = {**self._status, "state": "cancelled"}
+                self._proc.kill()
+        return self.status()
+
+    def _follow(self, proc, id, work, kept):
+        """Read the run's lines until it ends, then keep its result or clear its folder."""
+        errors = []
+        reader = threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)  # drained, or a chatty model blocks
+        reader.start()
+        last = {}
+        for line in proc.stdout:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(message, dict):
+                continue
+            last = message
+            with self._lock:
+                if self._status["id"] != id or self._status["state"] != "running":
+                    continue
+                if "cases" in message:
+                    self._status = {**self._status, "cases": message["cases"], "reps": message["reps"], "done": 0}
+                elif "rep" in message:
+                    self._status = {**self._status, "case": message["case"], "rep": message["rep"]}
+                elif "finished" in message:
+                    self._status = {**self._status, "done": message["finished"] + 1}
+        proc.wait()
+        reader.join(timeout=2)
+        with self._lock:
+            ours = self._status["id"] == id and self._status["state"] == "running"
+            if ours and last.get("done"):
+                old = kept.with_name(f".{kept.name}.old-{id}")
+                try:
+                    if kept.exists():
+                        kept.rename(old)
+                    work.rename(kept)
+                    ended = {"state": "done"}
+                except OSError as ex:  # the folder went read-only, or the old result could not move
+                    if old.exists() and not kept.exists():
+                        old.rename(kept)
+                    ended = {"state": "failed", "error": f"the result could not be kept: {ex.strerror or ex}"}
+                shutil.rmtree(old, ignore_errors=True)
+            elif "error" in last:
+                ended = {"state": "failed", "error": last["error"]}
+            else:  # it died without a word: a crash, or killed from outside
+                tail = "".join(errors)[-2000:].strip()
+                ended = {"state": "failed", "error": f"the experiment stopped with exit code {proc.returncode}" +
+                         (f":\n{tail}" if tail else "")}
+            if ours:
+                self._status = {**self._status, **ended, "elapsed": time.monotonic() - self._started}
+        shutil.rmtree(work, ignore_errors=True)  # gone already when it became the kept result
 
     def close(self):
         with self._lock:
@@ -489,6 +571,8 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
     def post_run(body: Any = Body(None)):
         if not isinstance(body, dict) or not isinstance(body.get("doc"), dict):
             raise HTTPException(422, "expected {doc: a model document}")
+        if exps.running():
+            raise HTTPException(409, "an experiment is running")
         file = body.get("file")  # optional: names the trace download
         name = Path(file).name.removesuffix(SUFFIX) if isinstance(file, str) else ""
         return runs.start(body["doc"], name or "trace", file if isinstance(file, str) else None)
@@ -630,6 +714,60 @@ def create_app(root: Path, static_dir: Path | None, host: str | None = None) -> 
         except ModelFileError as ex:
             raise HTTPException(422, str(ex)) from None
         return experiments.choices(doc)
+
+    @app.post("/api/experiment/run")
+    def post_experiment_run(file: str, name: str):
+        model, path = recipe_path(file, name)
+        if not path.is_file():
+            raise HTTPException(404, f"no experiment {name} beside {file}")
+        if runs.status()["state"] == "running":
+            raise HTTPException(409, "a model run is going")
+        found = recipe_check(model, path)  # refused here with the problem the page shows
+        if found["problems"]:
+            p = found["problems"][0]
+            raise HTTPException(422, f"{p['where']}: {p['message']}")
+        return exps.start(path, kept(path), name, model.relative_to(root).as_posix())
+
+    @app.get("/api/experiment/run")
+    def get_experiment_run():
+        return exps.status()
+
+    @app.delete("/api/experiment/run")
+    def delete_experiment_run():
+        return exps.cancel()
+
+    def result_dir(file: str, name: str) -> tuple[Path, Path, Path]:
+        model, path = recipe_path(file, name)
+        out = kept(path)
+        if not (out / "results.json").is_file():
+            raise HTTPException(404, f"no kept result for experiment {name}")
+        return model, path, out
+
+    @app.get("/api/experiment/result")
+    def get_experiment_result(file: str, name: str):
+        model, path, out = result_dir(file, name)
+        data = json.loads((out / "results.json").read_text(encoding="utf-8"))
+        try:
+            spec = read_recipe(path)
+            recipe_changed = not experiments.same_json({k: v for k, v in spec.items() if k != "model"}, data["recipe"])
+        except ValueError:
+            recipe_changed = True
+        try:
+            model_changed = hashlib.sha256(model.read_bytes()).hexdigest() != data["model"].get("sha256")
+        except OSError:
+            model_changed = True
+        result = experiments.ExperimentResult(data)
+        return {"settings": result.settings, "version": data["version"],
+                "cases": [{k: v for k, v in c.items() if k != "replications"} for c in result.cases],
+                "summary": result.summary, "distributions": result.distributions, "swings": experiments.swings(data),
+                "recipe_changed": recipe_changed, "model_changed": model_changed}
+
+    @app.get("/api/experiment/result.csv")
+    def get_experiment_csv(file: str, name: str, table: str):
+        if table not in ("replications", "summary"):
+            raise HTTPException(400, f"table is replications or summary, not {table!r}")
+        _, _, out = result_dir(file, name)
+        return FileResponse(out / f"{table}.csv", media_type="text/csv", filename=f"{name}-{table}.csv")
 
     add_replay_routes(app, last_run)
     if static_dir is not None:
