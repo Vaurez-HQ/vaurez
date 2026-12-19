@@ -281,3 +281,25 @@ test('an edit made just before leaving the page is saved, under the name it was 
   await page.waitForTimeout(1000) // past the save's wait: nothing comes back under the old name
   expect(existsSync(join(dir, 'leave_me.vzexp.json'))).toBe(false)
 })
+
+test('Run after a failed save saves again, and refuses while the file does not hold the screen', async ({ page }) => {
+  const r = { vz_experiment: 1, model: 'mm1.vz.json', mode: 'variation', until: 200, seed: 3, replications: 2,
+    inputs: { servers: { kind: 'block', id: 'server', path: ['capacity'] } }, metrics: { done: ['system', '', 'destroyed'] }, grid: { servers: [1, 2] } }
+  writeFileSync(join(dir, 'unsaved.vzexp.json'), JSON.stringify(r))
+  await openModel(page, 'mm1.vz.json')
+  await openExp(page, 'unsaved')
+  const exp = page.getByLabel('Experiment unsaved')
+  const refuse = (route: import('@playwright/test').Route) => route.request().method() === 'PUT'
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail": "the disk said no"}' }) : route.fallback()
+  await page.route('**/api/experiment?*', refuse)
+  await exp.getByLabel('seed').fill('41')
+  await expect(exp.locator('[data-save]')).toHaveAttribute('data-save', 'not saved: the disk said no')
+  await exp.getByRole('button', { name: 'Run experiment' }).click()
+  await expect(exp.locator('[data-refused]')).toHaveText('Run refused: not saved: the disk said no')
+  await expect(exp.locator('[data-run]')).toHaveCount(0) // no run of the older file
+  await page.unroute('**/api/experiment?*', refuse)
+  await exp.getByRole('button', { name: 'Run experiment' }).click() // saves again, then runs what the screen shows
+  await expect(exp.locator('[data-run="done"]')).toBeVisible({ timeout: 60_000 })
+  expect(JSON.parse(readFileSync(join(dir, 'unsaved.vzexp.json'), 'utf8')).seed).toBe(41)
+  expect(JSON.parse(readFileSync(join(dir, 'unsaved.vzexp/results.json'), 'utf8')).seed).toBe('41')
+})

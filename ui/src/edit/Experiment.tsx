@@ -124,7 +124,8 @@ export function Experiment({ file, name, onProblems, onMode, trusted, onRan, flu
   const go = async () => {
     setRefused(null)
     if (!trusted()) return
-    await saves.flush() // the run reads the file: what is on the screen goes in it first
+    // the run reads the file: what is on the screen goes in it first, or there is no run of an older recipe
+    if (!(await saves.flush())) return setRefused(`not saved: ${saves.error()}`)
     startExperiment(file, name).then((s) => { mine.current = s.id; setRun(s) }, (e: Error) => setRefused(e.message))
   }
   const cancel = () => cancelExperiment().then(setRun, () => {})
