@@ -1,6 +1,7 @@
 """Model: holds blocks and connections, runs replications, produces a trace."""
 import numbers
 import random
+from collections import deque
 import warnings
 from collections import Counter
 from functools import cached_property
@@ -9,7 +10,8 @@ from importlib.metadata import version
 import simpy
 
 from vz.core import trace
-from vz.core.agent import MAIN_NAMES, Agent, Main, Population, event
+from vz.core.agent import MAIN_NAMES, Agent, Main, Population, _scope, event
+from vz.core.statechart import statechart
 from vz.core.callables import call
 from vz.core.entity import Entity
 from vz.core.errors import SimError
@@ -67,7 +69,9 @@ class Model:
         self.run_defaults = {}  # until, warmup, replications from a model file's "run"
         # Main's elements (agent layer); `main` is made fresh each replication.
         self.params, self.untraced, self.functions, self.populations, self.events = {}, {}, {}, {}, {}
+        self.statecharts = {}
         self.main = None
+        self._depth, self._mail, self._conds = 0, deque(), set()  # statecharts: actions under way, mail, conditions
 
     def _new_name(self, name, what):
         """A name for one of Main's elements: unique across them, the blocks, and the pools."""
@@ -76,7 +80,7 @@ class Model:
         if name in MAIN_NAMES or name.startswith("_"):
             raise ValueError(f"{what} {name!r}: {name!r} is a name main already has")
         for group in (self.params, self.vars, self.untraced, self.functions, self.populations, self.events,
-                      self.blocks, self.pools):
+                      self.statecharts, self.blocks, self.pools):
             if name in group:
                 raise ValueError(f"duplicate name {name!r}; names are unique across main's elements, blocks, and pools")
 
@@ -84,7 +88,8 @@ class Model:
         """Add a block or a ResourcePool. Ids are unique across both."""
         if item.id in self.blocks or item.id in self.pools:
             raise ValueError(f"duplicate id {item.id!r}")
-        if any(item.id in g for g in (self.params, self.untraced, self.functions, self.populations, self.events)) \
+        if any(item.id in g for g in (self.params, self.untraced, self.functions, self.populations, self.events,
+                                      self.statecharts)) \
                 or (item.id in self.vars and (self.params or self.populations or self.events)):
             raise ValueError(f"duplicate id {item.id!r}: main already has an element of that name")
         if item.model is not None:
@@ -110,7 +115,8 @@ class Model:
             raise ValueError("var name must be a non-empty string")
         if name in self.vars:
             raise ValueError(f"duplicate var {name!r}")
-        if self.params or self.untraced or self.functions or self.populations or self.events or not traced:
+        if self.params or self.untraced or self.functions or self.populations or self.events or self.statecharts \
+                or not traced:
             self._new_name(name, "var")
         if not traced:
             self.untraced[name] = initial
@@ -147,6 +153,16 @@ class Model:
         self._new_name(name, "event")
         self.events[name] = e = event(action, at=at, every=every, first=first, rate=rate, name=name)
         return e
+
+    def statechart(self, name, initial, states, transitions=()) -> statechart:
+        """A statechart of Main; see vz.core.statechart. Callables take `main`. Read as
+        `model.main.<name>`; each state change records a `custom` row {"statechart", "state"}."""
+        self._new_name(name, "statechart")
+        c = statechart(initial, states, transitions, name=name)
+        if any(t.trigger == "arrival" for t in c.transitions):
+            raise ValueError(f"statechart {name}: main does not move, so it has no arrival trigger")
+        self.statecharts[name] = c
+        return c
 
     @property
     def now(self):
@@ -248,6 +264,9 @@ class Model:
             **({"params": dict(self.params)} if self.params else {}),
             **({"populations": [{"name": p.name, "agent": p.agent.__name__} for p in self.populations.values()]}
                if self.populations else {}),
+            **({"statecharts": charts} if (charts := {
+                p.agent.__name__: {n: c.leaves for n, c in p.agent._vz.charts.items()}
+                for p in self.populations.values() if p.agent._vz.charts}) else {}),
         }
 
     def _elaborate(self):
@@ -287,6 +306,7 @@ class Model:
             self._seq = -1
             self._next_id = 0
             self._dispatch = Dispatcher(self)
+            self._depth, self._mail, self._conds = 0, deque(), set()
             for x in (*self.pools.values(), *self.blocks.values()):
                 x._setup()
             for v in self.vars.values():
@@ -297,10 +317,13 @@ class Model:
             for x in (*self.pools.values(), *self.blocks.values()):
                 x._start()
             try:
-                for p in self.populations.values():
-                    p._start()
-                for h in vars(self.main.events).values():
-                    h._start()
+                with _scope(self):
+                    for p in self.populations.values():
+                        p._start()
+                    for h in vars(self.main.events).values():
+                        h._start()
+                    for c in self.main._charts.values():
+                        c._start()
                 self.env.run(until=until)
             except Exception as ex:
                 _locate(ex, self)
@@ -325,7 +348,7 @@ def _locate(ex, model):
             obj = obj if isinstance(obj, (Block, ResourcePool)) else getattr(obj, "block", None)
             if isinstance(obj, (Block, ResourcePool)):
                 where, element = obj, None
-            elif frame.f_globals.get("__name__") != "vz.core.agent":  # an agent's or main's own code
+            elif frame.f_globals.get("__name__") not in ("vz.core.agent", "vz.core.statechart"):  # user code
                 code = frame.f_code
                 first = frame.f_locals.get(code.co_varnames[0]) if code.co_argcount else None
                 if isinstance(first, (Agent, Main)):
@@ -336,7 +359,8 @@ def _locate(ex, model):
         where, element = marked  # a lambda action names its element by the mark
     if isinstance(where, (Agent, Main)):
         owner = "main" if isinstance(where, Main) else f"agent type {type(where).__name__!r} ({where!r})"
-        place = f"{owner}, {element}" if element.startswith(("event ", "on_", "a call")) or element.startswith("<") \
+        place = f"{owner}, {element}" if element.startswith(("event ", "on_", "a call", "statechart ")) \
+            or element.startswith("<") \
             else f"{owner}, function {element!r}"
     else:
         place = f"block {where.id!r}" if isinstance(where, Block) else f"pool {where.id!r}" if where else "the model"

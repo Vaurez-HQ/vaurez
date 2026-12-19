@@ -90,6 +90,7 @@ def per_rep(table) -> list:
              **_pools_rep(by_rep[rep], pools, m["until"], m["warmup"]),
              **_vars_rep(by_rep[rep], m["until"], m["warmup"]),
              **_populations_rep(by_rep[rep], m["until"], m["warmup"], pops),
+             **_states_rep(by_rep[rep], m["until"], m["warmup"], m["graph"]),
              **_custom_rep(by_rep[rep], m["warmup"])} for rep in range(m["replications"])]
 
 
@@ -343,6 +344,48 @@ def _populations_rep(rs, until, warm, pops=()):
         out[("population", pop, "max_size")] = peak.get(pop, final)
         out[("population", pop, "final_size")] = final
         out[("population", pop, "mean_time_alive")] = _mean(lives[pop])
+    return out
+
+
+def _states_rep(rs, until, warm, graph):
+    """Per population and statechart (the header's `statecharts`): the number of its agents in
+    each leaf state over [warm, until] (time average, `<chart>.<state>.mean`) and at the end
+    (`.final`). Composite states are not summed."""
+    charts = graph.get("statecharts")
+    if not charts:
+        return {}
+    pops = {p["name"]: charts[p["agent"]] for p in graph.get("populations", []) if p["agent"] in charts}
+    count = {(p, c, s): _Step(warm) for p, cs in pops.items() for c, leaves in cs.items() for s in leaves}
+    now = {}  # agent -> (population, {chart: state})
+    for _, _, t, kind, e, b, _, _, _, data in rs:
+        if b is not None or (kind != "destroy" and not data):
+            continue
+        if kind == "create":
+            d = json.loads(data)
+            pop = d.get("population")
+            if pop in pops:
+                held = {c: d["attrs"][c] for c in pops[pop]}
+                now[e] = (pop, held)
+                for c, st in held.items():
+                    count[pop, c, st].set(t, count[pop, c, st].level + 1)
+        elif kind == "attr" and e in now:
+            pop, held = now[e]
+            for c, st in json.loads(data).items():
+                if c in held:
+                    old = count[pop, c, held[c]]
+                    old.set(t, old.level - 1)
+                    held[c] = st
+                    count[pop, c, st].set(t, count[pop, c, st].level + 1)
+        elif kind == "destroy" and e in now:
+            pop, held = now.pop(e)
+            for c, st in held.items():
+                count[pop, c, st].set(t, count[pop, c, st].level - 1)
+    out = {}
+    for (pop, c, st), s in count.items():
+        final = s.level
+        s.set(until, final)
+        out[("population", pop, f"{c}.{st}.mean")] = s.area / (until - warm)
+        out[("population", pop, f"{c}.{st}.final")] = final
     return out
 
 

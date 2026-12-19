@@ -1,0 +1,38 @@
+"""Bass diffusion as a statechart: each person is Potential or Adopter. Advertising turns a
+potential adopter at rate p; an adopter contacts a random person at rate c, and a potential
+adopter told "buy" adopts with probability f (so q = c f). Time is in days.
+The numbers are the AnyLogic lab model's (N 5000, p 0.1, c 1, f 0.1); EXPECTED and results are in
+docs/dogfood/bass.md, the acceptance run in bench/bass.py."""
+from vz import Agent, Model, state, statechart, transition
+
+
+class Person(Agent):
+    adoption = statechart(initial="Potential", states=[
+        state("Potential"),
+        state("Adopter", on_enter=lambda self: self.main.count_adopter()),
+    ], transitions=[
+        transition("Potential", "Adopter", rate=lambda self: self.main.p, name="ad"),
+        transition("Potential", "Adopter", message="buy", guard=lambda self: self.rng.random() < self.main.f,
+                   name="word_of_mouth"),
+        transition("Adopter", "Adopter", internal=True, rate=lambda self: self.main.c,
+                   action=lambda self: self.send("buy", self.population.random()), name="contact"),
+    ])
+
+
+def count_adopter(main):
+    main.adopters += 1
+
+
+def make(n=5000, p=0.1, c=1.0, f=0.1, seed=1):
+    m = Model(seed=seed)
+    m.param("p", p)  # advertising, per day
+    m.param("c", c)  # contacts per adopter per day
+    m.param("f", f)  # the chance a contact adopts
+    m.var("adopters", 0)
+    m.function(count_adopter)
+    m.population("people", Person, size=n)
+    m.run_defaults = {"until": 40, "replications": 30}
+    return m
+
+
+model = make()

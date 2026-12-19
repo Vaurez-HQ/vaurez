@@ -21,6 +21,9 @@ from vz.core.block import ON_FULL
 from vz.core.entity import Entity, traced
 from vz.core.errors import SimError
 from vz.core.model import Model
+from vz.core.statechart import TRIGGERS as SC_TRIGGERS
+from vz.core.statechart import branch as sc_branch, final as sc_final, state as sc_state
+from vz.core.statechart import statechart as Statechart, transition as sc_transition
 from vz.resources.pool import CLOCKS, ResourcePool
 from vz.space import Space, look_problems, shapes_problems, style_problems
 
@@ -106,7 +109,7 @@ def _defaults(cls) -> dict:
 _CLASSES = {**{name: getattr(blocks, name) for name in blocks.__all__}, "ResourcePool": ResourcePool}
 _DEFAULTS = {name: _defaults(cls) for name, cls in _CLASSES.items()}
 _TOP = ("vz_model", "name", "notes", "seed", "run", "entities", "params", "vars", "functions", "events", "populations",
-        "agents", "code", "space", "pools", "blocks", "connections")
+        "statecharts", "agents", "code", "space", "pools", "blocks", "connections")
 _RUN = ("until", "warmup", "replications")
 # Names the engine sets or reads on an entity, which a traced attr would shadow: the class's own,
 # plus what Entity.__init__, Model.new_entity, and Batch set on instances.
@@ -447,8 +450,8 @@ def problems(doc) -> list:
     the catalog only: runs no code, builds nothing, never raises on a bad document."""
     out = []
 
-    def add(where, message):
-        out.append({"where": where, "message": message})
+    def add(where, message, warning=False):
+        out.append({"where": where, "message": message, **({"warning": True} if warning else {})})
 
     def objects(key):
         """The (index, object) items of the top-level list `key`, reporting anything else."""
@@ -594,6 +597,11 @@ def problems(doc) -> list:
     return out
 
 
+def errors(found) -> list:
+    """The problems that stop a build: all but the warnings (an unreachable state)."""
+    return [p for p in found if not p.get("warning")]
+
+
 def _is_code(v) -> bool:
     return isinstance(v, dict) and set(v) == {"code"}
 
@@ -701,7 +709,7 @@ def _agents_problems(doc, entity_names, add) -> dict:
         if name in _PROVIDED or name == "model":
             add(f"{label}.name", f"{name!r} is a name the code already has")
         for key in item:
-            if key not in ELEMENTS["agent"]:
+            if key not in ELEMENTS["agent"] and key != "statecharts":
                 add(f"{label}.{key}", f"unknown key for an agent type; allowed: {', '.join(ELEMENTS['agent'])}")
         for key in _ACTIONS:
             if key in item and not _lines(item[key]):
@@ -718,6 +726,14 @@ def _agents_problems(doc, entity_names, add) -> dict:
                 if key in ("params", "vars"):
                     fields.add(n)
                 _element_problems(where, el, kind, add)
+        for where, el in _elements(item, "statecharts", f"{label}.statecharts", add):
+            n = el["name"]
+            if n in seen:
+                add(where, f"duplicate name {n!r} in agent type {name}")
+            elif n in _ENGINE or n in vars(Agent):
+                add(f"{where}.name", f"the engine uses the name {n!r} on an agent")
+            seen.add(n)
+            _chart_problems(where, el, add)
         out[name] = fields
     return out
 
@@ -734,6 +750,213 @@ def _main_problems(doc, agents, entity_names, block_ids, add):
                 add(f"{where}.name", f"{n!r} is a name main already has")
             seen.add(n)
             _element_problems(where, item, kind, add, agents=agents if kind == "population" else None, main=True)
+    for where, item in _elements(doc, "statecharts", "statecharts", add):
+        n = item["name"]
+        if n in seen or n in block_ids:
+            add(where, f"duplicate name {n!r}; names are unique across main's elements, blocks, and pools")
+        elif n in MAIN_NAMES:
+            add(f"{where}.name", f"{n!r} is a name main already has")
+        seen.add(n)
+        _chart_problems(where, item, add, main=True)
+
+
+_CHART = ("name", "initial", "states", "transitions", "x", "y")
+STATE_KEYS = ("name", "kind", "parent", "initial", "on_enter", "on_exit", "x", "y", "w", "h", "fill")
+TRANSITION_KEYS = ("name", "from", "to", "trigger", *SC_TRIGGERS, "guard", "action", "internal", "default")
+STATE_KINDS = ("state", "branch", "final")
+_NOT_ON = {"branch": ("initial", "on_enter", "on_exit"), "final": ("initial", "on_exit")}
+
+
+def _chart_problems(where, c, add, main=False):
+    """The problems of one statechart (an agent type's or main's). Never raises on any JSON value."""
+    bad = []
+
+    def add(where, message, warning=False, _add=add):
+        bad.append(where)
+        _add(where, message, warning)
+
+    def show(v):
+        return repr(v) if isinstance(v, str) else json.dumps(v)[:60]
+
+    for key in c:
+        if key not in _CHART:
+            add(f"{where}.{key}", f"unknown key for a statechart; allowed: {', '.join(_CHART)}")
+    for key in ("x", "y"):
+        if key in c and not _num(c[key]):
+            add(f"{where}.{key}", "must be a number")
+
+    def items(key):
+        v = c.get(key, [])
+        if isinstance(v, list):
+            return v
+        add(f"{where}.{key}", "must be a list")
+        return []
+
+    by, kinds = {}, {}
+    for i, st in enumerate(items("states")):
+        sw = f"{where}.states[{i}]"
+        if not isinstance(st, dict):
+            add(sw, "must be an object")
+            continue
+        name = st.get("name")
+        if not isinstance(name, str) or not name:
+            add(f"{sw}.name", f"needs a name: a non-empty string, got {json.dumps(name)[:60]}")
+            continue
+        sw = f"{where}.states.{name}"
+        if name in by:
+            add(sw, f"two states named {name!r}")
+            continue
+        by[name] = st
+        kind = st.get("kind", "state")
+        if not (isinstance(kind, str) and kind in STATE_KINDS):
+            add(f"{sw}.kind", f"must be one of {', '.join(STATE_KINDS)}")
+            kind = "state"
+        kinds[name] = kind
+        for key, v in st.items():
+            if key not in STATE_KEYS:
+                add(f"{sw}.{key}", f"unknown key for a state; allowed: {', '.join(STATE_KEYS)}")
+            elif key in _NOT_ON.get(kind, ()):
+                add(f"{sw}.{key}", f"a {kind} has no {key}")
+            elif key in ("on_enter", "on_exit") and not _lines(v):
+                add(f"{sw}.{key}", "must be Python: a string, or a list of lines")
+            elif key in ("x", "y", "w", "h") and not _num(v):
+                add(f"{sw}.{key}", "must be a number")
+            elif key == "fill" and not isinstance(v, str):
+                add(f"{sw}.{key}", "must be a colour, a string")
+    children = {n: [] for n in by}
+    for n, st in by.items():
+        p = st.get("parent")
+        if p is None:
+            continue
+        if not isinstance(p, str) or p not in by:
+            add(f"{where}.states.{n}.parent", f"no state {show(p)}")
+        elif kinds[p] != "state":
+            add(f"{where}.states.{n}.parent", f"{p} is a {kinds[p]}; a parent must be a state")
+        else:
+            children[p].append(n)
+    for n in by:
+        seen, x = set(), n
+        while x in children and x not in seen:
+            seen.add(x)
+            x = next((p for p, cs in children.items() if x in cs), None)
+        if x is not None and x in seen:
+            add(f"{where}.states.{n}.parent", f"parent loop through {x!r}")
+            children = {k: [] for k in by}  # nothing below may walk the loop
+            break
+    for n, st in by.items():
+        ini = st.get("initial")
+        if children[n] and ini is None:
+            add(f"{where}.states.{n}", f"composite state {n} needs an initial child")
+        elif ini is not None and kinds[n] == "state":
+            if not children[n]:
+                add(f"{where}.states.{n}.initial", f"{n} has no children, so no initial")
+            elif not isinstance(ini, str) or ini not in children[n]:
+                add(f"{where}.states.{n}.initial", f"{show(ini)} is not a child of {n}")
+            elif kinds[ini] == "branch":
+                add(f"{where}.states.{n}.initial", f"{ini!r} is a branch")
+    ini = c.get("initial")
+    if ini is None:
+        add(f"{where}.initial", "no initial state")
+    elif not isinstance(ini, str) or ini not in by:
+        add(f"{where}.initial", f"no state {show(ini)}")
+    elif kinds[ini] == "branch":
+        add(f"{where}.initial", f"{ini!r} is a branch")
+    out, names = {n: [] for n in by}, set()
+    for i, t in enumerate(items("transitions")):
+        tw = f"{where}.transitions[{i}]"
+        if not isinstance(t, dict):
+            add(tw, "must be an object")
+            continue
+        if "name" in t:
+            if not _is_name(t["name"]):
+                add(f"{tw}.name", f"must be a Python identifier, got {json.dumps(t['name'])[:60]}")
+            elif t["name"] in names:
+                add(f"{tw}.name", f"two transitions named {t['name']!r}")
+            else:
+                names.add(t["name"])
+                tw = f"{where}.transitions.{t['name']}"
+        for key in t:
+            if key not in TRANSITION_KEYS:
+                add(f"{tw}.{key}", f"unknown key for a transition; allowed: {', '.join(TRANSITION_KEYS)}")
+        ends = []
+        for key in ("from", "to"):
+            v = t.get(key)
+            if key not in t:
+                add(f"{tw}.{key}", "missing")
+            elif not isinstance(v, str) or v not in by:
+                add(f"{tw}.{key}", f"no state {show(v)}")
+            else:
+                ends.append(v)
+        src = t["from"] if len(ends) == 2 or (ends and ends[0] == t.get("from")) else None
+        given = [k for k in SC_TRIGGERS if k in t]
+        for key in ("internal", "default"):
+            if key in t and not isinstance(t[key], bool):
+                add(f"{tw}.{key}", "must be true or false")
+        if src is not None and kinds[src] == "branch":
+            if "trigger" in t or set(given) - {"condition"}:
+                add(tw, f"a transition out of branch {src} takes no trigger, only a condition or default")
+            elif ("condition" in t) == (t.get("default") is True):
+                add(tw, f"out of branch {src} it needs a condition or default: true, one of them")
+            for key in ("guard", "internal"):
+                if t.get(key) not in (None, False):
+                    add(f"{tw}.{key}", f"a transition out of branch {src} has no {key}")
+            out[src].append(t)
+        else:
+            if src is not None and kinds[src] == "final":
+                add(f"{tw}.from", f"no transition leaves final state {src}")
+            if t.get("default") is True:
+                add(f"{tw}.default", "default only goes out of a branch")
+            trig = t.get("trigger")
+            if "trigger" not in t:
+                add(f"{tw}.trigger", f"missing: one of {', '.join(SC_TRIGGERS)}")
+            elif not (isinstance(trig, str) and trig in SC_TRIGGERS):
+                add(f"{tw}.trigger", f"must be one of {', '.join(SC_TRIGGERS)}")
+            else:
+                if trig == "arrival" and main:
+                    add(f"{tw}.trigger", "main does not move, so it has no arrival trigger")
+                if trig != "arrival" and trig not in t:
+                    add(f"{tw}.{trig}", f"a {trig} transition needs {trig}")
+                extra = [k for k in given if k != trig]
+                if extra:
+                    add(tw, f"two triggers: {trig} and {' and '.join(extra)}; give one")
+            if src is not None:
+                out[src].append(t)
+        if t.get("internal") is True and len(ends) == 2 and ends[0] != ends[1]:
+            add(tw, "an internal transition goes from a state to itself")
+        for key in ("timeout", "rate"):
+            if key in t and not (_is_code(t[key]) and isinstance(t[key]["code"], str) or _num(t[key]) and t[key] >= 0):
+                add(f"{tw}.{key}", 'must be a number >= 0 or {"code": "<python expression>"}')
+        for key in ("condition", "guard"):
+            if key in t and not (_is_code(t[key]) and isinstance(t[key]["code"], str)):
+                add(f"{tw}.{key}", 'must be {"code": "<python expression>"}')
+        if "message" in t and not (_is_code(t["message"]) and isinstance(t["message"]["code"], str)
+                                   or not _is_code(t["message"]) and _json_value(t["message"]) and t["message"] is not None):
+            add(f"{tw}.message", 'must be a JSON value or {"code": "<python expression of self and msg>"}')
+        if "arrival" in t and t["arrival"] is not True:
+            add(f"{tw}.arrival", "must be true (or leave it out)")
+        if "action" in t and not _lines(t["action"]):
+            add(f"{tw}.action", "must be Python: a string, or a list of lines")
+    for n, kind in kinds.items():
+        if kind == "branch":
+            if not out[n]:
+                add(f"{where}.states.{n}", f"branch {n} has no transition out")
+            elif any(t.get("default") is True for t in out[n][:-1]):
+                add(f"{where}.states.{n}", f"branch {n}: default must be the last of its transitions")
+    if not bad:  # a warning, not an error, and only on a chart with no error: an unreachable state stops nothing
+        reach, todo = set(), [ini]
+        while todo:
+            n = todo.pop()
+            x = n
+            while x is not None and x not in reach:  # entering a state enters its ancestors
+                reach.add(x)
+                x = by[x].get("parent") if by[x].get("parent") in by else None
+            ini_child = by[n].get("initial")
+            if children[n] and isinstance(ini_child, str) and ini_child in children[n]:
+                todo.append(ini_child)
+            todo += [t["to"] for t in out[n] if isinstance(t.get("to"), str) and t["to"] in by and t["to"] not in reach]
+        for n in by:
+            if n not in reach:
+                add(f"{where}.states.{n}", "unreachable: no transition leads to it", warning=True)
 
 
 # ponytail: catches every Exception and SystemExit; a document's own BaseException subclass would
@@ -808,7 +1031,7 @@ def build(doc: dict) -> Model:
     """The Model a document describes. Raises ModelFileError with every problem from `problems`,
     or, if there are none, with every problem met while building (a constructor's refusal, a
     port that does not exist, a connection the model refuses)."""
-    found = problems(doc)
+    found = errors(problems(doc))
     if found:
         raise ModelFileError(found)
     doc = copy.deepcopy(doc)  # an entity attr default is the document's own list; a run must not change it
@@ -1007,6 +1230,11 @@ def _build_elements(doc, model, ns, found):
                 where = f"{label}.{key}"
                 got = attempt(where, lambda: _function(a[key], key, "", where, ns))
                 ok, attrs[key] = ok and got is not None, got
+        for c in a.get("statecharts", []):
+            where = f"{label}.statecharts.{c['name']}"
+            got = _chart(c, where, ns, found)
+            made = got and attempt(where, lambda: Statechart(*got, name=c["name"]))
+            ok, attrs[c["name"]] = ok and made is not None, made
         if ok:
             cls = attempt(label, lambda: type(name, (Agent,), attrs))
             if cls is not None:
@@ -1030,11 +1258,77 @@ def _build_elements(doc, model, ns, found):
         got = attempt(where, lambda: _event(e, where, ns))
         if got is not None:
             attempt(where, lambda: model.event(e["name"], got[0], **got[1]))
+    for c in doc.get("statecharts", []):
+        where = f"statecharts.{c['name']}"
+        got = _chart(c, where, ns, found)
+        if got is not None:
+            attempt(where, lambda: model.statechart(c["name"], *got))
     for p in doc.get("populations", []):
         where = f"populations.{p['name']}"
         init = {k: attempt(f"{where}.init.{k}", lambda: _value(v, f"{where}.init.{k}", ns))
                 for k, v in p.get("init", {}).items()}
         attempt(where, lambda: model.population(p["name"], ns[p["agent"]], p.get("size", 0), init))
+
+
+def _code_fn(v, args, where, ns):
+    """`lambda args: (code)` made in the code namespace; a syntax error is a ValueError."""
+    try:
+        fn = eval(compile(f"lambda {args}: ({v['code']})", f"<{where}>", "eval"), ns)
+    except SyntaxError as ex:
+        raise ValueError(f"SyntaxError: {ex.msg}") from None
+    fn.vz_source = v["code"]
+    return fn
+
+
+def _chart(c, where, ns, found):
+    """(initial, states, transitions) of one statechart document; None, with what failed in `found`."""
+    name, n0 = c["name"], len(found)
+
+    def attempt(at, make):
+        try:
+            return make()
+        except _BUILD_ERRORS as ex:
+            found.append({"where": at, "message": str(ex) if isinstance(ex, (ValueError, TypeError, SimError))
+                          else f"{type(ex).__name__}: {ex}"})
+
+    def body(v, at, label):
+        if v is None or not str(code_text(v)).strip():
+            return None
+        return attempt(at, lambda: _function(v, "action", "", at, ns, label=f"statechart {name}, {label}"))
+
+    states = []
+    for st in c.get("states", []):
+        sw, n = f"{where}.states.{st['name']}", st["name"]
+        kind = st.get("kind", "state")
+        enter = body(st.get("on_enter"), f"{sw}.on_enter", f"state {n} on_enter")
+        if kind == "branch":
+            states.append(sc_branch(n, st.get("parent")))
+        elif kind == "final":
+            states.append(sc_final(n, st.get("parent"), enter))
+        else:
+            leave = body(st.get("on_exit"), f"{sw}.on_exit", f"state {n} on_exit")
+            states.append(sc_state(n, st.get("parent"), enter, leave, st.get("initial")))
+    transitions = []
+    for i, t in enumerate(c.get("transitions", [])):
+        tw = f"{where}.transitions.{t['name']}" if "name" in t else f"{where}.transitions[{i}]"
+        kw = {"internal": t.get("internal", False), "default": t.get("default", False), "name": t.get("name")}
+        for key in ("timeout", "rate"):
+            if key in t:
+                kw[key] = attempt(f"{tw}.{key}", lambda: _number(t[key], f"{tw}.{key}", ns))
+        for key in ("condition", "guard"):
+            if key in t:
+                kw[key] = attempt(f"{tw}.{key}", lambda: _code_fn(t[key], "self", f"{tw}.{key}", ns))
+        if "message" in t:
+            m = t["message"]
+            kw["message"] = attempt(f"{tw}.message", lambda: _code_fn(m, "self, msg", f"{tw}.message", ns)) \
+                if _is_code(m) else copy.deepcopy(m)
+        if t.get("trigger") == "arrival":
+            kw["arrival"] = True
+        kw["action"] = body(t.get("action"), f"{tw}.action", f"transition {t.get('name') or t['from'] + '->' + t['to']} action")
+        transitions.append(sc_transition(t["from"], t["to"], **kw))
+    if len(found) > n0:
+        return None
+    return c["initial"], states, transitions
 
 
 def _unique(pairs):
@@ -1146,4 +1440,6 @@ def describe() -> dict:
         "elements": {kind: [{"name": key, "kind": f.kind, "options": list(f.options)} for key, f in fields.items()]
                      for kind, fields in ELEMENTS.items()},
         "triggers": {t: list(keys) for t, keys in TRIGGER_KEYS.items()},
+        "statecharts": {"chart": list(_CHART), "state": list(STATE_KEYS), "transition": list(TRANSITION_KEYS),
+                        "kinds": list(STATE_KINDS), "triggers": list(SC_TRIGGERS)},
     }

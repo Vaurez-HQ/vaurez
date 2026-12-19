@@ -101,7 +101,7 @@ def _file_model(path, declared):
         doc = modelfile.read(path)
     except modelfile.ModelFileError as ex:
         _fail("model", str(ex))
-    found = modelfile.problems(doc)  # first: binding below trusts the document's shape
+    found = modelfile.errors(modelfile.problems(doc))  # first: binding below trusts the document's shape
     if found:
         _fail("model", "; ".join(f"{p['where']}: {p['message']}" for p in found))
     targets, defaults, taken = {}, {}, {}
@@ -124,7 +124,7 @@ def _file_model(path, declared):
         return d
 
     def check(name, value):
-        found = modelfile.problems(applied({name: value}))
+        found = modelfile.errors(modelfile.problems(applied({name: value})))
         return "; ".join(f"{p['where']}: {p['message']}" for p in found) or None
 
     ids = {"block": {x["id"]: x["type"] for x in doc.get("blocks", [])}, "pool": {x["id"] for x in doc.get("pools", [])},
@@ -247,9 +247,17 @@ def _settings(spec):
             _fail(where, f"scope must be one of {', '.join(FAMILIES)}; got {scope!r}")
         if scope == "system" and id:
             _fail(where, 'a system metric has the id ""')
-        if metric not in FAMILIES[scope]:
-            _fail(where, f"no {scope} metric {metric!r}; there are {', '.join(FAMILIES[scope])}")
+        if metric not in FAMILIES[scope] and not (scope == "population" and _chart_metric(metric)):
+            more = ", and <statechart>.<state>.mean or .final" if scope == "population" else ""
+            _fail(where, f"no {scope} metric {metric!r}; there are {', '.join(FAMILIES[scope])}{more}")
     return mode, float(until), float(warmup)
+
+
+def _chart_metric(metric):
+    """(chart, state) of a population metric `<chart>.<state>.mean` or `.final`; None otherwise."""
+    chart, _, rest = metric.partition(".")
+    state, _, stat = rest.rpartition(".")
+    return (chart, state) if chart and state and stat in ("mean", "final") else None
 
 
 def _known(metrics, ids):
@@ -258,6 +266,15 @@ def _known(metrics, ids):
     for name, (scope, id, metric) in metrics.items():
         if scope != "system" and id not in ids[scope]:
             raise ExperimentError(f"metrics.{name}: no {scope} {id!r} in the model")
+        chart = scope == "population" and metric not in FAMILIES["population"] and _chart_metric(metric)
+        if chart and hasattr(ids["population"], "get") and hasattr(ids["population"].get(id), "agent"):
+            agent = ids["population"][id].agent  # a model the factory made: its statecharts are known
+            leaves = getattr(agent._vz.charts.get(chart[0]), "leaves", None)
+            if leaves is None:
+                raise ExperimentError(f"metrics.{name}: {agent.__name__} has no statechart {chart[0]!r}")
+            if chart[1] not in leaves:
+                raise ExperimentError(f"metrics.{name}: {agent.__name__} has no leaf state {chart[1]!r} in "
+                                      f"statechart {chart[0]}; its leaf states are {', '.join(leaves)}")
         if scope == "block" and ids["block"][id] not in ONLY_AT.get(metric, (ids["block"][id],)):
             raise ExperimentError(f"metrics.{name}: block {id!r} is a {ids['block'][id]}; {metric} is only "
                                   f"measured at {' and '.join(ONLY_AT[metric])}")

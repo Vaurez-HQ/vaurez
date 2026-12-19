@@ -11,6 +11,7 @@ import math
 import numbers
 import types
 
+from vz.core import statechart as sc
 from vz.core.callables import call
 from vz.core.entity import Entity, traced
 from vz.core.errors import SimError
@@ -136,11 +137,30 @@ def _label(owner) -> str:
     return "main" if isinstance(owner, Main) else f"agent type {type(owner).__name__!r}"
 
 
+class _scope:
+    """An action under way. When the outermost one ends, statecharts settle: conditions are
+    checked and messages delivered (`statechart.settle`); with neither, nothing happens."""
+    __slots__ = ("m",)
+
+    def __init__(self, m):
+        self.m = m
+
+    def __enter__(self):
+        self.m._depth += 1
+
+    def __exit__(self, kind, *_):
+        m = self.m
+        m._depth -= 1
+        if kind is None and not m._depth and (m._mail or m._conds):
+            sc.settle(m)
+
+
 def _act(owner, element, fn, *args):
     """Run one action of `owner`. One that raises is marked with its owner and element for the
     run's error note; one that yields is refused (actions take no time)."""
     try:
-        got = fn(*args)
+        with _scope(_model(owner)):
+            got = fn(*args)
     except Exception as ex:
         if not hasattr(ex, "_vz_where"):
             ex._vz_where = (owner, element)
@@ -236,10 +256,10 @@ _ENGINE = {"id", "block", "created_at", "held", "at", "members", "clone_of", "cl
 
 
 def _declared(cls):
-    params, vars_, events = {}, {}, {}
+    params, vars_, events, charts = {}, {}, {}, {}
     for c in reversed(cls.__mro__):
         for n, v in vars(c).items():
-            for group in (params, vars_, events):
+            for group in (params, vars_, events, charts):
                 group.pop(n, None)
             if isinstance(v, param):
                 params[n] = v
@@ -247,7 +267,9 @@ def _declared(cls):
                 vars_[n] = v
             elif isinstance(v, event):
                 events[n] = v
-    return types.SimpleNamespace(params=params, vars=vars_, events=events)
+            elif isinstance(v, sc.statechart):
+                charts[n] = v
+    return types.SimpleNamespace(params=params, vars=vars_, events=events, charts=charts)
 
 
 class Agent(Entity):
@@ -259,7 +281,7 @@ class Agent(Entity):
     def __init_subclass__(cls, **kw):
         super().__init_subclass__(**kw)
         cls._vz = d = _declared(cls)
-        for n in (*d.params, *d.vars, *d.events):
+        for n in (*d.params, *d.vars, *d.events, *d.charts):
             if n in _ENGINE or n.startswith("_") or (n in vars(Agent) and n not in ("on_startup", "on_arrival", "on_destroy")):
                 raise TypeError(f"{cls.__name__}.{n}: the engine uses this name on an agent")
 
@@ -310,11 +332,17 @@ class Agent(Entity):
         self._live("after")
         return after(self, delay, fn, *args)
 
+    def send(self, msg, to):
+        """Send `msg` to an agent, main, or a population (each agent in it); delivered after the
+        current action, in send order, to each of the receiver's statecharts and `on_message`."""
+        self._live("send")
+        sc.send(self, msg, to)
+
     def traced_values(self) -> dict:
-        """The create row's attrs: params and traced vars, by name."""
+        """The create row's attrs: params, traced vars, and each statechart's first leaf state, by name."""
         d = type(self)._vz
-        names = sorted({*d.params, *(n for n, v in d.vars.items() if getattr(v, "traced", True))})
-        return {n: getattr(self, n) for n in names}
+        names = sorted({*d.params, *(n for n, v in d.vars.items() if getattr(v, "traced", True)), *d.charts})
+        return {n: d.charts[n].first_leaf if n in d.charts else getattr(self, n) for n in names}
 
     # Movement. A walk is one `move` row and one timeout; `_walk` is (t0, time, start, paths, to,
     # length, token) while it lasts, and a new move, a jump, a stop, or removal drops it.
@@ -378,7 +406,10 @@ class Agent(Entity):
             return
         self._walk = None
         self.at = walk[4]
-        _act(self, "on_arrival", self.on_arrival)
+        with _scope(self._pop.model):
+            _act(self, "on_arrival", self.on_arrival)
+            for c in self.__dict__.get("_charts", {}).values():
+                c._arrival()
 
     def jump_to(self, to):
         """Be at `to` now: a `move` row with time 0, and no on_arrival."""
@@ -418,12 +449,14 @@ class Population:
                 raise ValueError(f"population {name}: {agent.__name__} has no param or var {k!r}")
         self.model, self.name, self.agent, self.size, self.init = model, name, agent, size, init
         self._agents = {}
+        self._list = None  # the agents as a list for random(), made on demand, dropped on add and remove
 
     def __repr__(self):
         return f"Population({self.name!r}, {self.agent.__name__}, {len(self._agents)} agents)"
 
     def _setup(self):
         self._agents = {}
+        self._list = None
 
     def _start(self):
         rng = self.model.rng
@@ -436,6 +469,10 @@ class Population:
         m = self.model
         if m.env is None:
             raise SimError(f"{self.name}: add agents during a run (or give the population a size)")
+        with _scope(m):
+            return self._add(m, at, values)
+
+    def _add(self, m, at, values):
         a = self.agent(**values)
         a.at = _location(m, a, at)
         a.id = m._next_id
@@ -445,6 +482,7 @@ class Population:
         a._pop = self
         a._model = m  # from here on a traced var's change records a row
         self._agents[a] = None
+        self._list = None
         data = {"type": type(a).__name__, "attrs": a.traced_values(), "population": self.name}
         if a.at is not None:
             data["at"] = _json(a.at)
@@ -452,6 +490,11 @@ class Population:
         a.__dict__["_events"] = handles = {n: EventHandle(d, a) for n, d in type(a)._vz.events.items()}
         for h in handles.values():
             h._start()
+        a.__dict__["_charts"] = charts = {n: sc.Chart(d, a, i) for i, (n, d) in enumerate(type(a)._vz.charts.items())}
+        for c in charts.values():
+            c._start()
+            if a.__dict__.get("_removing"):
+                return a
         _act(a, "on_startup", a.on_startup)
         return a
 
@@ -459,7 +502,13 @@ class Population:
         """Runs `on_destroy`, cancels the agent's walk, events, and calls, and records `destroy`."""
         if a not in self._agents or a.__dict__.get("_removing"):
             raise SimError(f"{self.name}: {a!r} is not in it")
+        with _scope(self.model):
+            self._remove(a)
+
+    def _remove(self, a):
         a._removing = True
+        for c in a.__dict__.get("_charts", {}).values():
+            c._stop()
         _act(a, "on_destroy", a.on_destroy)
         a._halt()
         for h in a.__dict__["_events"].values():
@@ -467,6 +516,7 @@ class Population:
         for c in list(_calls(a)):
             c.cancel()
         del self._agents[a]
+        self._list = None
         self.model.record("destroy", a, None)
         a._gone = True
         a._model = None  # no rows for it any more
@@ -483,11 +533,13 @@ class Population:
 
     def random(self):
         """One agent drawn with the replication's rng, or None if there are none.
-        ponytail: O(n) per draw (a list of the dict); keep a list beside it if that ever shows."""
+        ponytail: the list is remade after each add or remove, O(n) then; a model that adds and
+        draws in turn pays that per draw, and would need an indexed list with swap removal."""
         if not self._agents:
             return None
-        agents = list(self._agents)
-        return agents[self.model.rng.randrange(len(agents))]
+        if self._list is None:
+            self._list = list(self._agents)
+        return self._list[self.model.rng.randrange(len(self._list))]
 
 
 def _location(m, a, at):
@@ -513,7 +565,7 @@ def _json(at):
 
 
 # Names Main itself has; no element may take one.
-MAIN_NAMES = frozenset({"model", "main", "rng", "now", "after", "events", "emit"})
+MAIN_NAMES = frozenset({"model", "main", "rng", "now", "after", "events", "emit", "send"})
 
 
 class Main:
@@ -531,6 +583,8 @@ class Main:
             d[n] = types.MethodType(fn, self)
         d.update(model.populations)
         d["events"] = types.SimpleNamespace(**{n: EventHandle(e, self) for n, e in model.events.items()})
+        d["_charts"] = {n: sc.Chart(c, self, i) for i, (n, c) in enumerate(model.statecharts.items())}
+        d.update(d["_charts"])
 
     def __getattr__(self, name):  # only for what is not in __dict__: the traced vars
         v = self.__dict__["model"].vars.get(name)
@@ -566,6 +620,10 @@ class Main:
 
     def emit(self, data):
         self.model.emit(data)
+
+    def send(self, msg, to):
+        """Send `msg` to an agent, main, or a population; see Agent.send."""
+        sc.send(self, msg, to)
 
     def __repr__(self):
         return "main"

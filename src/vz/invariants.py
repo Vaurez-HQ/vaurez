@@ -95,14 +95,22 @@ def check(table) -> None:
     sp = m["graph"].get("space")
     space = sp and ({p["id"] for p in sp.get("places", [])}, {p["id"]: {p["from"], p["to"]} for p in sp.get("paths", [])})
     pops = {p["name"] for p in m["graph"].get("populations", [])}
+    charts = {t: {c: set(leaves) for c, leaves in cs.items()} for t, cs in m["graph"].get("statecharts", {}).items()}
     by_rep = defaultdict(list)
     for r in rows(table):
         by_rep[r[0]].append(r)
     for rep, rs in by_rep.items():
-        _check_rep(rep, rs, cap, size, gates, names, movers, space, pops)
+        _check_rep(rep, rs, cap, size, gates, names, movers, space, pops, charts)
 
 
-def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None, pops=frozenset()):
+def _check_states(fail, r, values, charts):
+    """Each statechart key among `values` holds a declared leaf state of that chart."""
+    for k, v in values.items():
+        if k in charts and v not in charts[k]:
+            fail(f"statechart {k} in {v!r}, which is not one of its leaf states", r)
+
+
+def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None, pops=frozenset(), charts=None):
     def fail(msg, r):
         raise InvariantError(f"rep {rep}: {msg} at {r}")
 
@@ -116,6 +124,7 @@ def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None,
     created = destroyed = dropped = 0
     walked = set()  # entities with a move row in their present block visit
     agents = {}  # live agent -> its population (an entity created with no block)
+    agent_charts = {}  # agent -> {chart: leaf states} of its type, when the header lists statecharts
     walks = {}  # agent -> (t, time, to) of its last move row
     last_t = -math.inf
     for i, r in enumerate(rs):
@@ -137,7 +146,11 @@ def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None,
         elif kind == "move":
             _check_move(fail, r, where, walked, movers, space)
         elif kind == "create" and b is None:
-            pop = json.loads(data).get("population") if data else None
+            d = json.loads(data) if data else {}
+            pop = d.get("population")
+            if charts:
+                agent_charts[e] = charts.get(d.get("type"), {})
+                _check_states(fail, r, d.get("attrs", {}), agent_charts[e])
             if e in where or e in ended or e in agents:
                 fail("entity created twice", r)
             if pop not in pops:
@@ -230,7 +243,8 @@ def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None,
                 fail("repaired a unit that is not failed", r)
             failed.discard(key)
         elif kind == "attr" and b is None and (e in agents or e in ended):
-            pass  # an agent's variable
+            if agent_charts.get(e):  # an agent's variable or statechart
+                _check_states(fail, r, json.loads(data), agent_charts[e])
         elif kind in ("block", "unblock", "attr"):
             batched_attr = kind == "attr" and b is None and isinstance(where.get(e), tuple)
             if e not in ended and where.get(e) != b and not batched_attr:

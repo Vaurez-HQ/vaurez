@@ -7,7 +7,8 @@ from vz.modelfile import load
 PAIRS = [("examples/mm1", 500), ("examples/assembly", 2000), ("examples/clinic", 2000),
          ("examples/dogfood/factory_line", 3000), ("examples/dogfood/hospital_ed", 3000),
          ("examples/dogfood/call_center", 3000), ("examples/dogfood/inventory_sS", 500),
-         ("examples/dogfood/warehouse", 3000), ("examples/dogfood/hospital_floor", 3000), ("examples/dogfood/kanjurmarg", 60)]
+         ("examples/dogfood/warehouse", 3000), ("examples/dogfood/hospital_floor", 3000), ("examples/dogfood/kanjurmarg", 60),
+         ("examples/dogfood/bass", 8)]
 
 
 @pytest.mark.parametrize("stem,until", PAIRS, ids=lambda v: str(v).split("/")[-1])
