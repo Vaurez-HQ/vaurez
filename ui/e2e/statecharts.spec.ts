@@ -88,7 +88,7 @@ async function connect(page: Page, from: string, to: string) {
 // Acceptance item 5: Bass built from an empty model in the editor alone, with the shipped file as
 // the list of what to type, saved, run, and its rows compared with the shipped file's.
 test('Bass built from an empty model in the editor gives the shipped file\'s rows', async ({ page }) => {
-  test.setTimeout(300_000)
+  test.setTimeout(900_000) // the run on the screen is the shipped one, 30 replications of 5000 people: minutes on a busy machine
   await page.setViewportSize({ width: 1440, height: 900 })
   const ref = JSON.parse(readFileSync(join(repo, 'examples/dogfood/bass.vz.json'), 'utf8'))
   const value = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
@@ -189,7 +189,7 @@ test('Bass built from an empty model in the editor gives the shipped file\'s row
   // run it on the screen, then compare its rows with the shipped file's
   page.once('dialog', (d) => void d.accept())
   await page.getByRole('button', { name: 'Run' }).click()
-  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 240_000 })
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 720_000 })
   const out = execFileSync('uv', ['run', 'python', '-c', `
 import json, sys
 from vz.core.trace import rows

@@ -106,7 +106,7 @@ test('a floor model shows its blocks and its floor on one canvas; the floor open
 // The acceptance of stage 3: Kanjurmarg built in the editor from nothing, with the shipped file
 // only as the list of what to type, then saved, run, and compared with the shipped file.
 test('Kanjurmarg built from an empty model in the editor gives the shipped model\'s numbers', async ({ page }) => {
-  test.setTimeout(240_000)
+  test.setTimeout(600_000) // the run on the screen takes 25 s alone, minutes on a machine busy with other work
   await page.setViewportSize({ width: 1440, height: 900 })
   const ref = JSON.parse(readFileSync(join(repo, 'examples/dogfood/kanjurmarg.vz.json'), 'utf8'))
   const shot = (name: string) => page.screenshot({ path: join(tmpdir(), `vz-stage3-${name}.png`) })
@@ -221,7 +221,7 @@ test('Kanjurmarg built from an empty model in the editor gives the shipped model
   // run it on the screen
   answer(page)
   await page.getByRole('button', { name: 'Run' }).click()
-  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 180_000 })
+  await expect(page.getByRole('button', { name: 'Replay' })).toHaveClass('on', { timeout: 480_000 })
 
   // the same numbers as the shipped file for the same seed: every trace row, the data read as JSON
   // (the editor writes 78.0 as 78, as JavaScript reads it), and each var's final value
