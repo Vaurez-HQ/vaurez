@@ -49,11 +49,12 @@ export function charts(s: Sampled, graph?: any): Chart[] {
   for (const [name, y] of Object.entries(s.populations ?? {})) add('population', name, [name], [y])
   for (const [pop, cs] of Object.entries(s.states ?? {})) {
     const agent = (graph?.populations ?? []).find((p: any) => p.name === pop)?.agent
-    const own = graph?.statechart_fills?.[agent]
+    const own: { chart: string; fills: Record<string, string> }[] = graph?.statechart_fills?.[agent] ?? []
     for (const [chart, leaves] of Object.entries(cs)) {
       const labels = Object.keys(leaves)
       add('states', `${pop}.${chart}`, labels, labels.map((l) => leaves[l]))
-      out[out.length - 1].colors = labels.map((l, i) => (own?.chart === chart ? own.fills[l] : undefined) ?? STATE_HUES[i % STATE_HUES.length])
+      const fills = own.find((c) => c.chart === chart)?.fills
+      out[out.length - 1].colors = labels.map((l, i) => fills?.[l] ?? STATE_HUES[i % STATE_HUES.length])
     }
   }
   for (const [name, busy] of Object.entries(s.busy ?? {})) add('pool', name, ['busy', 'capacity'], [busy, s.capacity?.[name] ?? busy.map(() => 0)])

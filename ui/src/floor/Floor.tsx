@@ -8,7 +8,7 @@ import { compile } from './expr'
 import { usePictures } from './pictures'
 import { runView } from './run'
 import { drawFloor, FAINT, INK, ROOM, SOFT, TRACK, type View } from './draw'
-import { extent, scene, stateFill, stepOf, type Figure, type Scene } from './scene'
+import { extent, scene, stateFill, stateLegend, stepOf, type Figure, type Scene } from './scene'
 import { byZ, drawLook, drawShape, value, type Env, type Hit, type Mark, type Shape } from './shapes'
 
 // What a drawing's on_click can do: move the replay, open things. It cannot change the run.
@@ -363,7 +363,7 @@ export function Floor({ graph, state, t, rep = 0, end = 0, trusted = false, api,
         {/* the built-in colours only: a type or pool with a look of its own is not in the legend */}
         {/* a type drawn in its states' fills shows those instead */}
         {legend.filter((v) => by !== 'type' || (!graph.space.looks?.entities?.[v] && !graph.statechart_fills?.[v])).map((v) => <span key={v}><i style={{ background: hue(v) }} />{v}</span>)}
-        {Object.values(graph.statechart_fills ?? {}).flatMap((o: any) => Object.entries(o.fills as Record<string, string>)).map(([st, c]) => <span key={`state:${st}`}><i style={{ background: c }} />{st}</span>)}
+        {stateLegend(graph).map((s) => <span key={s.key}><i style={{ background: s.color }} />{s.label}</span>)}
         {poolIds.map((id, i) => !graph.space.looks?.pools?.[id] && <span key={id}><i className="sq" style={{ background: POOLS[i % POOLS.length] }} />{id.replace(/_/g, ' ')}</span>)}
       </div>
       {(space as any).image?.file && !background && pictures.missing && <div className="floor-note">The background picture is not to hand: drawn without it.</div>}

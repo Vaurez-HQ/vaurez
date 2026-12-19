@@ -267,10 +267,10 @@ class Model:
             **({"statecharts": charts} if (charts := {
                 p.agent.__name__: {n: c.leaves for n, c in p.agent._vz.charts.items()}
                 for p in self.populations.values() if p.agent._vz.charts}) else {}),
+            # a list per agent type, so the charts keep their order in a header written with sorted keys
             **({"statechart_fills": fills} if (fills := {
-                p.agent.__name__: {"chart": c.name, "fills": c.fills}
-                for p in self.populations.values()
-                if (c := next((c for c in p.agent._vz.charts.values() if c.fills), None))}) else {}),
+                p.agent.__name__: cs for p in self.populations.values()
+                if (cs := [{"chart": c.name, "fills": c.fills} for c in p.agent._vz.charts.values() if c.fills])}) else {}),
         }
 
     def _elaborate(self):

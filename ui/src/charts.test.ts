@@ -50,7 +50,7 @@ test('a stacked chart per population and statechart, in the states fills, live f
   const graph = {
     populations: [{ name: 'people', agent: 'Person' }],
     statecharts: { Person: { adoption: ['Potential', 'Adopter'], mood: ['Calm', 'Cross'] } },
-    statechart_fills: { Person: { chart: 'adoption', fills: { Potential: '#8ab4f8', Adopter: '#f28b82' } } },
+    statechart_fills: { Person: [{ chart: 'adoption', fills: { Potential: '#8ab4f8', Adopter: '#f28b82' } }] },
   }
   const s = { t: [0, 1], states: { people: { adoption: { Potential: [5, 3], Adopter: [0, 2] }, mood: { Calm: [5, 5], Cross: [0, 0] } } } }
   const cs = charts(s, graph)

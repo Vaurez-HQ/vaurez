@@ -296,7 +296,7 @@ def populations(table, m, st) -> str:
         parts.append(_fig(fig))
     g = m["graph"]
     for p in g.get("populations", []):  # per statechart, its agents by leaf state, stacked
-        own = g.get("statechart_fills", {}).get(p["agent"], {})
+        own = {c["chart"]: c["fills"] for c in g.get("statechart_fills", {}).get(p["agent"], [])}
         for chart in g.get("statecharts", {}).get(p["agent"], {}):
             fig = go.Figure()
             levels = state_levels(table, p["name"], chart)
@@ -307,7 +307,7 @@ def populations(table, m, st) -> str:
                 for t in ts:
                     held = at.get(t, held)
                     ys.append(held)
-                color = own.get("fills", {}).get(leaf) if own.get("chart") == chart else None
+                color = own.get(chart, {}).get(leaf)
                 fig.add_trace(_step(go, list(zip(ts, ys)), leaf, stackgroup="one",
                                     **({"fillcolor": color, "line_color": color} if color else {})))
             fig.update_layout(title=f"{p['name']}: {chart} by state (replication 0)", xaxis_title="t",

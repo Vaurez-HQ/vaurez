@@ -34,10 +34,19 @@ export function extent(space: SpaceDoc): [number, number, number, number] {
 const walkingAt = (w: Walk | undefined, t: number) => !!w && w[6] === null && t < w[0] + w[1]
 
 // The fill of a figure's statechart state, when its type has state fills (the header's
-// statechart_fills: its first chart with one); null otherwise, and the figure keeps its colour.
+// statechart_fills, each chart with one in declaration order: the first gives the figure's);
+// null otherwise, and the figure keeps its colour.
 export function stateFill(graph: any, type: string | null, attrs: Record<string, any>): string | null {
-  const own = type === null ? undefined : graph.statechart_fills?.[type]
+  const own = type === null ? undefined : graph.statechart_fills?.[type]?.[0]
   return own?.fills[attrs[own.chart]] ?? null
+}
+
+// The floor legend's state entries: each state of each type's first chart with fills, keyed by
+// type and state; labelled with the type too when more than one type has fills.
+export function stateLegend(graph: any): { key: string; label: string; color: string }[] {
+  const types = Object.entries((graph.statechart_fills ?? {}) as Record<string, { chart: string; fills: Record<string, string> }[]>)
+  return types.flatMap(([type, cs]) => Object.entries(cs[0]?.fills ?? {}).map(([st, color]) => (
+    { key: `state:${type}:${st}`, label: types.length > 1 ? `${type} ${st}` : st, color })))
 }
 
 export function scene(meta: { graph: any }, state: State, t: number): Scene {
