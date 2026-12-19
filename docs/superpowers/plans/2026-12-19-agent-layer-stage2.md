@@ -19,3 +19,7 @@ Spec: `docs/superpowers/specs/2026-12-19-agent-layer-design.md`, "Design: replay
 4. TypeScript mirror port and the agent fixture; scene draws agents.
 5. UI: population charts, the agent drawer, Floor only for an agent model; Playwright: Kanjurmarg replay opens on the floor and passengers move.
 6. Identity (35 digests against `main`), full suite, `vz validate`, UI unit and e2e tests, UI build; "Built: stage 2" in the spec; `BUILD-LOG.md`.
+
+## As built
+
+Tasks committed in order, one each. The decisions are in the spec's "Built: stage 2".
