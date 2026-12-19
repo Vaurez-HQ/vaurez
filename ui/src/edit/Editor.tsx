@@ -7,7 +7,7 @@ import { pictureUrl, cancelRun, checkModel, deleteExperiment, getRun, getStamp, 
 import { Experiment } from './Experiment'
 import { MODES, newRecipe, type Mode } from './experiments'
 import { Canvas, FLOOR } from './Canvas'
-import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
+import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History, type Problem } from './doc'
 import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
 import { addChart, addState, addTransition, box as stateBox, chartKey, charts, moveStates, states, parseChartKey, removeChart, removeStates, removeTransitions, resizeState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
@@ -169,6 +169,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const [exps, setExps] = useState<ExpRow[] | undefined>(undefined) // the model's experiments, once listed
   const [expTabs, setExpTabs] = useState<string[]>([]) // the experiment pages open as centre tabs
   const [exp, setExp] = useState<string | null>(null) // the one showing, in place of the canvas
+  const [expProblems, setExpProblems] = useState<Problem[]>([]) // its recipe's, listed in the bottom dock
   const refreshExps = useCallback(() => listExperiments(opened.file).then((r) => setExps(r.experiments), () => {}), [opened.file])
   useEffect(() => { refreshExps() }, [refreshExps])
   const openExp = (name: string) => { setExpTabs((t) => (t.includes(name) ? t : [...t, name])); setExp(name); setFloor(false) }
@@ -381,6 +382,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     setSelected(k)
   }
   const problemCount = check.problems.filter((p) => !p.warning).length // warnings are listed, but do not stop a run
+  const shownExpProblems = exp !== null ? expProblems : [] // the open experiment's recipe: listed, not counted against Run
 
   const go = () => {
     // Running a model runs its Python. Asked once per file in this tab.
@@ -764,7 +766,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
             {floor && <span className="crumb">Main / Floor<button onClick={() => setFloor(false)}>Back to the canvas</button></span>}
           </div>
           <div className="chart" ref={canvas}>
-            {exp !== null ? <Experiment key={exp} file={opened.file} name={exp} /> : floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
+            {exp !== null ? <Experiment key={exp} file={opened.file} name={exp} onProblems={setExpProblems} onMode={refreshExps} /> : floor ? <FloorEdit key={floorTool.n} start={floorTool.tool} doc={doc} file={opened.file} moves={picked} sel={floorSel} onSel={setFloorSel} onChange={(d) => change(startSpace(d))} onNotice={(text) => setNotice({ text })} /> : <Canvas
               key={owner ?? ''} doc={doc} check={check} owner={owner} onOpenFloor={() => openFloor()} picked={picked} onPick={pick} onAdd={add}
               onMove={moveOnCanvas}
               onConnect={(from, out, to, inp) => change(connect(doc, from, out, to, inp))}
@@ -776,13 +778,16 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
           </div>
           <div className="bottom-dock">
             <div className="tabs dock-tabs" role="tablist" aria-label="Bottom dock">
-              <button role="tab" aria-selected={bottom === 'problems'} className={bottom === 'problems' ? 'on' : ''} onClick={() => setBottom('problems')}>Problems{problemCount ? ` (${problemCount})` : ''}</button>
+              <button role="tab" aria-selected={bottom === 'problems'} className={bottom === 'problems' ? 'on' : ''} onClick={() => setBottom('problems')}>Problems{problemCount + shownExpProblems.length ? ` (${problemCount + shownExpProblems.length})` : ''}</button>
               <button role="tab" aria-selected={bottom === 'console'} className={bottom === 'console' ? 'on' : ''} onClick={() => setBottom('console')}>Console</button>
             </div>
             <div className="dock-body" role="tabpanel" aria-label={bottom === 'problems' ? 'Problems' : 'Console'}>
               {bottom === 'problems'
-                ? (check.problems.length
-                  ? check.problems.map((p, i) => <div key={i} className={`problem-line${p.warning ? ' warning' : ''}`} onClick={() => goTo(p.where)}>{p.warning && <span className="tag">warning</span>}<b>{p.where}</b> {p.message}</div>)
+                ? (check.problems.length || shownExpProblems.length
+                  ? <>
+                    {check.problems.map((p, i) => <div key={i} className={`problem-line${p.warning ? ' warning' : ''}`} onClick={() => goTo(p.where)}>{p.warning && <span className="tag">warning</span>}<b>{p.where}</b> {p.message}</div>)}
+                    {shownExpProblems.map((p, i) => <div key={`e${i}`} className="problem-line" data-experiment={exp}><span className="tag">{exp}</span><b>{p.where}</b> {p.message}</div>)}
+                  </>
                   : <div className="muted">Nothing to fix.</div>)
                 : <Console run={run} onShow={(node) => { setSelected(node) }} />}
             </div>

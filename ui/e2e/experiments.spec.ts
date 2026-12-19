@@ -1,10 +1,11 @@
 // Experiments in the editor (Phase 9, stage 2): the Model tree's Experiments group, the experiment
 // page, a run with progress and cancel, and its results, against the files `vz experiment` runs.
-import { existsSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 
 const dir = process.env.VZ_E2E_DIR!
+const dog = (name: string) => join(import.meta.dirname, '../../examples/dogfood', name)
 // Answer the next dialog (a prompt with `text`, or a confirm) yes.
 const answer = (page: Page, text?: string) => page.once('dialog', (d) => void d.accept(text))
 const tree = (page: Page) => page.getByRole('tree', { name: 'Model' })
@@ -48,4 +49,78 @@ test('the Experiments group: new by mode, rename, duplicate, and delete, each on
     expect(existsSync(join(dir, `${name}.vzexp.json`))).toBe(false)
   }
   await expect(page.getByRole('tab', { name: 'Main' })).toHaveAttribute('aria-selected', 'true')
+})
+
+// The page has saved what is on the screen (or had nothing to save).
+const saved = (page: Page) => expect(page.locator('[data-save]')).toHaveAttribute('data-save', 'saved', { timeout: 15_000 })
+async function openExp(page: Page, name: string) {
+  await tree(page).getByRole('treeitem', { name, exact: true }).click()
+  await expect(page.getByLabel(`Experiment ${name}`)).toBeVisible()
+}
+
+test('Kanjurmarg scenarios built from nothing on the page is the shipped recipe', async ({ page }) => {
+  copyFileSync(dog('kanjurmarg.vz.json'), join(dir, 'kanjurmarg.vz.json'))
+  await openModel(page, 'kanjurmarg.vz.json')
+  answer(page, 'kanjurmarg_scenarios')
+  await tree(page).locator('.group-row', { hasText: 'Experiments' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'New Parameter Variation' }).click()
+  const exp = page.getByLabel('Experiment kanjurmarg_scenarios')
+  await exp.getByLabel('until').fill('60')
+  await exp.getByLabel('seed').fill('1001')
+  await exp.getByLabel('replications').fill('30')
+  await exp.getByLabel('input to add').selectOption({ label: 'multiplier: param multiplier = 1' })
+  await exp.getByRole('button', { name: 'Add input' }).click()
+  await exp.getByRole('button', { name: 'range of multiplier' }).click()
+  await exp.getByLabel('from of multiplier').fill('1')
+  await exp.getByLabel('to of multiplier').fill('1.2')
+  await exp.getByLabel('step of multiplier').fill('0.1')
+  await exp.getByRole('button', { name: 'Set range' }).click()
+  await expect(exp.getByLabel('values of multiplier')).toHaveValue('1, 1.1, 1.2')
+  await expect(exp.locator('[data-cases]')).toContainText('3 cases, 30 replications each')
+  for (const [name, id] of [['fob2_crossings', 'fob2'], ['fob3_crossings', 'fob3'], ['direct_pf1', 'direct_pf1'], ['fob2_mean_util', 'fob2_mean_util'], ['fob3_mean_util', 'fob3_mean_util']]) {
+    await exp.getByLabel('scope').selectOption('var')
+    await exp.getByLabel('item').selectOption(id)
+    await exp.getByLabel('metric', { exact: true }).selectOption('final')
+    await exp.getByLabel('new metric name').fill(name)
+    await exp.getByRole('button', { name: 'Add metric' }).click()
+  }
+  await saved(page)
+  const file = JSON.parse(readFileSync(join(dir, 'kanjurmarg_scenarios.vzexp.json'), 'utf8'))
+  expect(file).toEqual(JSON.parse(readFileSync(dog('kanjurmarg_scenarios.vzexp.json'), 'utf8')))
+  await expect(page.locator('.problem-line[data-experiment]')).toHaveCount(0)
+})
+
+const HOSPITAL = ['hospital_floor_variation', 'hospital_floor_monte_carlo', 'hospital_floor_monte_carlo_sampled', 'hospital_floor_sensitivity']
+
+test('the hospital recipes open from the pick lists and save back byte for byte', async ({ page }) => {
+  copyFileSync(dog('hospital_floor.vz.json'), join(dir, 'hospital_floor.vz.json'))
+  for (const n of HOSPITAL) copyFileSync(dog(`${n}.vzexp.json`), join(dir, `${n}.vzexp.json`))
+  await openModel(page, 'hospital_floor.vz.json')
+  for (const n of HOSPITAL) {
+    const shipped = readFileSync(dog(`${n}.vzexp.json`), 'utf8')
+    const recipe = JSON.parse(shipped)
+    await openExp(page, n)
+    const exp = page.getByLabel(`Experiment ${n}`)
+    // every input binds what the lists offer (shown by its label, with the model's value), every metric is listed
+    for (const input of Object.keys(recipe.inputs ?? {})) await expect(exp.locator(`tr[data-input="${input}"] td.mono.small`)).not.toContainText('{')
+    if (recipe.inputs?.night_doctors) await expect(exp.locator('tr[data-input="night_doctors"]')).toContainText('pool doctors schedule[0][1]')
+    for (const metric of Object.keys(recipe.metrics)) await expect(exp.locator(`tr[data-metric="${metric}"]`)).toBeVisible()
+    await expect(page.locator('.problem-line[data-experiment]')).toHaveCount(0)
+    // an edit and its undoing: the file goes through the page's save twice and is the shipped text again
+    await exp.getByLabel('seed').fill('203')
+    await saved(page)
+    expect(JSON.parse(readFileSync(join(dir, `${n}.vzexp.json`), 'utf8')).seed).toBe(203)
+    await exp.getByLabel('seed').fill('202')
+    await saved(page)
+    expect(readFileSync(join(dir, `${n}.vzexp.json`), 'utf8')).toBe(shipped)
+  }
+})
+
+test('a wrong recipe shows its problem in the bottom dock', async ({ page }) => {
+  const bad = { vz_experiment: 1, model: 'mm1.vz.json', mode: 'variation', until: 100, seed: 1, replications: 2,
+    inputs: { servers: { kind: 'block', id: 'server', path: ['capacity'] } }, metrics: { done: ['system', '', 'destroyed'] }, grid: { servers: [] } }
+  writeFileSync(join(dir, 'wrong.vzexp.json'), JSON.stringify(bad))
+  await openModel(page, 'mm1.vz.json')
+  await openExp(page, 'wrong')
+  await expect(page.locator('.problem-line[data-experiment="wrong"]')).toContainText('grid.servers must be a non-empty list of values')
 })
