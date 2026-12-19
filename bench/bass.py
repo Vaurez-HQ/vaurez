@@ -1,5 +1,7 @@
 """Bass acceptance 3 and 6 (docs/dogfood/bass.md): the mean adopter curve of 30 replications
-against the Bass closed form at ten times, within 2% of N, and the wall time.
+against the Bass closed form at ten times, within 2% of N, and the wall time. Then the Output
+half_adoption (charts and data stage 1): its 99% interval, widened by 2% of N in days, against
+the closed form's half adoption time ln(2 + q/p) / (p + q).
 
     uv run python bench/bass.py [--seed 1]
 """
@@ -10,7 +12,11 @@ import math
 import time
 from pathlib import Path
 
+import statistics
+
 import pyarrow.compute as pc
+
+from vz.stats import t_quantile
 
 ROOT = Path(__file__).parents[1]
 spec = importlib.util.spec_from_file_location("bass", ROOT / "examples/dogfood/bass.py")
@@ -38,7 +44,9 @@ def run(case, seed):
         while i < len(times) and times[i] <= t:
             i += 1
         counts.append(i / REPS)
-    return counts, wall, table.num_rows
+    custom = table.filter(pc.equal(table["kind"], "custom")).select(["data"]).to_pylist()
+    half = [d["v"] for r in custom if (d := json.loads(r["data"])).get("data") == "half_adoption"]
+    return counts, wall, table.num_rows, half
 
 
 def main():
@@ -48,7 +56,7 @@ def main():
     ok_all = True
     for name, case in CASES.items():
         n, p, q = case["n"], case["p"], case["c"] * case["f"]
-        counts, wall, rows = run(case, seed)
+        counts, wall, rows, half = run(case, seed)
         tol = 0.02 * n
         print(f"\nCase {name}: N {n}, p {p}, q {q:g}, {REPS} replications of {HORIZON:g} days, seed {seed}")
         print("| t | N F(t) | Vaurez mean | gap | within 2% of N |")
@@ -61,6 +69,14 @@ def main():
             ok_all &= abs(gap) <= tol
             print(f"| {t:g} | {want:.1f} | {got:.1f} | {gap:+.1f} | {'yes' if abs(gap) <= tol else 'NO'} |")
         print(f"largest gap {worst:.1f} of {tol:g} allowed; wall time {wall:.1f} s for the run ({rows:,} trace rows)")
+        want = math.log(2 + q / p) / (p + q)
+        gap = 0.02 / ((p + q / 2) / 2)  # 2% of N in days, at the curve's slope at the half
+        mean = statistics.fmean(half)
+        h99 = t_quantile(0.995, len(half) - 1) * statistics.stdev(half) / math.sqrt(len(half))
+        ok = abs(mean - want) <= h99 + gap
+        ok_all &= ok and len(half) == REPS
+        print(f"half adoption: {len(half)} replications, mean {mean:.4f} days, 99% interval [{mean - h99:.4f}, "
+              f"{mean + h99:.4f}], closed form {want:.4f}, gap allowed {gap:.4f}: {'contains' if ok else 'DOES NOT contain'}")
     print("\nverdict:", "all within tolerance" if ok_all else "OUTSIDE tolerance")
 
 

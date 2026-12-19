@@ -112,3 +112,16 @@ Theory. The Bass curve reaches F = 1/2 at T = ln(2 + q/p) / (p + q). The finite 
 | B (the spec's numbers) | 10,000 | 0.01 | 0.4 | 9.1163 | 0.105 | 0.1905 |
 
 The check: over 30 replications (seed 1, `bench/bass.py`), the 99% t interval of the mean half adoption time, widened by the gap allowed on each side, contains T. What I expect: case A's mean near 5.49 with a 99% half width near 0.05 days (a replication's count near T varies by about sqrt(N/4) = 35 adopters, which is 35 / 375 = 0.09 days); case B's mean a little below 9.12 (the curve above ran a few adopters ahead of the mean field from t = 8 to 16, which is about 0.02 days early) with a wider interval, near 0.1 days, since its slow start lets early chance carry through. Both pass. A suspect result is run on two more seeds and reported either way.
+
+### Got
+
+Run on 2026-12-19 with `uv run python bench/bass.py` (seed 1, 30 replications of 40 days each case), the first run of the Output:
+
+| Case | mean (days) | 99% interval | T (closed form) | gap allowed | verdict |
+|---|---|---|---|---|---|
+| A | 5.4969 | [5.4415, 5.5523] | 5.4931 | 0.2667 | contains |
+| B | 9.0924 | [9.0145, 9.1703] | 9.1163 | 0.1905 | contains |
+
+Both 99% intervals contain T without the allowed gap. Case A came out as expected (mean 5.497, a half width of 0.055 days against the 0.05 I expected); case B's mean is 0.024 days early, as the curve's lead suggested, with a half width of 0.078 days (I expected about 0.1). Not suspect, so no second seed. The curve tables of this run are identical to the ones above, row for row; the only new rows are the 30 Output rows a case (449,836 and 900,058 rows). With them removed and seq renumbered, both twins' rows and header (without `graph.data`) hash as on `main` at `72b21aa`. Wall time this run: 35.7 s (case A) and 73.8 s (case B).
+
+The file twin also has a Time Stack Chart of Potential and Adopter (`charts`), which the replay and report draw in stage 2.

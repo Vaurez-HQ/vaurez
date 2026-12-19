@@ -31,13 +31,18 @@
   {
    "name": "adopters",
    "initial": 0
+  },
+  {
+   "name": "half_at",
+   "initial": null,
+   "traced": false
   }
  ],
  "functions": [
   {
    "name": "count_adopter",
    "args": "",
-   "body": "self.adopters += 1"
+   "body": "self.adopters += 1\nif self.adopters == len(self.people) // 2: self.half_at = self.now"
   }
  ],
  "populations": [
@@ -49,6 +54,15 @@
     "at": {
      "code": "lambda i: (i % 100 + 0.5, i // 100 + 0.5)"
     }
+   }
+  }
+ ],
+ "data": [
+  {
+   "name": "half_adoption",
+   "kind": "output",
+   "value": {
+    "code": "self.half_at"
    }
   }
  ],
@@ -114,6 +128,38 @@
      ]
     }
    ]
+  }
+ ],
+ "charts": [
+  {
+   "name": "adoption",
+   "kind": "time_stack",
+   "title": "Potential and Adopter",
+   "x": 0,
+   "y": 0,
+   "w": 480,
+   "h": 260,
+   "series": [
+    {
+     "title": "Potential",
+     "source": [
+      "population",
+      "people",
+      "adoption.Potential"
+     ],
+     "color": "#8ab4f8"
+    },
+    {
+     "title": "Adopter",
+     "source": [
+      "population",
+      "people",
+      "adoption.Adopter"
+     ],
+     "color": "#f28b82"
+    }
+   ],
+   "legend": true
   }
  ]
 }
