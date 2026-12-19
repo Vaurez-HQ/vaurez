@@ -264,6 +264,9 @@ class Model:
             **({"params": dict(self.params)} if self.params else {}),
             **({"populations": [{"name": p.name, "agent": p.agent.__name__} for p in self.populations.values()]}
                if self.populations else {}),
+            **({"statecharts": charts} if (charts := {
+                p.agent.__name__: {n: c.leaves for n, c in p.agent._vz.charts.items()}
+                for p in self.populations.values() if p.agent._vz.charts}) else {}),
         }
 
     def _elaborate(self):

@@ -449,12 +449,14 @@ class Population:
                 raise ValueError(f"population {name}: {agent.__name__} has no param or var {k!r}")
         self.model, self.name, self.agent, self.size, self.init = model, name, agent, size, init
         self._agents = {}
+        self._list = None  # the agents as a list for random(), made on demand, dropped on add and remove
 
     def __repr__(self):
         return f"Population({self.name!r}, {self.agent.__name__}, {len(self._agents)} agents)"
 
     def _setup(self):
         self._agents = {}
+        self._list = None
 
     def _start(self):
         rng = self.model.rng
@@ -480,6 +482,7 @@ class Population:
         a._pop = self
         a._model = m  # from here on a traced var's change records a row
         self._agents[a] = None
+        self._list = None
         data = {"type": type(a).__name__, "attrs": a.traced_values(), "population": self.name}
         if a.at is not None:
             data["at"] = _json(a.at)
@@ -513,6 +516,7 @@ class Population:
         for c in list(_calls(a)):
             c.cancel()
         del self._agents[a]
+        self._list = None
         self.model.record("destroy", a, None)
         a._gone = True
         a._model = None  # no rows for it any more
@@ -529,11 +533,13 @@ class Population:
 
     def random(self):
         """One agent drawn with the replication's rng, or None if there are none.
-        ponytail: O(n) per draw (a list of the dict); keep a list beside it if that ever shows."""
+        ponytail: the list is remade after each add or remove, O(n) then; a model that adds and
+        draws in turn pays that per draw, and would need an indexed list with swap removal."""
         if not self._agents:
             return None
-        agents = list(self._agents)
-        return agents[self.model.rng.randrange(len(agents))]
+        if self._list is None:
+            self._list = list(self._agents)
+        return self._list[self.model.rng.randrange(len(self._list))]
 
 
 def _location(m, a, at):
