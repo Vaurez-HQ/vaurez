@@ -194,3 +194,25 @@ def test_walks_before_warmup_are_not_in_the_routes():
         m.connect(x.out, y.inp)
     table = m.run(until=100, warmup=10.5).trace
     assert "<td>a</td><td>b</td><td>10</td><td>10</td>" in walking(table, trace.meta(table), summarize(table))  # walks at t = 11 to 20
+
+
+def test_populations_section_has_a_stacked_chart_per_statechart():
+    from vz.report import build_report
+    bass = runpy.run_path("examples/dogfood/bass.py")["make"](n=50, seed=2)
+    html = build_report(bass.run(until=20, replications=2).trace)
+    section = html.split('<section id="populations">')[1].split("</section>")[0]
+    assert "people: adoption by state (replication 0)" in section
+    assert section.count('"stackgroup":"one"') == 2  # one band per state, Potential and Adopter
+    assert '"fillcolor":"#8ab4f8"' in section and '"fillcolor":"#f28b82"' in section
+
+
+def test_the_stacked_bands_share_one_timeline_and_add_up_to_the_population():
+    import json, re
+    from vz.report import build_report
+    bass = runpy.run_path("examples/dogfood/bass.py")["make"](n=50, seed=2)
+    html = build_report(bass.run(until=20, replications=1).trace)
+    section = html.split('<section id="populations">')[1].split("</section>")[0]
+    figs = [json.loads(x) for x in re.findall(r'Plotly.newPlot\(\s*"[^"]+",\s*(\[.*?\]),\s*\{', section, re.S)]
+    bands = next(f for f in figs if len(f) == 2 and all(t.get("stackgroup") == "one" for t in f))
+    assert bands[0]["x"] == bands[1]["x"] and bands[0]["x"][-1] == 20
+    assert {a + b for a, b in zip(bands[0]["y"], bands[1]["y"])} == {50}

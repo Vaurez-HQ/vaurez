@@ -6,7 +6,7 @@ import math
 from collections import defaultdict
 
 from vz.core.trace import meta, rows
-from vz.stats import DELTA, per_rep, pool_levels, population_levels, summarize, var_levels
+from vz.stats import DELTA, per_rep, pool_levels, population_levels, state_levels, summarize, var_levels
 
 # The same colours and type as the editor (ui/src/index.css); written out here because a report is one file.
 CSS = """body{font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;margin:0 auto;padding:2.5rem 2rem 4rem;
@@ -294,6 +294,25 @@ def populations(table, m, st) -> str:
         fig = go.Figure(_step(go, [*s, (m["until"], s[-1][1])], p))
         fig.update_layout(title=f"Population {p} (replication 0)", xaxis_title="t", yaxis_title="agents", height=300)
         parts.append(_fig(fig))
+    g = m["graph"]
+    for p in g.get("populations", []):  # per statechart, its agents by leaf state, stacked
+        own = g.get("statechart_fills", {}).get(p["agent"], {})
+        for chart in g.get("statecharts", {}).get(p["agent"], {}):
+            fig = go.Figure()
+            levels = state_levels(table, p["name"], chart)
+            ts = sorted({t for lv in levels.values() for t, _ in lv} | {m["until"]})  # stacked bands share their x
+            for leaf, lv in levels.items():
+                at = dict(lv)  # the last count at each time
+                held, ys = 0, []
+                for t in ts:
+                    held = at.get(t, held)
+                    ys.append(held)
+                color = own.get("fills", {}).get(leaf) if own.get("chart") == chart else None
+                fig.add_trace(_step(go, list(zip(ts, ys)), leaf, stackgroup="one",
+                                    **({"fillcolor": color, "line_color": color} if color else {})))
+            fig.update_layout(title=f"{p['name']}: {chart} by state (replication 0)", xaxis_title="t",
+                              yaxis_title="agents", height=300)
+            parts.append(_fig(fig))
     return _section("populations", "Populations", "".join(parts))
 
 
