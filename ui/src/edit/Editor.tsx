@@ -6,7 +6,7 @@ import { Icon } from '../look'
 import { pictureUrl, cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Canvas, FLOOR } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
-import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
+import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
 import { Tree } from './Tree'
 import { FloorEdit, type Tool } from './FloorEdit'
@@ -450,28 +450,30 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   // Rename, duplicate, and delete from the tree, for a block or pool, an element, or an agent type.
   const treeItems = ({ key, owner: o }: { key: string; owner: Owner }): [string, (() => void) | null][] => {
     const el = parseKey(key)
-    const ask = (old: string) => {
+    // `taken`: whether a name is already used where this one lives; a rename to it is refused
+    const ask = (old: string, taken: (name: string) => boolean) => {
       const to = prompt(`Rename ${old} to`, old)?.trim()
       if (!to || to === old) return null
       if (!NAME.test(to)) { alert(`${to}: letters, digits, and _ only, not starting with a digit`); return null }
+      if (taken(to)) { alert(`${to} is taken`); return null }
       return to
     }
     if (el && 'agent' in el) {
       return [
-        ['Rename', () => { const to = ask(el.agent); if (to) { change(renameAgentType(doc, el.agent, to)); setOwner(to); setSelected(`agents.${to}`) } }],
+        ['Rename', () => { const to = ask(el.agent, (n) => typeTaken(doc, n)); if (to) { change(renameAgentType(doc, el.agent, to)); setOwner(to); setSelected(`agents.${to}`) } }],
         ['Delete', () => { change(removeAgentType(doc, el.agent)); setOwner(null); setSelected(null) }],
       ]
     }
     if (el) {
       return [
-        ['Rename', () => { const to = ask(el.name); if (to) { change(renameElement(doc, el.owner, el.list, el.name, to)); setSelected(elementKey(el.owner, el.list, to)) } }],
+        ['Rename', () => { const to = ask(el.name, (n) => nameTaken(doc, el.owner, n)); if (to) { change(renameElement(doc, el.owner, el.list, el.name, to)); setSelected(elementKey(el.owner, el.list, to)) } }],
         ['Duplicate', () => { const r = duplicateElement(doc, el.owner, el.list, el.name); change(r.doc); setSelected(elementKey(el.owner, el.list, r.name)) }],
         ['Delete', () => { change(removeElement(doc, el.owner, el.list, el.name)); setSelected(null) }],
       ]
     }
     if (o === null && find(doc, key)) {
       return [
-        ['Rename', () => { const to = ask(key); if (to && !find(doc, to)) { change(renameItem(doc, key, to)); setSelected(to) } }],
+        ['Rename', () => { const to = ask(key, (n) => nameTaken(doc, null, n)); if (to) { change(renameItem(doc, key, to)); setSelected(to) } }],
         ['Duplicate', () => { copy([key]); pasteClip() }],
         ['Delete', () => { change(remove(doc, [key])); setSelected(null) }],
       ]

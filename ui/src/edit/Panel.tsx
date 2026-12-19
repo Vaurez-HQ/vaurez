@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { TypeIcon } from '../look'
 import type { Catalog, Check } from './api'
 import { codeMentions, find, isCode, isPool, rename, setField, setTop, target, type Doc } from './doc'
-import { agentTypes, list, parseKey, renameAgentType, renameElement, setAgentType, setElement, setTrigger, TRIGGER_KEYS, type List, type Owner } from './elements'
+import { agentTypes, list, nameTaken, parseKey, renameAgentType, renameElement, setAgentType, setElement, setTrigger, TRIGGER_KEYS, typeTaken, type List, type Owner } from './elements'
 import { Field } from './Fields'
 import { LIST_TYPE } from './Tree'
 import { asEntities, codeLines, codeText } from './values'
@@ -162,6 +162,7 @@ function ElementPanel({ doc, check, catalog, onChange, onSelect, at }: Props & {
   const setName = (text: string) => {
     const next = text.trim()
     if (!ID.test(next)) throw new Error('letters, digits, and _ only, not starting with a digit')
+    if (next !== name && nameTaken(doc, owner, next)) throw new Error(`${next} is taken`)
     onChange(renameElement(doc, owner, l, name, next))
     onSelect(owner === null ? `${l}.${next}` : `agents.${owner}.${l}.${next}`)
   }
@@ -219,6 +220,7 @@ function AgentPanel({ doc, check, onChange, onSelect, name }: Props & { name: st
   const setName = (text: string) => {
     const next = text.trim()
     if (!ID.test(next)) throw new Error('letters, digits, and _ only, not starting with a digit')
+    if (next !== name && typeTaken(doc, next)) throw new Error(`${next} is taken`)
     onChange(renameAgentType(doc, name, next))
     onSelect(`agents.${next}`)
   }

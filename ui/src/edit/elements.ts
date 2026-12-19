@@ -39,6 +39,12 @@ function taken(doc: Doc, owner: Owner): string[] {
   return owner === null ? [...own, ...blocks(doc).map((b) => b.id), ...pools(doc).map((p) => p.id)] : own
 }
 
+// Whether `name` is already used in the scope of `owner`: edits find an element by name, so two
+// of one name could not be told apart.
+export const nameTaken = (doc: Doc, owner: Owner, name: string): boolean => taken(doc, owner).includes(name)
+// Agent types and entity types share their names.
+export const typeTaken = (doc: Doc, name: string): boolean => [...agentTypes(doc), ...arr(doc.entities)].some((t) => t.name === name)
+
 export function fresh(base: string, names: string[]): string {
   for (let n = 1; ; n++) {
     const name = n === 1 ? base : `${base}_${n}`

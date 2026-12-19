@@ -67,3 +67,18 @@ test('a selection key names an element, an agent type, or neither', () => {
   expect(parseKey('agents.Passenger.on_arrival')).toEqual({ agent: 'Passenger' })
   expect(parseKey('server')).toBeNull()
 })
+
+test('a name is taken in its scope: Main shares names with blocks and pools; an agent type keeps its own; types share theirs with entity types', async () => {
+  const { nameTaken, typeTaken } = await import('./elements')
+  const d = { blocks: [{ id: 'server' }], pools: [{ id: 'staff' }], vars: [{ name: 'x' }, { name: 'y' }], entities: [{ name: 'Job' }],
+    agents: [{ name: 'A', params: [{ name: 'speed' }] }, { name: 'B' }] }
+  expect(nameTaken(d, null, 'y')).toBe(true)
+  expect(nameTaken(d, null, 'server')).toBe(true)
+  expect(nameTaken(d, null, 'staff')).toBe(true)
+  expect(nameTaken(d, null, 'z')).toBe(false)
+  expect(nameTaken(d, 'A', 'speed')).toBe(true)
+  expect(nameTaken(d, 'A', 'x')).toBe(false) // Main's names are not the agent type's
+  expect(typeTaken(d, 'B')).toBe(true)
+  expect(typeTaken(d, 'Job')).toBe(true)
+  expect(typeTaken(d, 'C')).toBe(false)
+})
