@@ -9,6 +9,7 @@ from importlib.metadata import version
 import simpy
 
 from vz.core import trace
+from vz.core.agent import MAIN_NAMES, Agent, Main, Population, event
 from vz.core.callables import call
 from vz.core.entity import Entity
 from vz.core.errors import SimError
@@ -64,11 +65,28 @@ class Model:
         self.rng = None
         self.rep = 0
         self.run_defaults = {}  # until, warmup, replications from a model file's "run"
+        # Main's elements (agent layer); `main` is made fresh each replication.
+        self.params, self.untraced, self.functions, self.populations, self.events = {}, {}, {}, {}, {}
+        self.main = None
+
+    def _new_name(self, name, what):
+        """A name for one of Main's elements: unique across them, the blocks, and the pools."""
+        if not isinstance(name, str) or not name.isidentifier():
+            raise ValueError(f"{what} name must be a Python identifier, got {name!r}")
+        if name in MAIN_NAMES or name.startswith("_"):
+            raise ValueError(f"{what} {name!r}: {name!r} is a name main already has")
+        for group in (self.params, self.vars, self.untraced, self.functions, self.populations, self.events,
+                      self.blocks, self.pools):
+            if name in group:
+                raise ValueError(f"duplicate name {name!r}; names are unique across main's elements, blocks, and pools")
 
     def add(self, item):
         """Add a block or a ResourcePool. Ids are unique across both."""
         if item.id in self.blocks or item.id in self.pools:
             raise ValueError(f"duplicate id {item.id!r}")
+        if any(item.id in g for g in (self.params, self.untraced, self.functions, self.populations, self.events)) \
+                or (item.id in self.vars and (self.params or self.populations or self.events)):
+            raise ValueError(f"duplicate id {item.id!r}: main already has an element of that name")
         if item.model is not None:
             raise ValueError(f"{item.id!r} already belongs to a model")
         item.model = self
@@ -85,14 +103,50 @@ class Model:
             raise ValueError(f"{out.block.id}.{out.name} is already connected")
         out.target = inp
 
-    def var(self, name, initial=0) -> Var:
-        """A traced model-level number; see Var."""
+    def var(self, name, initial=0, traced=True) -> Var:
+        """A traced model-level number; see Var. `traced=False`: any value, reset to a copy of
+        `initial` every replication, read and written as `model.main.<name>`, recording nothing."""
         if not isinstance(name, str) or not name:
             raise ValueError("var name must be a non-empty string")
         if name in self.vars:
             raise ValueError(f"duplicate var {name!r}")
+        if self.params or self.untraced or self.functions or self.populations or self.events or not traced:
+            self._new_name(name, "var")
+        if not traced:
+            self.untraced[name] = initial
+            return None
         self.vars[name] = v = Var(self, name, initial)
         return v
+
+    def param(self, name, default):
+        """A model parameter, read as `model.main.<name>`; fixed during a run. Its value is in the
+        trace header (`graph.params`)."""
+        self._new_name(name, "param")
+        self.params[name] = default
+
+    def function(self, fn, name=None):
+        """A function of Main: `fn(main, *args)`, called as `model.main.<name>(*args)`."""
+        if not callable(fn):
+            raise TypeError(f"function: {fn!r} is not callable")
+        name = name or fn.__name__
+        self._new_name(name, "function")
+        self.functions[name] = fn
+        return fn
+
+    def population(self, name, agent, size=0, init=None) -> Population:
+        """Agents of type `agent`, read as `model.main.<name>`. `size` agents are made at the start
+        of each replication, each with `init` values (a value or a callable(index[, rng]))."""
+        if not (isinstance(agent, type) and issubclass(agent, Agent)):
+            raise TypeError(f"population {name}: agent must be an Agent subclass, got {agent!r}")
+        self._new_name(name, "population")
+        self.populations[name] = p = Population(self, name, agent, size, init)
+        return p
+
+    def event(self, name, action, *, at=None, every=None, first=None, rate=None) -> event:
+        """An event of Main; see vz.core.agent.event. `action(main[, rng])`. Read as `model.main.events.<name>`."""
+        self._new_name(name, "event")
+        self.events[name] = e = event(action, at=at, every=every, first=first, rate=rate, name=name)
+        return e
 
     @property
     def now(self):
@@ -191,6 +245,9 @@ class Model:
             "pools": [{"id": p.id, "type": type(p).__name__, **p.params()} for p in self.pools.values()],
             "vars": [{"name": v.name, "initial": v.initial} for v in self.vars.values()],
             **({} if self.space is None else {"space": self.space.to_json()}),
+            **({"params": dict(self.params)} if self.params else {}),
+            **({"populations": [{"name": p.name, "agent": p.agent.__name__} for p in self.populations.values()]}
+               if self.populations else {}),
         }
 
     def _elaborate(self):
@@ -234,9 +291,16 @@ class Model:
                 x._setup()
             for v in self.vars.values():
                 v._reset()
+            self.main = Main(self)
+            for p in self.populations.values():
+                p._setup()
             for x in (*self.pools.values(), *self.blocks.values()):
                 x._start()
             try:
+                for p in self.populations.values():
+                    p._start()
+                for h in vars(self.main.events).values():
+                    h._start()
                 self.env.run(until=until)
             except Exception as ex:
                 _locate(ex, self)
@@ -252,16 +316,30 @@ def _locate(ex, model):
     exception, so the original traceback is on __cause__; the innermost frame whose `self` is (or
     has a .block that is) a Block or pool names the place. Costs nothing until something fails."""
     from vz.core.block import Block
-    where = None
+    where = element = None
     for e in (ex, ex.__cause__):
         tb = getattr(e, "__traceback__", None)
         while tb is not None:
-            obj = tb.tb_frame.f_locals.get("self")
+            frame = tb.tb_frame
+            obj = frame.f_locals.get("self")
             obj = obj if isinstance(obj, (Block, ResourcePool)) else getattr(obj, "block", None)
             if isinstance(obj, (Block, ResourcePool)):
-                where = obj
+                where, element = obj, None
+            elif frame.f_globals.get("__name__") != "vz.core.agent":  # an agent's or main's own code
+                code = frame.f_code
+                first = frame.f_locals.get(code.co_varnames[0]) if code.co_argcount else None
+                if isinstance(first, (Agent, Main)):
+                    where, element = first, code.co_name
             tb = tb.tb_next
-    place = f"block {where.id!r}" if isinstance(where, Block) else f"pool {where.id!r}" if where else "the model"
+    marked = getattr(ex, "_vz_where", None) or getattr(ex.__cause__, "_vz_where", None)
+    if marked is not None and (where is None or (where is marked[0] and element.startswith("<"))):
+        where, element = marked  # a lambda action names its element by the mark
+    if isinstance(where, (Agent, Main)):
+        owner = "main" if isinstance(where, Main) else f"agent type {type(where).__name__!r} ({where!r})"
+        place = f"{owner}, {element}" if element.startswith(("event ", "on_", "a call")) or element.startswith("<") \
+            else f"{owner}, function {element!r}"
+    else:
+        place = f"block {where.id!r}" if isinstance(where, Block) else f"pool {where.id!r}" if where else "the model"
     ex.add_note(f"vz: raised in {place} at t={model.env.now} (replication {model.rep})")
 
 

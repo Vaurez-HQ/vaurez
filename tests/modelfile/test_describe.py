@@ -14,13 +14,13 @@ FILES = sorted(ROOT.glob("examples/**/*.vz.json"))
 def test_ports_match_the_built_blocks(path):
     doc = modelfile.read(path)
     model = build(doc)
-    for item in doc["blocks"]:
+    for item in doc.get("blocks", []):  # an agent model (kanjurmarg) may have none
         block = model.blocks[item["id"]]
         assert ports(item) == ([p.name for p in block.inputs], [p.name for p in block.outputs]), item["id"]
 
 
-def test_there_are_nine_example_files():
-    assert len(FILES) == 9
+def test_there_are_ten_example_files():
+    assert len(FILES) == 10
 
 
 @pytest.mark.parametrize("item,want", [

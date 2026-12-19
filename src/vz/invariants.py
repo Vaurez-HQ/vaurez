@@ -43,6 +43,48 @@ def _check_move(fail, r, where, walked, movers, space):
             fail(f"move along {p} then {q}, which share no place", r)
 
 
+def _loc_ok(v, space, nothing=False) -> bool:
+    """A location in row data: a place id, {"x", "y"}, {"path", "at"}, or (for a `from`) null."""
+    places, ends = space
+    if v is None:
+        return nothing
+    if isinstance(v, str):
+        return v in places
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    if isinstance(v, dict) and set(v) == {"x", "y"}:
+        return num(v["x"]) and num(v["y"])
+    return isinstance(v, dict) and set(v) == {"path", "at"} and v["path"] in ends and num(v["at"])
+
+
+def _check_agent_move(fail, r, agents, walks, space):
+    """An agent's `move` row (block null): a live agent, real locations, and a walk that had ended
+    starts where it ended."""
+    e, t, data = r[4], r[2], r[9]
+    if e not in agents:
+        fail("move with no block for an entity that is not a live agent", r)
+    if space is None:
+        fail("move row, but the header has no space", r)
+    d = json.loads(data) if data else {}
+    if not {"from", "to", "paths", "length", "time"} <= set(d) or not isinstance(d["paths"], list):
+        fail("move row needs from, to, paths, length, and time", r)
+    for key in ("length", "time"):
+        v = d[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v >= 0:
+            fail(f"move {key} must be a number >= 0", r)
+    if not _loc_ok(d["from"], space, nothing=True) or not _loc_ok(d["to"], space):
+        fail("move from or to is not a location of the space", r)
+    places, ends = space
+    for p in d["paths"]:
+        if p not in ends:
+            fail(f"move along {p!r}: no path {p!r} in the space", r)
+    last = walks.get(e)
+    # ponytail: a walk cut short (a new move, a stop) is not checked against the point reached,
+    # which needs the geometry; a walk that had ended must start the next one where it ended.
+    if last is not None and t > last[0] + last[1] and d["from"] != last[2]:
+        fail(f"walk starts at {d['from']!r}, but the last one ended at {last[2]!r}", r)
+    walks[e] = (t, d["time"], d["to"])
+
+
 def check(table) -> None:
     m = meta(table)
     cap = {b["id"]: b.get("capacity") or math.inf for b in m["graph"]["blocks"]}
@@ -52,14 +94,15 @@ def check(table) -> None:
     movers = {b["id"] for b in m["graph"]["blocks"] if b.get("type") == "Move"}
     sp = m["graph"].get("space")
     space = sp and ({p["id"] for p in sp.get("places", [])}, {p["id"]: {p["from"], p["to"]} for p in sp.get("paths", [])})
+    pops = {p["name"] for p in m["graph"].get("populations", [])}
     by_rep = defaultdict(list)
     for r in rows(table):
         by_rep[r[0]].append(r)
     for rep, rs in by_rep.items():
-        _check_rep(rep, rs, cap, size, gates, names, movers, space)
+        _check_rep(rep, rs, cap, size, gates, names, movers, space, pops)
 
 
-def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None):
+def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None, pops=frozenset()):
     def fail(msg, r):
         raise InvariantError(f"rep {rep}: {msg} at {r}")
 
@@ -72,6 +115,8 @@ def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None)
     holding = defaultdict(int)  # entity -> units held
     created = destroyed = dropped = 0
     walked = set()  # entities with a move row in their present block visit
+    agents = {}  # live agent -> its population (an entity created with no block)
+    walks = {}  # agent -> (t, time, to) of its last move row
     last_t = -math.inf
     for i, r in enumerate(rs):
         _, seq, t, kind, e, b, _, res, unit, data = r
@@ -87,8 +132,24 @@ def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None)
             fail(f"{kind} for an entity inside a batch", r)
         if kind in ("enter", "exit"):
             walked.discard(e)
-        if kind == "move":
+        if kind == "move" and b is None:
+            _check_agent_move(fail, r, agents, walks, space)
+        elif kind == "move":
             _check_move(fail, r, where, walked, movers, space)
+        elif kind == "create" and b is None:
+            pop = json.loads(data).get("population") if data else None
+            if e in where or e in ended or e in agents:
+                fail("entity created twice", r)
+            if pop not in pops:
+                fail(f"agent created in {pop!r}, which is not a population of the model", r)
+            agents[e] = pop
+            created += 1
+        elif kind == "destroy" and b is None:
+            if e not in agents:
+                fail("destroy with no block for an entity that is not a live agent", r)
+            del agents[e]
+            ended.add(e)
+            destroyed += 1
         elif kind == "create":
             if e in where or e in ended:
                 fail("entity created twice", r)
@@ -168,6 +229,8 @@ def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None)
             if key not in failed:
                 fail("repaired a unit that is not failed", r)
             failed.discard(key)
+        elif kind == "attr" and b is None and (e in agents or e in ended):
+            pass  # an agent's variable
         elif kind in ("block", "unblock", "attr"):
             batched_attr = kind == "attr" and b is None and isinstance(where.get(e), tuple)
             if e not in ended and where.get(e) != b and not batched_attr:
@@ -182,9 +245,10 @@ def _check_rep(rep, rs, cap, size, gates, names, movers=frozenset(), space=None)
             if level[b] > cap.get(b, math.inf):
                 fail(f"{b} over capacity", r)
     batched = sum(isinstance(w, tuple) for w in where.values())
-    if created != destroyed + dropped + len(where):
+    if created != destroyed + dropped + len(where) + len(agents):
         raise InvariantError(f"rep {rep}: conservation broken: created {created} != destroyed {destroyed}"
-                             f" + dropped {dropped} + in system {len(where)} ({batched} inside batches)")
+                             f" + dropped {dropped} + in system {len(where)} ({batched} inside batches)"
+                             f" + live agents {len(agents)}")
     if sum(level.values()) != len(where) - batched:
         raise InvariantError(f"rep {rep}: block contents {sum(level.values())} != entities in blocks"
                              f" {len(where) - batched}")

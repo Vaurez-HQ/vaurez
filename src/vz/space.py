@@ -380,7 +380,7 @@ class Space:
     def reached(self, start, paths, to, distance):
         """The location `distance` along the walk from `start` to `to` over `paths` ([]: straight)."""
         if not paths:
-            a, b = self.xy(start), self._place(to).anchor
+            a, b = self.xy(start), self.xy(to)  # `to` a place, or an agent's ("xy", x, y)
             total = math.dist(a, b)
             if distance >= total:
                 return to
