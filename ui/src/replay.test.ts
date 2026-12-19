@@ -7,10 +7,11 @@ import inventory from './__fixtures__/inventory.json'
 import kanjurmarg from './__fixtures__/kanjurmarg.json'
 import agents from './__fixtures__/agents.json'
 import charts from './__fixtures__/charts.json'
+import data from './__fixtures__/data.json'
 import { applyRow, newState, type Row } from './replay'
 
 test.each<[string, any]>([['assembly', assembly], ['clinic', clinic], ['inventory', inventory], ['drops', drops], ['floor', floor],
-  ['kanjurmarg', kanjurmarg], ['agents', agents], ['charts', charts]])(
+  ['kanjurmarg', kanjurmarg], ['agents', agents], ['charts', charts], ['data', data]])(
   'applyRow matches Python apply at every checkpoint: %s',
   (_name, fx) => {
     const s = newState(fx.meta)
@@ -40,4 +41,9 @@ test('a trace with no statecharts has no chart parts', () => {
   expect('charts' in newState(kanjurmarg.meta)).toBe(false)
   expect('chart_of' in newState(agents.meta)).toBe(false)
   expect(newState(charts.meta).charts!.cells.sc).toEqual({ A: 0, B1: 0, B2: 0, Gone: 0 })
+})
+
+test('a trace with no data elements has no data part', () => {
+  expect('data' in newState(agents.meta)).toBe(false)
+  expect(newState(data.meta).data!.h).toEqual({ n: 0, sum: 0, x: null, v: null })
 })

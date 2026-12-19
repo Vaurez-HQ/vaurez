@@ -35,6 +35,9 @@ def new_state(meta: dict) -> dict:
         s["charts"] = {p["name"]: {c: {leaf: 0 for leaf in leaves} for c, leaves in charts[p["agent"]].items()}
                        for p in g.get("populations", []) if p["agent"] in charts}  # population -> chart -> leaf -> count
         s["chart_of"] = {}  # agent -> chart -> its leaf
+    if g.get("data"):  # only then, so a trace with no data elements replays as it always did
+        # per data element, pooled over owners: values added so far, their sum, the last x and v
+        s["data"] = {d["name"]: {"n": 0, "sum": 0, "x": None, "v": None} for d in g["data"]}
     return s
 
 
@@ -204,6 +207,13 @@ def apply(state: dict, row: Row) -> None:
         state["gates"][b] = data["open"]
     elif kind == "attr" and "charts" in state:
         _charts(state, row)
+    elif kind == "custom" and b is None and "data" in state and isinstance(data, dict) \
+            and isinstance(data.get("data"), str) and data["data"] in state["data"]:
+        d = state["data"][data["data"]]  # a user's own emit with a "data" key that names no element is left alone
+        d["x"], d["v"] = data.get("x"), data["v"]
+        if data["v"] is not None:  # an Output of None adds no value
+            d["n"] += 1
+            d["sum"] += data["v"]
     if "floor" in state:
         _floor(state["floor"], row)
     state["t"], state["seq"] = t, seq

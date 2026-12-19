@@ -127,6 +127,15 @@ def make(multiplier=1.0, seed=1001):
         m.event(f"{e}_{'in' if entering else 'out'}", lambda main, e=e, entering=entering: main.arrive(e, entering),
                 rate=lambda main, rate=rate: rate * main.multiplier)
     m.event("minute_tick", lambda main: main.minute(), every=1.0, first=1.0)
+    # the file's charts (presentation: in the header, drawn by the replay"s Dashboard and the report)
+    m.chart("utilization", "time_plot", [
+        {"title": "FOB 2", "source": ["var", "fob2_util"], "color": "#1f77b4"},
+        {"title": "FOB 3", "source": ["var", "fob3_util"], "color": "#ff7f0e"},
+    ], title="FOB utilization each minute (%)", x=0, y=0, w=480, h=260, legend=True)
+    m.chart("utilization_histogram", "histogram", [
+        {"title": "FOB 2", "source": ["data", "fob2_util_hist"], "color": "#1f77b4"},
+        {"title": "FOB 3", "source": ["data", "fob3_util_hist"], "color": "#ff7f0e"},
+    ], title="Minute utilization (%)", x=500, y=0, w=480, h=260, legend=True)
     m.run_defaults = {"until": 60, "replications": 30}
     return m
 
