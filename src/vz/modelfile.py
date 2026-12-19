@@ -776,6 +776,9 @@ def _main_problems(doc, agents, entity_names, block_ids, add):
         if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"] in held:
             for d in a.get("data", []) if isinstance(a.get("data"), list) else []:
                 if isinstance(d, dict) and isinstance(d.get("name"), str):
+                    if owners.get(d["name"], a["name"]) != a["name"]:
+                        add(f"agents.{a['name']}.data.{d['name']}", f"a data element's name is unique in the model: "
+                                                                     f"agent type {owners[d['name']]} has one named {d['name']!r}")
                     owners.setdefault(d["name"], a["name"])
     for where, item in _elements(doc, "data", "data", add):
         n = item["name"]

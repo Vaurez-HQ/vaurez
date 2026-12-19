@@ -215,3 +215,13 @@ def test_problems_never_raise_when_one_value_of_data_or_charts_is_replaced():
                 assert isinstance(problems(doc), list), path
                 n += 1
     assert n > 300
+
+
+def test_two_agent_types_with_one_data_name_is_a_problem_before_run():
+    doc = copy.deepcopy(DOC)
+    doc["agents"].append({"name": "Stall", "data": [{"name": "spend", "kind": "statistics"}]})
+    doc["populations"].append({"name": "stalls", "agent": "Stall"})
+    assert where(doc) == {"agents.Stall.data.spend":
+                          "a data element's name is unique in the model: agent type Shop has one named 'spend'"}
+    doc["populations"].pop()  # a type no population holds has no rows, so no clash, as at run time
+    assert problems(doc) == []
