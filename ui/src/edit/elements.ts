@@ -121,7 +121,7 @@ export function setTrigger(doc: Doc, owner: Owner, name: string, trigger: string
 
 export function addAgentType(doc: Doc): { doc: Doc; name: string } {
   const names = [...agentTypes(doc).map((a) => a.name), ...arr(doc.entities).map((e) => e.name)]
-  const name = fresh('Agent', names)
+  const name = fresh('MyAgent', names) // AnyLogic's own first name; `Agent` is taken by the code namespace (vz.Agent)
   return { doc: { ...doc, agents: [...agentTypes(doc), { name }] }, name }
 }
 

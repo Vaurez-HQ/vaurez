@@ -14,11 +14,11 @@ test('adding an element to Main gives it a fresh name, its start fields, and a p
 
 test('a population starts on the first agent type, and agent types hold their own elements', () => {
   const t = addAgentType(doc)
-  expect(t.name).toBe('Agent')
+  expect(t.name).toBe('MyAgent')
   const p = addElement(t.doc, null, 'populations', 0, 0)
-  expect(p.doc.populations[0]).toMatchObject({ name: 'population', agent: 'Agent', size: 0 })
-  const f = addElement(p.doc, 'Agent', 'functions', 5, 5)
-  expect(list(f.doc, 'Agent', 'functions')).toEqual([{ name: 'function', args: '', body: 'pass', x: 5, y: 5 }])
+  expect(p.doc.populations[0]).toMatchObject({ name: 'population', agent: 'MyAgent', size: 0 })
+  const f = addElement(p.doc, 'MyAgent', 'functions', 5, 5)
+  expect(list(f.doc, 'MyAgent', 'functions')).toEqual([{ name: 'function', args: '', body: 'pass', x: 5, y: 5 }])
   expect(list(f.doc, null, 'functions')).toEqual([])
 })
 
@@ -49,8 +49,8 @@ test('changing a trigger keeps only its times and gives the one it needs', () =>
 test('renaming an agent type follows its populations; removing one leaves them to the check', () => {
   let d = addAgentType(doc).doc
   d = addElement(d, null, 'populations', 0, 0).doc
-  d = setAgentType(d, 'Agent', 'on_arrival', 'self.main.done += 1')
-  d = renameAgentType(d, 'Agent', 'Passenger')
+  d = setAgentType(d, 'MyAgent', 'on_arrival', 'self.main.done += 1')
+  d = renameAgentType(d, 'MyAgent', 'Passenger')
   expect(d.agents[0]).toEqual({ name: 'Passenger', on_arrival: 'self.main.done += 1' })
   expect(d.populations[0].agent).toBe('Passenger')
   d = removeAgentType(d, 'Passenger')

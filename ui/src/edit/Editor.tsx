@@ -6,7 +6,7 @@ import { Icon } from '../look'
 import { pictureUrl, cancelRun, checkModel, getRun, getStamp, openModel, renameModel, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Canvas, FLOOR } from './Canvas'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History } from './doc'
-import { addAgentType, addElement, agentTypes, duplicateElement, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
+import { addAgentType, addElement, AGENT_LISTS, agentTypes, duplicateElement, list, MAIN_LISTS, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
 import { floorBox, originAt } from './onecanvas'
 import { Tree } from './Tree'
 import { FloorEdit, type Tool } from './FloorEdit'
@@ -359,6 +359,14 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   }, [run])
 
   if (!h || !doc) return <div className="loading">Loading the model</div>
+  // A tab whose agent type is gone (renamed, deleted, undone) shows Main.
+  if (owner !== null && !agentTypes(doc).some((a) => a.name === owner)) setTimeout(() => setOwner(null))
+  // A pick made outside the canvas (the panel, after a rename) also shows the tab it is on.
+  const selectKey = (k: string | null) => {
+    const el = k ? parseKey(k) : null
+    if (el) setOwner('agent' in el ? el.agent : el.owner)
+    setSelected(k)
+  }
   const problemCount = check.problems.length
 
   const go = () => {
@@ -406,6 +414,10 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (floor) setFloor(false) // the canvas must be there to put it on
     const box = canvas.current!.getBoundingClientRect()
     const at = flow.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    if (type in ELEMENT_OF) { // elements go in rows of six round the middle of the view, so clicks do not stack
+      const n = (owner === null ? MAIN_LISTS : AGENT_LISTS).reduce((sum, l) => sum + list(doc, owner, l).length, 0)
+      return add(type, at.x - 500 + (n % 6) * 170, at.y - 120 + Math.floor(n / 6) * 56)
+    }
     const n = blocks(doc).length + pools(doc).length // a small step each time, so clicks do not stack
     add(type, at.x - 80 + (n % 5) * 24, at.y - 28 + (n % 5) * 24)
   }
@@ -627,7 +639,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
         </div>
         {floor
           ? <FloorPanel doc={doc} check={check} sel={floorSel} onChange={change} onSel={setFloorSel} />
-          : <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} owner={owner} onChange={change} onSelect={setSelected} />}
+          : <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} owner={owner} onChange={change} onSelect={selectKey} />}
       </div>
       {tab === 'edit' && (
         <footer className="status">
