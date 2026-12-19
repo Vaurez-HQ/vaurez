@@ -6,6 +6,7 @@ import type { Catalog, Check } from './api'
 import { codeMentions, find, isCode, isPool, rename, setField, setTop, target, type Doc } from './doc'
 import { agentTypes, DATA_LABEL, list, nameTaken, parseKey, renameAgentType, renameElement, setAgentType, setElement, setTrigger, TRIGGER_KEYS, typeTaken, type List, type Owner } from './elements'
 import { Field } from './Fields'
+import { addSeries, CHART_LABEL, moveSeries, parsePlotKey, plotKey, plots, plotTaken, removeSeries, renamePlot, setPlot, setSeries, sources, TIME_KINDS } from './analysis'
 import { LIST_TYPE } from './Tree'
 import { asEntities, codeLines, codeText } from './values'
 import { asNumber, Entities, Json, Text } from './Widgets'
@@ -21,8 +22,10 @@ export function Panel(props: Props) {
   const sc = selected ? parseChartKey(selected) : null
   const el = selected && !sc ? parseKey(selected) : null
   const chart = sc ? charts(doc, sc.owner).find((c) => c.name === sc.chart) : undefined
+  const pl = selected ? parsePlotKey(selected) : null
   let body: ReactNode = <ModelPanel {...props} />
-  if (sc && chart) body = <ChartPanel {...props} at={sc} />
+  if (pl && plots(doc).some((c) => c.name === pl.name)) body = <PlotPanel {...props} name={pl.name} />
+  else if (sc && chart) body = <ChartPanel {...props} at={sc} />
   else if (selected && find(doc, selected)) body = <ItemPanel {...props} id={selected} />
   else if (el && 'list' in el && el.list === 'data' && list(doc, el.owner, 'data').some((e) => e.name === el.name)) body = <DataPanel {...props} at={el} />
   else if (el && 'list' in el && list(doc, el.owner, el.list).some((e) => e.name === el.name)) body = <ElementPanel {...props} at={el} />
@@ -215,6 +218,92 @@ function ElementPanel({ doc, check, catalog, onChange, onSelect, at }: Props & {
       {l === 'events' && <Section title="Trigger">{by(['trigger', 'at', 'first', 'every', 'rate'])}</Section>}
       {(l === 'events' || l === 'functions') && <Section title="Action">{by(['action', 'body'])}</Section>}
       {(l === 'vars' || l === 'populations') && <Section title="Advanced" shut>{by(['traced', 'init'])}</Section>}
+    </>
+  )
+}
+
+// A chart (charts and data, stage 3), in AnyLogic's manner: General, Data (a block per series: its
+// source picked from what the model has that the kind can draw, title, color; add, remove, move up,
+// move down), Scale, Legend.
+const CHART_TEXT: Record<string, string> = {
+  time_plot: 'Values over time, as lines, up to the playhead.', time_stack: 'Values over time, stacked, up to the playhead.',
+  plot: 'Data Sets: x against y.', bar: 'Values at the playhead, a bar each.', stack: 'Values at the playhead, in one stacked bar.',
+  pie: 'Values at the playhead, as shares of a whole.', histogram: 'Histogram Data or Statistics: the values so far, in bins.',
+}
+
+function PlotPanel({ doc, check, onChange, onSelect, name }: Props & { name: string }) {
+  const c = plots(doc).find((x) => x.name === name)!
+  const prefix = plotKey(name)
+  const problems = (key: string) => check.problems.filter((p) => p.where === `${prefix}.${key}`).map((p) => p.message)
+  const own = check.problems.filter((p) => p.where === prefix || p.where === `${prefix}.name`).map((p) => p.message)
+  const set = (key: string, v: unknown) => onChange(setPlot(doc, name, key, v))
+  const setName = (text: string) => {
+    const next = text.trim()
+    if (!ID.test(next)) throw new Error('letters, digits, and _ only, not starting with a digit')
+    if (next !== name && plotTaken(doc, next)) throw new Error(`${next} is taken`)
+    onChange(renamePlot(doc, name, next))
+    onSelect(plotKey(next))
+  }
+  const label = CHART_LABEL[c.kind] ?? 'Chart'
+  const offered = sources(doc, c.kind)
+  const series = Array.isArray(c.series) ? c.series : []
+  const num = (key: string, hint: string) => (
+    <Row key={key} label={key.replace('_', ' ')} problems={problems(key)}>
+      <Text number label={key} value={typeof c[key] === 'number' ? String(c[key]) : ''} parse={asNumber} onCommit={(v) => set(key, v)} placeholder={hint} />
+    </Row>
+  )
+  return (
+    <>
+      <Head name={name} kind={label} icon={label} text={CHART_TEXT[c.kind]} />
+      <Section title="General">
+        <Row label="name" problems={[...own, ...problems('kind')]}><Text mono label="name" value={name} onCommit={setName} /></Row>
+        <Row label="title" problems={problems('title')}><Text label="title" value={typeof c.title === 'string' ? c.title : ''} parse={(t) => t.trim() || undefined} onCommit={(v) => set('title', v)} placeholder={`default: ${name}`} /></Row>
+      </Section>
+      <Section title="Data">
+        {problems('series').map((m, i) => <div key={i} className="field-error">{m}</div>)}
+        {series.map((sr, i) => {
+          const at = `${prefix}.series[${i}]`
+          const mine = check.problems.filter((p) => p.where === at || p.where.startsWith(`${at}.`)).map((p) => p.message)
+          const key = JSON.stringify(sr.source)
+          const opts = offered.some((o) => JSON.stringify(o.source) === key) ? offered : [{ source: sr.source, label: `${(sr.source ?? []).join(' ')} (not in the model)` }, ...offered]
+          return (
+            <div key={i} className="series-block" data-series={i}>
+              <div className="series-head"><b>Series {i + 1}</b>
+                <span className="grow" />
+                <button className="ghost small" aria-label={`series ${i + 1} up`} disabled={i === 0} onClick={() => onChange(moveSeries(doc, name, i, -1))}>Up</button>
+                <button className="ghost small" aria-label={`series ${i + 1} down`} disabled={i === series.length - 1} onClick={() => onChange(moveSeries(doc, name, i, 1))}>Down</button>
+                <button className="ghost small" aria-label={`remove series ${i + 1}`} onClick={() => onChange(removeSeries(doc, name, i))}>Remove</button>
+              </div>
+              <Row label="source" problems={mine}>
+                <select aria-label={`series ${i + 1} source`} value={key} onChange={(e) => onChange(setSeries(doc, name, i, 'source', JSON.parse(e.target.value)))}>
+                  {opts.map((o) => <option key={JSON.stringify(o.source)} value={JSON.stringify(o.source)}>{o.label}</option>)}
+                </select>
+              </Row>
+              <Row label="title"><Text label={`series ${i + 1} title`} value={typeof sr.title === 'string' ? sr.title : ''} parse={(t) => t.trim() || undefined} onCommit={(v) => onChange(setSeries(doc, name, i, 'title', v))} placeholder="default: its source" /></Row>
+              <Row label="color">
+                <div className="value-row">
+                  <Text mono label={`series ${i + 1} color`} value={typeof sr.color === 'string' ? sr.color : ''} parse={(t) => t.trim() || undefined} onCommit={(v) => onChange(setSeries(doc, name, i, 'color', v))} placeholder="default: the palette's" />
+                  <input type="color" aria-label={`series ${i + 1} color picker`} value={/^#[0-9a-f]{6}$/i.test(sr.color ?? '') ? sr.color : '#1f77b4'} onChange={(e) => onChange(setSeries(doc, name, i, 'color', e.target.value))} />
+                </div>
+              </Row>
+            </div>
+          )
+        })}
+        <button aria-label="add series" disabled={!offered.length} title={offered.length ? undefined : 'the model has nothing this chart can draw yet'}
+          onClick={() => onChange(addSeries(doc, name, offered[0].source))}>Add series</button>
+      </Section>
+      {c.kind !== 'pie' && (
+        <Section title="Scale">
+          {TIME_KINDS.includes(c.kind) && num('window', 'the whole run')}
+          {num('y_min', 'from the values')}
+          {num('y_max', 'from the values')}
+        </Section>
+      )}
+      <Section title="Legend">
+        <Row label="legend" problems={problems('legend')}>
+          <label className="small"><input type="checkbox" aria-label="legend" checked={c.legend !== false} onChange={(e) => set('legend', e.target.checked ? undefined : false)} /> show a legend under the chart</label>
+        </Row>
+      </Section>
     </>
   )
 }

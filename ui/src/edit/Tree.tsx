@@ -7,6 +7,7 @@ import { agentTypes, AGENT_LISTS, DATA_LABEL, elementKey, list, MAIN_LISTS, type
 import { spaceOf } from './space'
 import { chartKey, charts, stateKey, states, transitionKey, transitions } from './statecharts'
 import { MODES, type Mode } from './experiments'
+import { CHART_LABEL, plotKey, plots } from './analysis'
 
 // The tree's own rows: a # keeps them apart from block ids, which are Python identifiers.
 export const SPACE_ROW = '#space', MAIN_ROW = '#main', EXPERIMENTS_ROW = '#experiments'
@@ -46,6 +47,7 @@ export function tree(doc: Doc, exps?: ExpRow[]): Branch[] {
     { title: 'Pools', rows: pools(doc).map((p) => ({ key: p.id, label: p.id, type: 'Pool' })) },
     ...els(null, MAIN_LISTS),
     { title: 'Statecharts', rows: chartRows(doc, null) },
+    { title: 'Charts', rows: plots(doc).filter((c) => typeof c.name === 'string').map((c) => ({ key: plotKey(c.name), label: c.name, type: CHART_LABEL[c.kind] ?? 'Chart' })) },
     { title: 'Space', rows: sp ? [{ key: SPACE_ROW, label: `floor: ${sp.places.length} places, ${(sp.paths ?? []).length} paths`, type: 'Floor' }] : [] },
   ]
   const experiments: Group[] = exps ? [{ title: 'Experiments', menu: EXPERIMENTS_ROW,

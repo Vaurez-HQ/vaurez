@@ -71,3 +71,13 @@ export function floorBox(doc: Doc): FloorBox | null {
 export function originAt(b: FloorBox, at: { x: number; y: number }): [number, number] {
   return [Math.round(at.x - b.x0 * b.k + FLOOR_PAD), Math.round(at.y - b.y0 * b.k + FLOOR_PAD + FLOOR_HEAD)]
 }
+
+// Where the charts stand on Main's canvas (charts and data, stage 3): their own x and y are their
+// place on the Dashboard, so on the canvas they keep that arrangement below everything else (blocks,
+// pools, elements), from the left of them. Worked out on the screen only, as the floor's origin is
+// when the space has none. ponytail: it follows the lowest node, so moving that node moves the charts.
+export function chartOrigin(doc: Doc): { x: number; y: number } {
+  const pts = [...[...blocks(doc), ...pools(doc)].map((i) => ({ x: i.x ?? 0, y: i.y ?? 0 })), ...elementNodes(doc, null)]
+  if (!pts.length) return { x: 0, y: 0 }
+  return { x: Math.min(...pts.map((p) => p.x)), y: Math.max(...pts.map((p) => p.y)) + 140 }
+}

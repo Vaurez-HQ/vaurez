@@ -1,5 +1,8 @@
 import { useEffect, useRef } from 'react'
-import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
+import { Handle, NodeResizer, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react'
+import { ChartBody } from '../Dashboard.tsx'
+import type { ChartDecl, Drawn } from '../dashboard.ts'
+import { CHART_LABEL } from './analysis'
 import { TypeIcon } from '../look'
 import { drawFloor } from '../floor/draw'
 import type { SpaceDoc } from '../floor/geometry'
@@ -116,6 +119,28 @@ export function FloorNode({ data, selected }: NodeProps) {
     <div className={`node floor-node${selected ? ' selected' : ''}`} title="The floor. Drag to move it; double click to edit it.">
       <div className="floor-head"><TypeIcon type="Floor" /><span>Floor</span><span className="muted small">double click to edit</span></div>
       <canvas ref={ref} style={{ width: d.w, height: d.h, display: 'block' }} />
+    </div>
+  )
+}
+
+// A chart on Main's canvas (charts and data, stage 3): resizable, drawing the last run's chart at
+// its end when there is one whose kind and series count match, and a placeholder of its kind otherwise.
+export interface PlotData { c: ChartDecl; drawn?: Drawn; end: number; bad: boolean; onResize: (b: { x: number; y: number; w: number; h: number }) => void; [k: string]: unknown }
+
+export function PlotNode({ data, selected }: NodeProps) {
+  const d = data as PlotData
+  const w = d.c.w ?? 480, h = d.c.h ?? 260
+  const label = CHART_LABEL[d.c.kind] ?? 'Chart'
+  const live = d.drawn && d.drawn.kind === d.c.kind && (d.drawn.y ?? d.drawn.counts ?? d.drawn.values ?? []).length === d.c.series.length
+  return (
+    <div className={`node plot-node${selected ? ' selected' : ''}${d.bad ? ' bad' : ''}`} style={{ width: w, height: h }} data-kind={d.c.kind} data-preview={live ? 'run' : 'none'}>
+      <NodeResizer isVisible={selected} minWidth={160} minHeight={100} lineClassName="sc-resize" handleClassName="sc-resize-handle"
+        onResizeEnd={(_, p) => d.onResize({ x: p.x, y: p.y, w: p.width, h: p.height })} />
+      <div className="plot-head"><TypeIcon type={label} /><b>{d.c.title || d.c.name}</b><span className="muted small">{label}</span></div>
+      {live
+        ? <div className="nodrag-off"><ChartBody c={d.c} d={d.drawn!} w={w - 16} h={Math.max(40, h - 40)} t={d.end} end={d.end} /></div>
+        : <div className="plot-empty"><TypeIcon type={label} /><span>{d.c.series.length ? 'Run the model to see it here.' : 'No series yet: add one in its properties.'}</span></div>}
+      {d.bad && <Flag />}
     </div>
   )
 }

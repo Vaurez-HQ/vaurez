@@ -6,10 +6,13 @@ import { Icon } from '../look'
 import { pictureUrl, cancelRun, checkModel, deleteExperiment, getRun, getStamp, listExperiments, openExperiment, openModel, renameExperiment, renameModel, saveExperiment, saveModel, startRun, type Check, type Opened, type RunStatus } from './api'
 import { Experiment } from './Experiment'
 import { MODES, newRecipe, type Mode } from './experiments'
-import { Canvas, FLOOR } from './Canvas'
+import { Canvas, FLOOR, type Previews } from './Canvas'
+import { addPlot, CHART_KINDS, duplicatePlot, movePlots, parsePlotKey, plotKey, plotTaken, removePlots, renamePlot, resizePlot } from './analysis'
+import { getMeta, getSeries } from '../api'
+import { chartData } from '../dashboard.ts'
 import { addBlock, addPool, blocks, broken, commit, connect, conns, copyOf, disconnect, find, hasCode, move, paste, pools, redo, remove, rename as renameItem, start, target, undo, type Clip, type Doc, type History, type Problem } from './doc'
 import { addAgentType, addElement, AGENT_LISTS, agentTypes, DATA_KINDS, duplicateElement, list, MAIN_LISTS, nameTaken, typeTaken, elementKey, moveElements, parseKey, removeAgentType, removeElement, renameAgentType, renameElement, type List, type Owner } from './elements'
-import { floorBox, originAt } from './onecanvas'
+import { chartOrigin, floorBox, originAt } from './onecanvas'
 import { addChart, addState, addTransition, box as stateBox, chartKey, charts, moveStates, states, parseChartKey, removeChart, removeStates, removeTransitions, resizeState, stateKey, transitionIndex, transitionKey, transitions } from './statecharts'
 import { EXPERIMENTS_ROW, expKey, expName, MAIN_ROW, SPACE_ROW, Tree, type ExpRow } from './Tree'
 import { FloorEdit, type Tool } from './FloorEdit'
@@ -148,6 +151,17 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const [tab, setTab] = useState<'edit' | 'replay' | 'results'>('edit')
   const [run, setRun] = useState<RunStatus>({ state: 'idle', id: 0 })
   const [shown, setShown] = useState<number | null>(null) // the finished run that Replay and Results show
+  const [previews, setPreviews] = useState<Previews | null>(null) // the last run's charts, drawn on their canvas nodes
+  useEffect(() => {
+    if (shown === null) return setPreviews(null)
+    let live = true
+    getMeta().then(async (m) => {
+      if (!m.meta.graph.charts?.length) return live && setPreviews(null)
+      const s = await getSeries(m.reps[0] ?? 0, 0, m.end, 200)
+      if (live) setPreviews({ drawn: Object.fromEntries(chartData(m.meta.graph, s, m.end).map((d) => [d.name, d])), end: m.end })
+    }).catch(() => live && setPreviews(null))
+    return () => { live = false }
+  }, [shown])
   const [ranDoc, setRanDoc] = useState<Doc | null>(null) // the document that run was made from
   // where that document has its blocks: the Replay tab puts them there
   const ranAt = useMemo(() => ranDoc ? Object.fromEntries(blocks(ranDoc).filter((b) => typeof b.x === 'number' && typeof b.y === 'number').map((b) => [b.id, { x: b.x!, y: b.y! }])) : undefined, [ranDoc])
@@ -382,6 +396,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     const el = k && !sc ? parseKey(k) : null
     if (sc) setOwner(sc.owner)
     if (el) setOwner('agent' in el ? el.agent : el.owner)
+    if (k && parsePlotKey(k)) setOwner(null)
     setSelected(k)
   }
   const problemCount = check.problems.filter((p) => !p.warning).length // warnings are listed, but do not stop a run
@@ -427,7 +442,13 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     }
     if (type in TOOL_OF) return openFloor(TOOL_OF[type])
     if (type in SC_KIND || type === 'Statechart' || type === 'Transition') return addToChart(type, x, y)
-    if (owner !== null) return // blocks and pools live on Main's canvas
+    if (owner !== null) return // blocks, pools, and charts live on Main's canvas
+    if (type in CHART_KINDS) {
+      const o = chartOrigin(doc)
+      const r = addPlot(doc, CHART_KINDS[type], x - o.x, y - o.y)
+      change(r.doc)
+      return setSelected(plotKey(r.name))
+    }
     const next = type === POOL ? addPool(doc, x, y) : addBlock(doc, type, x, y, STARTS[type])
     change(next)
     setSelected((type === POOL ? pools(next) : blocks(next)).at(-1)!.id)
@@ -491,6 +512,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (id && sp?.paths?.some((p) => p.id === id)) { setFloor(true); return setFloorSel([{ path: id }]) }
     if (where.startsWith('space')) return openFloor()
     setFloor(false)
+    const pl = parsePlotKey(where) // a chart's problem: select the chart
+    if (pl) { setOwner(null); return setSelected(plotKey(pl.name)) }
     const sc = parseChartKey(where) // a statechart's problem: select its state, transition, or chart
     if (sc) {
       setOwner(sc.owner)
@@ -567,6 +590,17 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     const e = expName(key)
     if (e !== null) return [['Rename', () => void renameExp(e)], ['Duplicate', () => void duplicateExp(e)], ['Delete', () => void deleteExp(e)]]
     if (parseChartKey(key)) return [['Delete', () => { change(removeChartKeys(doc, [key])); setSelected(null) }]] // renamed in its panel
+    const pl = parsePlotKey(key)
+    if (pl) {
+      return [
+        ['Rename', () => { const to = prompt(`Rename ${pl.name} to`, pl.name)?.trim(); if (!to || to === pl.name) return
+          if (!NAME.test(to)) return alert(`${to}: letters, digits, and _ only, not starting with a digit`)
+          if (plotTaken(doc, to)) return alert(`${to} is taken`)
+          change(renamePlot(doc, pl.name, to)); setSelected(plotKey(to)) }],
+        ['Duplicate', () => { const r = duplicatePlot(doc, pl.name); change(r.doc); setSelected(plotKey(r.name)) }],
+        ['Delete', () => { change(removePlots(doc, [pl.name])); setSelected(null) }],
+      ]
+    }
     const el = parseKey(key)
     // `taken`: whether a name is already used where this one lives; a rename to it is refused
     const ask = (old: string, taken: (name: string) => boolean) => {
@@ -605,6 +639,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (Object.keys(items).length) next = move(next, items)
     next = moveElements(next, owner, to)
     next = moveStates(next, owner, to)
+    const o = chartOrigin(doc) // a chart's x and y are its Dashboard place: the canvas shows it from this origin
+    next = movePlots(next, Object.fromEntries(Object.entries(to).filter(([k]) => parsePlotKey(k)).map(([k, p]) => [k, { x: p.x - o.x, y: p.y - o.y }])))
     const box = floorBox(doc)
     if (to[FLOOR] && box) next = setSpace(next, { origin: originAt(box, to[FLOOR]) })
     change(next)
@@ -615,6 +651,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
       const el = parseKey(k)
       if (el && 'list' in el) next = removeElement(next, el.owner, el.list, el.name)
     }
+    next = removePlots(next, nodes.map(parsePlotKey).filter((r) => r !== null).map((r) => r!.name))
     next = removeChartKeys(next, [...trans, ...nodes])
     change(remove(next, nodes.filter((k) => find(doc, k))))
   }
@@ -647,6 +684,8 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     setSelected(transitionKey(a.owner, a.chart, { name: r.name }, 0))
   }
   const resizeOnCanvas = (key: string, b: { x: number; y: number; w: number; h: number }) => {
+    const pl = parsePlotKey(key)
+    if (pl) return change(resizePlot(doc, pl.name, b))
     const r = parseChartKey(key)
     if (!r?.state) return
     change(resizeState(doc, r.owner, r.chart, r.state, b))
@@ -656,7 +695,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
     if (c.tree) return treeItems(c.tree)
     if (c.edge !== undefined) return [['Delete', () => change(disconnect(doc, [c.edge!]))]]
     if (c.node === FLOOR) return [['Edit the floor', () => openFloor()]]
-    if (c.node !== undefined && (parseKey(c.node) || parseChartKey(c.node))) return treeItems({ key: c.node, owner })
+    if (c.node !== undefined && (parseKey(c.node) || parseChartKey(c.node) || parsePlotKey(c.node))) return treeItems({ key: c.node, owner })
     if (c.node !== undefined) {
       const ids = picked.includes(c.node) ? picked : [c.node]
       return [
@@ -784,6 +823,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
               onResize={resizeOnCanvas}
               onRemove={removeOnCanvas}
               onMenu={onMenu}
+              previews={previews}
             />}
           </div>
           <div className="bottom-dock">
