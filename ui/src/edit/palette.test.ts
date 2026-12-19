@@ -33,3 +33,9 @@ test('filter: matches name or text, any case; empty groups drop out', () => {
 test('chips: a type the about table lacks still shows, under Other', () => {
   expect(chips(['Mystery'], {})).toEqual([{ type: 'Mystery', group: 'Other', text: '' }])
 })
+
+test('a Statechart section, its chips on Main\'s canvas and an agent type\'s', async () => {
+  const { STATECHART_CHIPS, ON_AGENT } = await import('./Palette')
+  expect(STATECHART_CHIPS.map((c) => c.type)).toEqual(['Statechart', 'State', 'Transition', 'Branch', 'Final state'])
+  expect(STATECHART_CHIPS.every((c) => c.group === 'Statechart' && ON_AGENT.has(c.type))).toBe(true)
+})

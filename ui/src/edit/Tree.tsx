@@ -5,6 +5,7 @@ import { Icon, TypeIcon } from '../look'
 import { blocks, pools, type Doc } from './doc'
 import { agentTypes, AGENT_LISTS, elementKey, list, MAIN_LISTS, type List, type Owner } from './elements'
 import { spaceOf } from './space'
+import { chartKey, charts, stateKey, states, transitionKey, transitions } from './statecharts'
 
 // The tree's own rows: a # keeps them apart from block ids, which are Python identifiers.
 export const SPACE_ROW = '#space', MAIN_ROW = '#main'
@@ -12,7 +13,17 @@ export const SPACE_ROW = '#space', MAIN_ROW = '#main'
 export const LIST_TITLE: Record<List, string> = { params: 'Parameters', vars: 'Variables', functions: 'Functions', events: 'Events', populations: 'Populations' }
 export const LIST_TYPE: Record<List, string> = { params: 'Parameter', vars: 'Variable', functions: 'Function', events: 'Event', populations: 'Population' }
 
-export interface Row { key: string; label: string; type: string }
+export interface Row { key: string; label: string; type: string; depth?: number }
+const KIND_TYPE: Record<string, string> = { state: 'State', branch: 'Branch', final: 'Final state' }
+
+// An owner's statecharts: each chart, then its states and transitions one step in.
+function chartRows(doc: Doc, owner: Owner): Row[] {
+  return charts(doc, owner).flatMap((c) => [
+    { key: chartKey(owner, c.name), label: c.name, type: 'Statechart' },
+    ...states(c).map((s) => ({ key: stateKey(owner, c.name, s.name), label: s.name, type: KIND_TYPE[s.kind ?? 'state'] ?? 'State', depth: 3 })),
+    ...transitions(c).map((t, i) => ({ key: transitionKey(owner, c.name, t, i), label: typeof t.name === 'string' ? t.name : `${t.from} to ${t.to}`, type: 'Transition', depth: 3 })),
+  ])
+}
 export interface Group { title: string; rows: Row[] }
 export interface Branch { owner: Owner; title: string; key: string; groups: Group[] }
 
@@ -26,11 +37,13 @@ export function tree(doc: Doc): Branch[] {
     { title: 'Blocks', rows: blocks(doc).map((b) => ({ key: b.id, label: b.id, type: b.type ?? '?' })) },
     { title: 'Pools', rows: pools(doc).map((p) => ({ key: p.id, label: p.id, type: 'Pool' })) },
     ...els(null, MAIN_LISTS),
+    { title: 'Statecharts', rows: chartRows(doc, null) },
     { title: 'Space', rows: sp ? [{ key: SPACE_ROW, label: `floor: ${sp.places.length} places, ${(sp.paths ?? []).length} paths`, type: 'Floor' }] : [] },
   ]
   return [
     { owner: null, title: 'Main', key: MAIN_ROW, groups: main.filter((g) => g.rows.length) },
-    ...agentTypes(doc).map((a) => ({ owner: a.name, title: a.name, key: `agents.${a.name}`, groups: els(a.name, AGENT_LISTS).filter((g) => g.rows.length) })),
+    ...agentTypes(doc).map((a) => ({ owner: a.name, title: a.name, key: `agents.${a.name}`,
+      groups: [...els(a.name, AGENT_LISTS), { title: 'Statecharts', rows: chartRows(doc, a.name) }].filter((g) => g.rows.length) })),
   ]
 }
 
@@ -67,7 +80,7 @@ export function Tree({ doc, selected, onSelect, onMenu }: Props) {
                 <div className="tree-row group-row" style={{ paddingLeft: 22 }} onClick={() => toggle(gk)}>
                   <Icon name={shut.includes(gk) ? 'right' : 'down'} /><span>{g.title}</span><span className="count">{g.rows.length}</span>
                 </div>
-                {!shut.includes(gk) && g.rows.map((r) => row(r, b.owner, 2))}
+                {!shut.includes(gk) && g.rows.map((r) => row(r, b.owner, r.depth ?? 2))}
               </div>
             )
           })}
