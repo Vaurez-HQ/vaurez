@@ -72,6 +72,7 @@ class Model:
         self.params, self.untraced, self.functions, self.populations, self.events = {}, {}, {}, {}, {}
         self.statecharts = {}
         self.data = {}  # Main's data elements by name (vz.core.data)
+        self.charts = {}  # charts by name: presentation, in the header only
         self.main = None
         self._depth, self._mail, self._conds = 0, deque(), set()  # statecharts: actions under way, mail, conditions
 
@@ -187,6 +188,32 @@ class Model:
     def output(self, name, value) -> dt.output:
         """An Output of Main: `value(main[, rng])` worked out when each replication ends."""
         return self._data(name, dt.output(value))
+
+    def chart(self, name, kind, series, **options) -> dict:
+        """A chart (presentation: it reads the trace and records nothing): `kind` one of
+        vz.core.data.CHART_KINDS, `series` a list of {"source", "title", "color"}, options the
+        model file's chart keys (title, x, y, w, h, window, y_min, y_max, legend). In the header
+        as `graph.charts`; each source is checked against the model when the run starts."""
+        c = dt.chart(name, kind, series, options)
+        if name in self.charts:
+            raise ValueError(f"duplicate chart name {name!r}")
+        self.charts[name] = c
+        return c
+
+    def _check_charts(self):
+        pops = {p.name: p.agent.__name__ for p in self.populations.values()}
+        types = {p.agent.__name__: p.agent for p in self.populations.values()}
+
+        def leaves(agent, chart):
+            c = types[agent]._vz.charts.get(chart)
+            return (c.leaves, True) if c is not None else ([], False)
+        has = {"vars": self.vars, "pools": self.pools, "blocks": self.blocks, "pops": pops, "leaves": leaves,
+               "data": {d.name: d.kind for d, _ in self.data_elements()}}
+        for c in self.charts.values():
+            for i, s in enumerate(c["series"]):
+                problem = dt.source_problem(s["source"], c["kind"], has)
+                if problem:
+                    raise ValueError(f"chart {c['name']}, series {i}: {problem}")
 
     def data_elements(self) -> list:
         """(declaration, agent type name or None) of Main's data elements, then those of each
@@ -315,6 +342,7 @@ class Model:
                 p.agent.__name__: cs for p in self.populations.values()
                 if (cs := [{"chart": c.name, "fills": c.fills} for c in p.agent._vz.charts.values() if c.fills])}) else {}),
             **({"data": [d.header(agent) for d, agent in data]} if (data := self.data_elements()) else {}),
+            **({"charts": list(self.charts.values())} if self.charts else {}),
         }
 
     def _elaborate(self):
@@ -342,6 +370,7 @@ class Model:
                 raise SimError(f"data element {d.name!r} is declared on {where(seen[d.name])} and on {where(agent)}; "
                                f"a data element's name is unique in the model")
             seen[d.name] = agent
+        self._check_charts()
 
     def run(self, until, replications=1, warmup=0.0, on_rep=None) -> "RunResult":
         """`on_rep(rep)`, if given, is called as each replication starts (for progress)."""

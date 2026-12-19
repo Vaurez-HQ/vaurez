@@ -324,4 +324,86 @@ class Output(_Element):
         self._record(v=v)
 
 
+CHART_KINDS = ("time_plot", "time_stack", "plot", "bar", "stack", "pie", "histogram")
+CHART_KEYS = ("name", "kind", "title", "x", "y", "w", "h", "series", "window", "y_min", "y_max", "legend")
+SERIES_KEYS = ("title", "source", "color")
+TIME_KINDS = ("time_plot", "time_stack")
+_SOURCE_FORM = ('must be ["var", name], ["population", name, "size" or "<statechart>.<state>"], ["pool", id, "in_use" '
+                'or "utilization"], ["block", id, "contents"], or ["data", name]')
+_DATA_WORDS = {"dataset": "Data Set", "statistics": "Statistics", "histogram": "histogram data", "output": "output"}
+
+
+def source_problem(src, chart_kind, has) -> str | None:
+    """What is wrong with a chart series' source, or None. `has` says what the model has: "vars"
+    (Main's traced vars), "pools", "blocks", "data" (name: kind, None for a kind reported
+    elsewhere), "pops" (name: agent type), and "leaves" (agent type, chart) -> (its leaf states,
+    whether the chart exists). The model file and the engine both ask this, so their words match."""
+    if not (isinstance(src, list) and src and all(isinstance(x, str) for x in src)
+            and (src[0] in ("var", "data") and len(src) == 2 or src[0] in ("population", "pool", "block") and len(src) == 3)
+            and (src[0] != "pool" or src[2] in ("in_use", "utilization"))
+            and (src[0] != "block" or src[2] == "contents")):
+        return _SOURCE_FORM
+    scope, id = src[0], src[1]
+    if scope == "var" and id not in has["vars"]:
+        return f"no traced var {id!r} of main"
+    if scope == "pool" and id not in has["pools"]:
+        return f"no pool {id!r}"
+    if scope == "block" and id not in has["blocks"]:
+        return f"no block {id!r}"
+    if scope == "population":
+        if id not in has["pops"]:
+            return f"no population {id!r}"
+        if src[2] != "size":
+            chart, _, state = src[2].partition(".")
+            agent = has["pops"][id]
+            got, there = has["leaves"](agent, chart) if isinstance(agent, str) else ([], False)
+            if not there:
+                return f"{agent} has no statechart {chart!r}"
+            if state not in got:
+                return f"{agent}'s statechart {chart} has no leaf state {state!r}"
+    kinds = has["data"]
+    if scope == "data" and id not in kinds:
+        return f"no data element {id!r}"
+    if scope == "data" and kinds[id] is None:
+        return None  # its kind is reported where it is declared
+    what = f"{_DATA_WORDS.get(kinds[id], 'data')} {id!r}" if scope == "data" else f"{scope} {id!r}"
+    if chart_kind in TIME_KINDS and scope == "data" and kinds[id] != "dataset":
+        return f"a {chart_kind} cannot draw {what}; it takes a var, a population, a pool, a block, or a Data Set"
+    if chart_kind == "plot" and not (scope == "data" and kinds[id] == "dataset"):
+        return f"a plot cannot draw {what}; it takes Data Sets"
+    if chart_kind == "histogram" and not (scope == "data" and kinds[id] in ("histogram", "statistics")):
+        return f"a histogram cannot draw {what}; it takes Histogram Data or Statistics"
+    return None
+
+
+def chart(name, kind, series, options) -> dict:
+    """A chart as the header holds it: {"name", "kind", "series", ...options}, checked for its form
+    (its sources are checked against the model when the run starts). Raises ValueError."""
+    import json
+    if not isinstance(name, str) or not name.isidentifier():
+        raise ValueError(f"chart name must be a Python identifier, got {name!r}")
+    where = f"chart {name}"
+    if kind not in CHART_KINDS:
+        raise ValueError(f"{where}: kind must be one of {', '.join(CHART_KINDS)}")
+    for k in options:
+        if k not in CHART_KEYS or k in ("name", "kind", "series"):
+            raise ValueError(f"{where}: unknown option {k!r}; there are {', '.join(CHART_KEYS[2:])}")
+    if not isinstance(series, (list, tuple)) or not series:
+        raise ValueError(f"{where}: a chart needs at least one series")
+    out = []
+    for i, s in enumerate(series):
+        if not isinstance(s, dict) or "source" not in s:
+            raise ValueError(f"{where}: series {i} needs a source")
+        bad = [k for k in s if k not in SERIES_KEYS]
+        if bad:
+            raise ValueError(f"{where}: series {i} has unknown key {bad[0]!r}; there are {', '.join(SERIES_KEYS)}")
+        out.append({**s, "source": list(s["source"]) if isinstance(s["source"], (list, tuple)) else s["source"]})
+    c = {"name": name, "kind": kind, "series": out, **options}
+    try:
+        json.dumps(c, allow_nan=False)
+    except (TypeError, ValueError):
+        raise ValueError(f"{where}: its options must be JSON values") from None
+    return c
+
+
 KINDS = {"dataset": dataset, "statistics": statistics, "histogram": histogram_data, "output": output}

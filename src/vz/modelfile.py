@@ -20,6 +20,7 @@ from vz.core.agent import _ENGINE, MAIN_NAMES, TRIGGERS, Agent, event as Event, 
 from vz.core.block import ON_FULL
 from vz.core.entity import Entity, traced
 from vz.core import data as dt
+from vz.core.data import CHART_KEYS, CHART_KINDS, SERIES_KEYS, TIME_KINDS as _TIME_KINDS
 from vz.core.errors import SimError
 from vz.core.model import Model
 from vz.core.statechart import TRIGGERS as SC_TRIGGERS
@@ -833,15 +834,6 @@ def _data_problems(where, item, add):
         add(f"{where}.low", "must be below high")
 
 
-CHART_KINDS = ("time_plot", "time_stack", "plot", "bar", "stack", "pie", "histogram")
-CHART_KEYS = ("name", "kind", "title", "x", "y", "w", "h", "series", "window", "y_min", "y_max", "legend")
-SERIES_KEYS = ("title", "source", "color")
-_TIME_KINDS = ("time_plot", "time_stack")
-_SOURCE_FORM = ('must be ["var", name], ["population", name, "size" or "<statechart>.<state>"], ["pool", id, "in_use" '
-                'or "utilization"], ["block", id, "contents"], or ["data", name]')
-_DATA_WORDS = {"dataset": "Data Set", "statistics": "Statistics", "histogram": "histogram data", "output": "output"}
-
-
 def _charts_problems(doc, pool_ids, block_ids, add):
     """The problems of `charts`: keys, numbers, and each series' source against what the model has."""
     def items(x, key):
@@ -863,43 +855,10 @@ def _charts_problems(doc, pool_ids, block_ids, add):
         return [n for s in states if (n := name(s)) and n not in parents and s.get("kind", "state") != "branch"], \
             any(name(c) == chart for c in items(agents.get(agent), "statecharts"))
 
+    has = {"vars": traced, "pools": pool_ids, "blocks": block_ids, "data": kinds, "pops": pops, "leaves": leaves}
+
     def source(src, chart_kind):
-        """A problem with one series' source, or None."""
-        if not (isinstance(src, list) and src and all(isinstance(x, str) for x in src)
-                and (src[0] in ("var", "data") and len(src) == 2 or src[0] in ("population", "pool", "block") and len(src) == 3)
-                and (src[0] != "pool" or src[2] in ("in_use", "utilization"))
-                and (src[0] != "block" or src[2] == "contents")):
-            return _SOURCE_FORM
-        scope, id = src[0], src[1]
-        if scope == "var" and id not in traced:
-            return f"no traced var {id!r} of main"
-        if scope == "pool" and id not in pool_ids:
-            return f"no pool {id!r}"
-        if scope == "block" and id not in block_ids:
-            return f"no block {id!r}"
-        if scope == "population":
-            if id not in pops:
-                return f"no population {id!r}"
-            if src[2] != "size":
-                chart, _, state = src[2].partition(".")
-                agent = pops[id]
-                got, has = leaves(agent, chart) if isinstance(agent, str) else ([], False)
-                if not has:
-                    return f"{agent} has no statechart {chart!r}"
-                if state not in got:
-                    return f"{agent}'s statechart {chart} has no leaf state {state!r}"
-        if scope == "data" and id not in kinds:
-            return f"no data element {id!r}"
-        if scope == "data" and kinds[id] is None:
-            return None  # its kind is reported where it is declared
-        what = f"{_DATA_WORDS.get(kinds[id], 'data')} {id!r}" if scope == "data" else f"{scope} {id!r}"
-        if chart_kind in _TIME_KINDS and scope == "data" and kinds[id] != "dataset":
-            return f"a {chart_kind} cannot draw {what}; it takes a var, a population, a pool, a block, or a Data Set"
-        if chart_kind == "plot" and not (scope == "data" and kinds[id] == "dataset"):
-            return f"a plot cannot draw {what}; it takes Data Sets"
-        if chart_kind == "histogram" and not (scope == "data" and kinds[id] in ("histogram", "statistics")):
-            return f"a histogram cannot draw {what}; it takes Histogram Data or Statistics"
-        return None
+        return dt.source_problem(src, chart_kind, has)
 
     if "charts" in doc and not isinstance(doc["charts"], list):
         add("charts", "must be a list")
@@ -1475,6 +1434,9 @@ def _build_elements(doc, model, ns, found):
         init = {k: attempt(f"{where}.init.{k}", lambda: _value(v, f"{where}.init.{k}", ns))
                 for k, v in p.get("init", {}).items()}
         attempt(where, lambda: model.population(p["name"], ns[p["agent"]], p.get("size", 0), init))
+    for c in doc.get("charts", []):
+        attempt(f"charts.{c['name']}", lambda: model.chart(c["name"], c["kind"], c["series"],
+                                                           **{k: v for k, v in c.items() if k not in ("name", "kind", "series")}))
 
 
 def _data_element(d, where, ns):

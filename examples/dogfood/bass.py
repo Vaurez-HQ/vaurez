@@ -40,6 +40,11 @@ def make(n=5000, p=0.1, c=1.0, f=0.1, seed=1):
     # by index, not drawn: the replication's random numbers all go to adoption, as without a floor
     m.population("people", Person, size=n, init={"at": lambda i: (i % COLS + 0.5, i // COLS + 0.5)})
     m.output("half_adoption", value=lambda main: main.half_at)  # days until half the people had adopted
+    # the file's charts (presentation: in the header, drawn by the replay"s Dashboard and the report)
+    m.chart("adoption", "time_stack", [
+        {"title": "Potential", "source": ["population", "people", "adoption.Potential"], "color": "#8ab4f8"},
+        {"title": "Adopter", "source": ["population", "people", "adoption.Adopter"], "color": "#f28b82"},
+    ], title="Potential and Adopter", x=0, y=0, w=480, h=260, legend=True)
     m.run_defaults = {"until": 40, "replications": 30}
     return m
 
