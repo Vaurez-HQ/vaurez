@@ -98,6 +98,21 @@ class Crash extends Component<{ children: ReactNode }, { error: Error | null }> 
   }
 }
 
+// The last run, as the bottom dock's Console shows it: going, done, or what failed and where.
+function Console({ run, onShow }: { run: RunStatus; onShow: (node: string) => void }) {
+  if (run.state === 'idle') return <div className="muted">No run yet. Run prints here how it went.</div>
+  if (run.state === 'running') return <div className="console-line">Running{run.reps ? `: run ${(run.rep ?? 0) + 1} of ${run.reps}` : ''}, {Math.floor(run.elapsed ?? 0)} s</div>
+  if (run.state === 'cancelled') return <div className="console-line">The run was cancelled.</div>
+  if (run.state === 'done') return <div className="console-line">The run finished{run.rows ? `: ${run.rows.toLocaleString()} trace rows` : ''}. Replay and Results show it.</div>
+  return (
+    <>
+      <div className="console-line bad">The run failed{run.error ? `: ${run.error}` : '.'}</div>
+      {run.problems?.map((p, i) => <div key={i} className="console-line bad"><b>{p.where}</b> {p.message}</div>)}
+      {run.node && <div className="console-line">It failed in <button className="link" onClick={() => onShow(run.node!)}>{run.node}</button></div>}
+    </>
+  )
+}
+
 export function Editor({ opened, root }: { opened: Opened; root: string }) {
   const why = broken(opened.doc)
   if (why) {
@@ -145,6 +160,7 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
   const [floorTool, setFloorTool] = useState<{ tool: Tool; n: number }>({ tool: 'select', n: 0 }) // the tool it opens with
   const [owner, setOwner] = useState<Owner>(null) // whose canvas shows: Main (null) or an agent type
   const [dock, setDock] = useState<'model' | 'palette'>('palette') // the left dock's tab
+  const [bottom, setBottom] = useState<'problems' | 'console'>('problems') // the bottom dock's tab
   const [floorSel, setFloorSel] = useState<Sel[]>([]) // what is picked on the floor
 
   const load = useCallback((o: Opened, text?: string) => {
@@ -595,16 +611,24 @@ function Screen({ opened, root }: { opened: Opened; root: string }) {
               onMenu={onMenu}
             />}
           </div>
+          <div className="bottom-dock">
+            <div className="tabs dock-tabs" role="tablist" aria-label="Bottom dock">
+              <button role="tab" aria-selected={bottom === 'problems'} className={bottom === 'problems' ? 'on' : ''} onClick={() => setBottom('problems')}>Problems{problemCount ? ` (${problemCount})` : ''}</button>
+              <button role="tab" aria-selected={bottom === 'console'} className={bottom === 'console' ? 'on' : ''} onClick={() => setBottom('console')}>Console</button>
+            </div>
+            <div className="dock-body" role="tabpanel" aria-label={bottom === 'problems' ? 'Problems' : 'Console'}>
+              {bottom === 'problems'
+                ? (problemCount
+                  ? check.problems.map((p, i) => <div key={i} className="problem-line" onClick={() => goTo(p.where)}><b>{p.where}</b> {p.message}</div>)
+                  : <div className="muted">Nothing to fix.</div>)
+                : <Console run={run} onShow={(node) => { setSelected(node) }} />}
+            </div>
+          </div>
         </div>
         {floor
           ? <FloorPanel doc={doc} check={check} sel={floorSel} onChange={change} onSel={setFloorSel} />
-          : <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} onChange={change} onSelect={setSelected} />}
+          : <Panel doc={doc} check={check} catalog={opened.catalog} selected={selected} owner={owner} onChange={change} onSelect={setSelected} />}
       </div>
-      {tab === 'edit' && problemCount > 0 && (
-        <div className="problems">
-          {check.problems.map((p, i) => <div key={i} onClick={() => goTo(p.where)}><b>{p.where}</b> {p.message}</div>)}
-        </div>
-      )}
       {tab === 'edit' && (
         <footer className="status">
           <span className={problemCount ? 'bad' : 'ok'}><Icon name={problemCount ? 'alert' : 'check'} />{problemCount ? count(problemCount, 'problem') : 'no problems'}</span>

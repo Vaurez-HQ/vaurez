@@ -372,3 +372,12 @@ select.missing { text-decoration: none; border-color: var(--danger); }
 .floor-bar.tools button.first-shape { margin-left: 8px; }
 .panel details details { margin: 4px 0 4px 8px; }
 .floor-note { position: absolute; top: 52px; left: 12px; font-size: 12px; color: var(--ink-2); background: var(--surface); padding: 4px 8px; border-radius: 6px; box-shadow: var(--shadow-1); }
+/* Properties in sections (agent layer, stage 3) */
+.panel details.section { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.panel details.section > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ink-2); padding: 2px 0 6px; }
+.value-row { display: flex; gap: 8px; align-items: center; }
+.value-row > input { flex: 1; min-width: 0; }
+.value-row label { white-space: nowrap; }
+button.link { border: 0; background: none; box-shadow: none; padding: 0; height: auto; color: var(--accent, #0e7a62); text-decoration: underline; cursor: pointer; }
+.problem-line { cursor: pointer; }
+.problem-line:hover { background: var(--canvas); }
