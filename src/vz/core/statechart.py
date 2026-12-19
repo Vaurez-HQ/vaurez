@@ -80,7 +80,11 @@ class statechart:
         self._check()
 
     def __set_name__(self, owner, name):
-        self.name = self.name or name
+        # a chart is recorded and looked up by its name, so it must be the attribute's
+        if self.name is not None and self.name != name:
+            raise TypeError(f"{owner.__name__}: statechart {self.name!r} is assigned to {name!r}; "
+                            f"a statechart's name is its attribute's")
+        self.name = name
 
     def __get__(self, obj, owner=None):
         if obj is None:

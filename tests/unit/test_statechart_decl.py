@@ -77,3 +77,17 @@ def test_final_and_internal_and_composite_rules():
     refused("state A has no children", [state("A", initial="A")])
     refused("parent of A must be a state", [state("A", parent="Y"), branch("Y")])
     refused("parent loop", [state("A", parent="B", initial="B"), state("B", parent="A", initial="A")])
+
+
+def test_a_chart_named_apart_from_its_attribute_is_refused():
+    with pytest.raises(TypeError, match="statechart 's' is assigned to 'sir'"):
+        class P(vz.Agent):
+            sir = statechart(initial="A", states=[state("A")], name="s")
+    shared = statechart(initial="A", states=[state("A")])
+
+    class Q(vz.Agent):
+        one = shared
+
+    with pytest.raises(TypeError, match="statechart 'one' is assigned to 'two'"):
+        class R(vz.Agent):
+            two = shared
