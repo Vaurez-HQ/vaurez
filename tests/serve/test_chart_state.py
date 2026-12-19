@@ -55,3 +55,10 @@ def test_state_levels_and_the_series_count_each_leaf_over_time():
     s = series(tbl, 0, 0, 10, 11)
     assert s["states"]["cells"]["sc"]["B1"] == [0, 2, 2, 1, 1, 0, 0, 0, 0, 0, 0]
     assert set(s["states"]["cells"]["sc"]) == {"A", "B1", "Gone"}
+
+
+def test_agent_history_gives_each_charts_states_apart_from_the_values():
+    from vz.serve.series import agent_history
+    h = agent_history(table(), 0, 2)
+    assert h["charts"] == {"sc": [[1.5, "A"], [2.5, "B1"], [4.5, "Gone"]]}
+    assert "sc" not in h["attrs"] and all(name != "sc" for _, name, _ in h["changes"])

@@ -41,20 +41,30 @@ def series(table, rep: int, t0: float, t1: float, points: int) -> dict:
 def agent_history(table, rep: int, eid: int) -> dict | None:
     """What the drawer shows of agent `eid`: type, population, values at creation (params and
     traced vars), each change of a traced var as [t, name, value], walks, created and removed
-    times. None if `eid` is not an agent in that replication."""
+    times. None if `eid` is not an agent in that replication. With statecharts, `charts` holds
+    each chart's [t, state] from creation on, and chart names are kept out of attrs and changes."""
     import json
-    out = None
+    charts = meta(table)["graph"].get("statecharts", {})
+    out = names = None
     for r in rows(table):
         if r[0] != rep or r[4] != eid or r[5] is not None:
             continue
         data = json.loads(r[9]) if r[9] else None
         if r[3] == "create" and data and "population" in data:
+            names = charts.get(data["type"], {})
+            attrs = data.get("attrs", {})
             out = {"type": data["type"], "population": data["population"], "created": r[2], "removed": None,
-                   "attrs": data.get("attrs", {}), "changes": [], "walks": 0}
+                   "attrs": {k: v for k, v in attrs.items() if k not in names}, "changes": [], "walks": 0}
+            if names:
+                out["charts"] = {c: [[r[2], attrs[c]]] for c in names}
         elif out is None:
             continue
         elif r[3] == "attr":
-            out["changes"] += [[r[2], name, value] for name, value in data.items()]
+            for name, value in data.items():
+                if name in names:
+                    out["charts"][name].append([r[2], value])
+                else:
+                    out["changes"].append([r[2], name, value])
         elif r[3] == "move":
             out["walks"] += 1
         elif r[3] == "destroy":
